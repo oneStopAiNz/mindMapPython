@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+.coverage
+*.log
+# scene drafts & scratch; the compat corpus under tests/compat/corpus IS tracked
+tmp/

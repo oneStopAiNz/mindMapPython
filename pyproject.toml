@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mindmapapp"
+version = "0.1.0"
+description = "Pure-native Python re-implementation of the 1stopai.co.nz/sandbox2 3D MindMap app (Parity Option B: PySide6 + moderngl)"
+requires-python = ">=3.12"
+dependencies = [
+    "PySide6>=6.6",
+    "moderngl>=5.10",
+    "numpy>=1.26",
+    "trimesh>=4.0",
+    "pygltflib>=1.16",
+    "mapbox-earcut>=1.0",
+    "Pillow>=10.0",
+    "platformdirs>=4.0",
+]
+
+[project.optional-dependencies]
+# fast-draco wheel is pinned separately per-OS once Phase 12 needs it
+test = [
+    "pytest>=8.0",
+    "pytest-qt>=4.4",
+]
+draco = [
+    "fast-draco>=1.5",
+]
+
+[project.scripts]
+mindmapapp = "mindmap.app.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+mindmap = ["data/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "gpu: tests requiring a real GL context (deselected by default in headless CI)",
+    "slow: corpus-wide or perf tests",
+]

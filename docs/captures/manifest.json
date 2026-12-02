@@ -1,0 +1,38 @@
+{
+  "purpose": "Golden reference captures + scene.json corpus recovered from the deployed web app (https://1stopai.co.nz/sandbox2) on 2026-12-03. Oracle for PLAN.md Phase 13 SSIM gates and Phase 11 io compat tests.",
+  "app_state_at_capture": {
+    "renderer": "three.js (EffectComposer + SAO on by default)",
+    "viewport_css": [912, 626],
+    "device_pixel_ratio": 1.25,
+    "home_pose": { "camera": [0, 200, -400], "target": [0, 0, 0] },
+    "filler_layout": "random per load — never pixel-diff filler cubes, only topics/links/lighting regions",
+    "note": "boot scene content (topics/links/defaults) is deterministic; see docs/parity-spec.md section 6"
+  },
+  "captures": [
+    { "file": "01_home.jpg", "pose": "home", "shows": "pristine boot scene: Topic1 red right, Topic3 blue far-left, Topic2 green edge-left, SubTopic1 below Topic1, both boot links, SAO on" },
+    { "file": "02_selection.png", "pose": "home", "action": "left-click Topic1 box (css 688,376)", "shows": "yellow BoxHelper selection outline" },
+    { "file": "03_gizmo_translate.png", "pose": "home", "action": "keydown w", "shows": "translate gizmo (axis arrows + plane squares) + BTN_Settings gear billboard" },
+    { "file": "04_gizmo_rotate.png", "pose": "home", "action": "keydown e", "shows": "rotate gizmo XYZ circles" },
+    { "file": "05_gizmo_scale.png", "pose": "home", "action": "keydown r", "shows": "scale gizmo cube handles" },
+    { "file": "06_topic1_focus.png", "pose": "fly-to", "action": "dblclick Topic1 (1500ms Exponential.InOut tween + pose record)", "shows": "Topic1/SubTopic1 closeup, text extrusion bevel detail reference" },
+    { "file": "07_topic2_focus.png", "pose": "fly-to", "action": "home, then dblclick Topic2 (30,380)", "shows": "Topic2 green closeup, link arrow cone closeup, axis marker" },
+    { "file": "08_filler_fly.png", "pose": "fly-to", "action": "home, then dblclick at (315,235) hit a FILLER cube", "shows": "fly-to works on non-topic geometry (bbox center of filler); axis marker moved to it", "note": "intended Topic3 closeup was occluded by filler skyline from home pose; revisit in Phase 13 via PageDown tour from Topic1" },
+    { "file": "09_sao_off.png", "pose": "fly-to (same view as 08 minus)", "action": "click SHADOW TOGGLE (composer.passes[1].enabled=false)", "shows": "SAO ambient occlusion OFF reference; 08/07 = ON pair for diff" },
+    { "file": "10_color_popup.png", "pose": "fly-to", "action": "select Topic1, keydown c", "shows": "color popup rows Light/Text/Box red swatches + APPLY/CANCEL; cursor FAB greyed (color popup toggles select mode - spec quirk live-confirmed)" },
+    { "file": "11_text_popup_keyboard_add.png", "pose": "fly-to", "action": "select non-topic, keydown t, set value, Ctrl+Enter", "shows": "SPEC QUIRK 7.8: addTopicByKeyboard path REPLACED the selected filler cube with new gray topic 'SubTopic 1 edited' (delete-then-create)" },
+    { "file": "12_edited_home.png", "pose": "home", "action": "after 11 edits + save", "shows": "home view with the keyboard-added gray topic present" },
+    { "file": "13_second_link.png", "pose": "home", "action": "shift-click Topic2, shift-click Topic1, keydown l", "shows": "explicit link creation between Topic2-Topic1: shared curve midpoint shows BOTH arrow cones pointing opposite directions" },
+    { "file": "14_override_home.png", "pose": "home", "action": "color popup APPLY on Topic1", "shows": "visually unchanged (apply with same colors) but save now carries applied overrides" }
+  ],
+  "corpus": [
+    { "file": "../tests/compat/corpus/scene_boot.json", "topics": 4, "links": 2, "filler_cubes": 1500, "notes": "pristine SAVE from fresh load" },
+    { "file": "../tests/compat/corpus/scene_edited_keyboard_add.json", "topics": 5, "links": 2, "filler_cubes": 1499, "notes": "keyboard-created topic (random color 0.42/0.44/0.62) replacing a deleted filler cube - exercises addTopicByKeyboard + deleteSelected outputs" },
+    { "file": "../tests/compat/corpus/scene_override_applied.json", "topics": 4, "links": 3, "filler_cubes": 1500, "notes": "duplicate-pair link T1<->T2 + color APPLY on Topic1" }
+  ],
+  "schema_findings": [
+    "*HexColorOverride fields are ALWAYS present on topicBox in saves (addTopic() writes them from colorList; they are not optional)",
+    "link records exist only on the start topic's links[] (duplex storage avoided)",
+    "second link between the same pair produces a SECOND sl record, curves overlap visually",
+    "filler cluster cube arrays shrink/grow with delete/duplicate (delete of a topic deletes via filler lists too)"
+  ]
+}
