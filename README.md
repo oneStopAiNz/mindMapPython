@@ -18,10 +18,13 @@ camera-frustum visibility culling).
 MindMapApp/
 ├── PLAN.md              # what gets built, in what order, and how it is verified
 ├── README.md
+├── assets/              # sample .glb validation corpus (user-provided; see tests/assets/)
 ├── docs/
 │   ├── parity-spec.md   # recovered spec (features, shortcuts, camera, scene.json schema)
-│   └── captures/        # golden reference screenshots from the web app (to be collected)
-└── (src/, tests/, packaging/ created during Phase 0 — see PLAN.md §4)
+│   └── captures/        # golden reference screenshots from the web app + manifest.json
+├── src/mindmap/         # package (spec_constants + contract-encoded keymap live today)
+├── tests/               # unit/ compat/ assets/ — 46 green
+└── (packaging/ created during Phase 14 — see PLAN.md §4)
 ```
 
 ## Status
