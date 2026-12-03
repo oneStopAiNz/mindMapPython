@@ -6,6 +6,25 @@
 - Target platforms: Windows 10/11 and modern Linux (glibc ≥ 2.31, OpenGL ≥ 3.3). Desktop-only.
 - New capability beyond the web app: **GLB asset scenes — 200 high-resolution `.glb` files per scene, visibility toggled per-frame by camera-frustum culling.** (spec §1 is silent on it; requirements in subsystem §6.13 and Phase 12.)
 
+## 0. STATUS — Sprint 01 complete (2026-12-04) → full handoff in `docs/sprint01.md`
+
+**DONE (Windows-tested, 143 tests green):** Phases 0, 0.5 (UI shell), 3, 4-core,
+5, 6-core, 9, 10, 11, 12 — the app boots native with 3D text, skyline, SAO,
+every web shortcut incl. quirks, gizmo, radial widget, web-faithful scene.json
+both directions, ADD GLB / drag-drop imports, and the 200-asset frustum-cull
+perf gate (~16 ms paint, 41 drawn / 159 culled, sha1 dedupe, VRAM cache).
+
+**LEFT TO DO → §15 (Sprint 02 backlog, prioritized):** ① Linux validation (R1 —
+nothing Linux-tested yet), ② Phase 13 framing-matched golden SSIM harness +
+material/text calibration, ③ Phase 14 PyInstaller packaging, ④ R6 200-unique-
+file stress, ⑤ R5 Draco decode path, ⑥ polish (D17 fan order, gizmo ribbon
+width, docs/shortcuts.md).
+
+**House rules that the sprint's bugs taught (enforce always):** no GL calls
+outside init/paint/makeCurrent (D24) · matrices uploaded only via `mb()` ·
+asset ground-seating derived from current scale, never stored (D22) · web
+quirks reproduced verbatim unless consciously changed in §12.
+
 ---
 
 ## 1. Goals
@@ -281,4 +300,23 @@ Header toolbar: SHADOW TOGGLE / ADD TOPIC / SAVE / LOAD (spec §3.1) incl. modal
 
 ---
 
-*Version 1.0 — plan authored 2026-12-03 against docs/parity-spec.md (recovery date same).* 
+## 15. Sprint 02 — What's Left (prioritized, with acceptance criteria)
+
+| # | Work | Scope | Acceptance |
+|---|---|---|---|
+| 1 | **Linux validation (R1)** | First-ever Linux run: create venv, `pip install -e ".[test]"`, pytest, `--check`, interactive app, all env-hook captures (`MINDMAP_SAO/GIZMO/GLITCH/ADDGLB/SELECTASSET`), `--perf 150`. Fix moderngl/Qt6/GL-driver deltas (expect: WGL→GLX/EGL paths, context-current quirks, font paths case-sensitivity, xcb vs Wayland). Document distro matrix in README. | Same green suite + visually equivalent captures on Linux; known-gaps list updated |
+| 2 | **Phase 13 — golden SSIM harness** | Framing-matched capture mode (exact web canvas size/aspect, rail/header hidden via flag) → SSIM gates vs `docs/captures/` goldens: home, per-topic focus, gizmo 3 modes, SAO on/off pair, light on/off pair, corpus-boot; per-glyph text diff harness for `Topic 1\nEdited Stuff` etc.; then calibrate: ground grid color/repeat look, topic emissive balance, filler tower tone, asset material (PBR-ish pass), link arrow size. CI job runs it on GPU runner tags. | PLAN §1 G2 metric: SSIM ≥ 0.97 on framing-matched frames, or consciously amended in §12 with achieved numbers |
+| 3 | **Phase 14 — packaging** | PyInstaller specs (Win + Linux onedir, `--collect-all PySide6`/trimesh hooks), bundled `data/`, entry `mindmapapp`, `--check` as post-install smoke; optional Inno Setup / `.deb`/AppImage; clean-VM test. G5: double-click runnable, offline, both OSes. | Artifacts install + boot scene renders on clean machines |
+| 4 | **R6 — 200-unique stress** | Generate/fetch 200 distinct high-poly GLBs (not the 4-file dedupe case): real VRAM pressure → LRU eviction/cooldown/re-upload churn under the 4 GB cap, async loader pool (QThreadPool) if the 2/frame pump shows stalls; report fps/draws/evictions vs §9 budgets. | Budget table §9 met or explicitly amended |
+| 5 | **R5 / D18 — Draco** | Install `.[draco]` extra path; synthetic Draco-compressed fixture generator; decode via fast-draco/pygltflib; quarantine only if decode fails. Fixture tests. | Draco GLBs load on both OSes or quarantine reports actionable |
+| 6 | **Polish** | D17 fan-order confirmation if web source resurfaces · gizmo rotate-circle ribbon thickness (1px lines now vs web) · `docs/shortcuts.md` (D8) · ADD GLB scale preference memory · asset pick tolerance for big sparse models · wheel-zoom direction sanity on trackpads | Individually trivial; batch before Phase 13 numbers |
+
+**Start-anywhere note:** item 1 first if a Linux box is available; else item 2
+(it exposes real visual gaps and gates everything later). Re-run
+`scripts/repro_user_flow.py` + `scripts/check_seat_drift.py` before and after
+any change touching seating/persist/loads (they are the regression tripwires
+from Sprint 01's D21–D24 arc).
+
+---
+
+*Version 1.1 — plan authored 2026-12-03, status refreshed 2026-12-04 (Sprint 01 complete; see docs/sprint01.md).* 
