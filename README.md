@@ -29,28 +29,35 @@ MindMapApp/
 
 ## Status
 
-**§14 pre-Phase-0 checklist: COMPLETE.** **Phase 0 + UI shell: BUILDING & SMOKE-GREEN (2026-12-03).**
+**§14 checklist COMPLETE · Phase 0 ✅ · UI shell ✅ · Phase 4 core (3D text) ✅ · Phase 6 core (picking + gizmo) ✅ (2026-12-03).**
 
 - Window boots natively: header (Shadow Toggle / Add Topic / Save / Load), FAB rail
   (home / link helpers / select mode / screen-space pan), sliding text & color popups,
   Add-Topic modal with the spec's exact fields (incl. the unused intensity slider).
-- Viewport renders the boot scene via PySide6 QOpenGLWidget + moderngl: grid ground,
-  fog, topic boxes with the spec light rig (Lambert preview), link curves + arrow cones,
-  axis marker, selection wireframe. Web camera scheme: left-drag=pan, right-drag=orbit,
-  middle=zoom, wheel=zoom, clamps 100–800 & polar ≤90°, Exponential.InOut tweens
-  (home / dblclick fly-to).
-- **scene.json LOAD works against the real web corpus** (camera pose + topics + links
-  restored); SAVE writes a preview-format JSON (full byte-compatible io arrives Phase 11).
-- Keymap wired to the 17-binding contract (`--check` + tests green: 61 passed).
-- `scripts/diag_standalone.py` renders the scene without Qt — pure-engine test harness.
-- `mindmapapp --screenshot out.png` = CI frame capture (renders to an explicit
-  render-target FBO, blits to screen, reads the same buffer).
+- Viewport: grid ground, fog, topic boxes w/ spec light rig (Lambert preview), link
+  curves + arrow cones, axis marker, selection wireframe — and now **extruded beveled
+  3D text labels** on every topic (helvetiker JSON → contours → earcut caps → bevelled
+  extrusion, multi-line; `t`-edit rebuilds live).
+- **Transform gizmo** (`w/e/r` modes, `q` local/world, `d` duplicate): constant-screen-size
+  arrows/cones/plane-quads + rotate circles + scale cubes, analytic ray picking,
+  constrained drag with **live link-curve rebuild**, hover highlight, orbit suppressed
+  while dragging. Topic picking upgraded to true ray→AABB.
+- Web camera scheme kept: left-pan / right-orbit / wheel-zoom / dblclick-fly,
+  Exponential.InOut tweens, 100–800 clamps, polar ≤90°.
+- scene.json LOAD works against the real web corpus (camera pose, topics, links,
+  rotation); SAVE writes preview-format JSON — byte-perfect web schema at Phase 11.
+- Tooling: `--screenshot` CI capture, `MINDMAP_GIZMO=rotate|translate|scale` boot env
+  for per-mode captures, `scripts/diag_standalone.py` Qt-free engine harness.
+- **72 tests green**: keymap contract, spec numerics, matrix convention, tween easing,
+  orbit clamps, typeface/textgeom (cap orientation & winding), gizmo math (pick +
+  axis/plane/circle/scale drag deltas), corpus schema, GLB budget.
 
-Known gaps vs plan (tracked): no 3D gizmo model yet (w/e/r status-message only), no SAO
-(Phase 9), no 3D text (Phase 4), fillers not instanced yet, colors approximate (Phase 3/4).
+Known gaps (tracked in PLAN §7): SAO pass (9), radial widget (10), fillers (3),
+animated `m` shader + tour/pose keys (5), byte-perfect scene.json (11), GLB assets (12),
+packaging (14), per-glyph text SSIM gate (13).
 
 Run it:
 ```powershell
-cd MindMapApp; .venv\Scripts\python -m mindmap.app.main            # interactive
-.venv\Scripts\python -m mindmap.app.main tmp\boot.png              # open a web-saved scene
+cd MindMapApp; .venv\Scripts\python -m mindmap.app.main                          # interactive
+.venv\Scripts\python -m mindmap.app.main tests\compat\corpus\scene_boot.json     # open a web-saved scene
 ```

@@ -159,11 +159,11 @@ class MainWindow(QMainWindow):
     def _wire_keymap(self):
         km = self.keymap
         km.handlers.update({
-            "gizmo_translate": lambda: self._future("gizmo translate (Phase 6)", "w"),
-            "gizmo_rotate": lambda: self._future("gizmo rotate (Phase 6)", "e"),
-            "gizmo_scale": lambda: self._future("gizmo scale (Phase 6)", "r"),
-            "gizmo_toggle_space": lambda: self._future("gizmo local/world (Phase 6)", "q"),
-            "duplicate_selected": lambda: self._future("duplicate (Phase 5)", "d"),
+            "gizmo_translate": lambda: self._gizmo("translate"),
+            "gizmo_rotate": lambda: self._gizmo("rotate"),
+            "gizmo_scale": lambda: self._gizmo("scale"),
+            "gizmo_toggle_space": self.act_gizmo_space,
+            "duplicate_selected": self.act_duplicate,
             "delete_selected": self.act_delete,
             "toggle_select_mode": self.act_select_mode,
             "focus_selection": self.act_focus,
@@ -176,6 +176,21 @@ class MainWindow(QMainWindow):
             "pose_prev": lambda: self._future("camera pose back (Phase 5)", "["),
             "pose_next": lambda: self._future("camera pose fwd (Phase 5)", "]"),
         })
+
+    def _gizmo(self, mode: str):
+        self.viewport.gizmo_set_mode(mode)
+        self.keymap.state["gizmo_enabled"] = True
+        self._grey("cursor", not self.viewport.select_mode)
+        self.set_status(f"gizmo mode: {mode} ({self.viewport.gizmo.space} space)")
+
+    def act_gizmo_space(self):
+        space = self.viewport.gizmo_toggle_space()
+        self.keymap.state["gizmo_enabled"] = True
+        self.set_status(f"transform space: {space}")
+
+    def act_duplicate(self):
+        uid = self.viewport.duplicate_selected()
+        self.set_status(f"duplicated -> {uid}" if uid else "nothing selected")
 
     def _future(self, what: str, key: str):
         self.set_status(f"'{key}' {what} — wired in later phase; shell active now")
@@ -252,14 +267,8 @@ class MainWindow(QMainWindow):
         self.set_status(f"screen-space panning {'ON' if on else 'OFF'}")
 
     def act_delete(self):
-        uid = self.viewport.selected_uid
+        uid = self.viewport.delete_selected()
         if uid:
-            self.viewport.topics = [t for t in self.viewport.topics if t["uid"] != uid]
-            self.viewport.links = [l for l in self.viewport.links
-                                   if l["a"] != uid and l["b"] != uid]
-            self.viewport.selected_uid = (self.viewport.topics[0]["uid"]
-                                          if self.viewport.topics else None)
-            self.viewport._rebuild_dynamic()
             self.set_status(f"deleted {uid}")
 
     def act_focus(self):
@@ -312,10 +321,24 @@ class MainWindow(QMainWindow):
         if value is None:  # Esc dev-affordance: close without changes
             self._close_popups()
             return
-        t = self.viewport._topic(self.viewport.selected_uid)
+        uid = self.viewport.selected_uid
+        t = self.viewport._topic(uid)
         if t:
-            t["message"] = value
-            self.set_status(f"text edited: {value[:24]}")
+            self.viewport.set_message(uid, value)   # editText path (rebuilds 3D text)
+            self.set_status(f"text edited on {uid}: {value[:24]}")
+        else:
+            # addTopicByKeyboard quirk (spec §7.8): delete selection, create new topic
+            prev = self.viewport._topic(uid)
+            spawn_pos = list(prev["pos"]) if prev else list((0.0, 70.0, 0.0))
+            spawn_pos[1] += 20.0
+            self.viewport.delete_selected()
+            import random
+            rgb = (random.random(), random.random(), random.random())
+            nt = self.viewport.add_topic(value, rgb, True)
+            nt["pos"] = spawn_pos
+            self.viewport._rebuild_dynamic()
+            self.viewport.update()
+            self.set_status(f"created topic {nt['uid']} (delete-then-create quirk)")
         self._close_popups()
 
     def _close_popups(self):

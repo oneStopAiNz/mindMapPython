@@ -21,8 +21,11 @@ from PySide6.QtGui import QSurfaceFormat
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
 from mindmap.render.camera import OrbitCamera
+from mindmap.render.gizmo import HOVER_COLOR, Gizmo
 from mindmap.render.matrix import look_at, mb, perspective, trs
+from mindmap.render.textgeom import build_text_mesh
 from mindmap.render.tween import Tween, TweenSystem
+from mindmap.render.typeface import TypeFace
 from mindmap.spec_constants import CAMERA, TWEEN, TOPIC, WORLD
 
 # -----------------------------------------------------------------------------
@@ -30,10 +33,10 @@ from mindmap.spec_constants import CAMERA, TWEEN, TOPIC, WORLD
 
 def boot_topics() -> list[dict]:
     p = [
-        {"uid": "topic1", "pos": [-100, 70, -190], "scale": [50, 100, 50], "color": (1.0, 0.0, 0.0), "message": "Topic 1\nEdited Stuff"},
-        {"uid": "subtopic1", "pos": [-100, 30, -200], "scale": [45, 50, 50], "color": (0.5, 0.0, 0.0), "message": "SubTopic 1"},
-        {"uid": "topic2", "pos": [200, 70, -190], "scale": [50, 100, 50], "color": (0.0, 1.0, 0.0), "message": "Topic 2\nComponents"},
-        {"uid": "topic3", "pos": [150, 70, 190], "scale": [50, 100, 50], "color": (0.5, 0.9, 1.0), "message": "Topic 3\nSecurity"},
+        {"uid": "topic1", "pos": [-100, 70, -190], "rot": [0, 0, 0], "scale": [50, 100, 50], "color": (1.0, 0.0, 0.0), "message": "Topic 1\nEdited Stuff"},
+        {"uid": "subtopic1", "pos": [-100, 30, -200], "rot": [0, 0, 0], "scale": [45, 50, 50], "color": (0.5, 0.0, 0.0), "message": "SubTopic 1"},
+        {"uid": "topic2", "pos": [200, 70, -190], "rot": [0, 0, 0], "scale": [50, 100, 50], "color": (0.0, 1.0, 0.0), "message": "Topic 2\nComponents"},
+        {"uid": "topic3", "pos": [150, 70, 190], "rot": [0, 0, 0], "scale": [50, 100, 50], "color": (0.5, 0.9, 1.0), "message": "Topic 3\nSecurity"},
     ]
     for t in p:
         t["light_off"] = False
@@ -231,6 +234,10 @@ class Viewport(QOpenGLWidget):
         self.select_mode = True
         self.show_link_helpers = True
         self.next_topic_idx = 0
+        self.gizmo = Gizmo()
+        self._gizmo_dragging = False
+        self._text_cache = {}
+        self.face = None
         self._drag = None  # (button, x, y)
         self._geo = {}
         self._timer = QTimer(self)
@@ -254,7 +261,12 @@ class Viewport(QOpenGLWidget):
              (self._geo["cube_nbo"], "3f", "in_normal")],
         )
         self.ctx.enable(moderngl.DEPTH_TEST)
+        from pathlib import Path as _P
+        self.face = TypeFace(_P(__file__).resolve().parent.parent / "data" / "fonts" /
+                             "helvetiker_bold.typeface.json")
         self._rebuild_dynamic()
+        self.gizmo.attach(self._topic(self.selected_uid))
+        self.gizmo.visible = self.select_mode
 
     def _rebuild_dynamic(self):
         ctx = self.ctx
@@ -354,7 +366,7 @@ class Viewport(QOpenGLWidget):
         self.p_lambert["u_camera_pos"].write(cam_np.tobytes())
         for t in self.topics:
             model = trs(position=(t["pos"][0], t["pos"][1] + TOPIC.box_y_offset, t["pos"][2]),
-                        scale=t["scale"])
+                        rotation_euler=t.get("rot", (0, 0, 0)), scale=t["scale"])
             self.p_lambert["u_model"].write(mb(model))
             col = np.array(t["color"], "f4")
             if t.get("light_off"):
@@ -388,6 +400,61 @@ class Viewport(QOpenGLWidget):
             vao = ctx.simple_vertex_array(self.p_basic, ebo, "in_position")
             vao.render(moderngl.LINES, vertices=24)
             vao.release(); ebo.release()
+
+        # ---- 3D text labels (Phase 4) -------------------------------------
+        for k in [k for k in self._text_cache if self._topic(k) is None]:
+            _m0, vb, nb = self._text_cache.pop(k)
+            vb.release(); nb.release()
+        self.p_lambert["u_mvp"].write(mb(mvp))
+        self.p_lambert["u_camera_pos"].write(cam_np.tobytes())
+        for t in self.topics:
+            msg = t.get("message") or ""
+            if not msg:
+                continue
+            entry = self._text_cache.get(t["uid"])
+            if entry is None or entry[0] != msg:
+                if entry is not None:
+                    _m0, vb, nb = entry
+                    vb.release(); nb.release()
+                mesh = build_text_mesh(self.face, msg)
+                if mesh is None:
+                    continue
+                vb = ctx.buffer(mesh["position"].tobytes())
+                nb = ctx.buffer(mesh["normal"].tobytes())
+                entry = (msg, vb, nb)
+                self._text_cache[t["uid"]] = entry
+            _msg, vb, nb = entry
+            sx, sy, sz = t["scale"]
+            cx, cy, cz = t["pos"][0], t["pos"][1] + TOPIC.box_y_offset + 0.16 * sy, t["pos"][2]
+            m_txt = (trs(position=(cx, cy, cz), rotation_euler=t.get("rot", (0, 0, 0)))
+                     @ trs(rotation_euler=(0.0, math.pi, 0.0))
+                     @ trs(position=(0.0, 0.0, sz / 2.0 + 1.0))
+                     @ np.diag([0.1, 0.1, 0.1, 1.0]))
+            self.p_lambert["u_model"].write(mb(m_txt))
+            self.p_lambert["u_color"].write(np.array(t["color"], "f4").tobytes())
+            tvao = ctx.vertex_array(self.p_lambert, [(vb, "3f", "in_position"),
+                                                     (nb, "3f", "in_normal")])
+            tvao.render(moderngl.TRIANGLES)
+            tvao.release()
+
+        # ---- transform gizmo (Phase 6) --------------------------------------
+        prims = self.gizmo.primitives(eye)
+        if prims:
+            gc = self.gizmo.center()
+            active = self.gizmo.active_handle()
+            self.p_basic["u_mvp"].write(mb(mvp))
+            self.p_basic["u_camera_pos"].write(np.array(gc, "f4").tobytes())
+            ctx.disable(moderngl.DEPTH_TEST)
+            for verts, kind, axis, mode, col in prims:
+                if self.gizmo.hover == (kind, axis) or active == (kind, axis):
+                    col = HOVER_COLOR
+                self.p_basic["u_color"].write(np.array(col, "f4").tobytes())
+                gbuf = ctx.buffer(verts.tobytes())
+                gvao = ctx.simple_vertex_array(self.p_basic, gbuf, "in_position")
+                gvao.render(moderngl.LINES if mode == "lines" else moderngl.TRIANGLES,
+                            vertices=len(verts))
+                gvao.release(); gbuf.release()
+            ctx.enable(moderngl.DEPTH_TEST)
 
         # present: blit render target -> Qt's bound framebuffer
         ctx.copy_framebuffer(qt_fb, self._rt_fbo)
@@ -455,38 +522,63 @@ class Viewport(QOpenGLWidget):
         pos = tuple(np.array(center) + np.array(TWEEN.settle_offset))
         return self.tween_camera(target=tuple(center), position=pos, duration=duration)
 
-    # ------------------------------------------------------------------ picking (approx)
-    def _project(self, p3):
-        w, h = self.width(), max(self.height(), 1)
+    # ------------------------------------------------------------------ picking
+    def _ray(self, x, y):
+        w, h = max(self.width(), 1), max(self.height(), 1)
         proj = perspective(CAMERA.fov, w / h, CAMERA.near, CAMERA.far)
         view = look_at(self.camera.position(), self.camera.target)
-        m = proj @ view
-        v = np.array([p3[0], p3[1], p3[2], 1.0], "f8")
-        c = m @ v
-        if c[3] <= 0:
-            return None
-        ndc = c[:3] / c[3]
-        return (ndc[0] * 0.5 + 0.5) * w, (1 - (ndc[1] * 0.5 + 0.5)) * h
+        inv = np.linalg.inv(proj @ view)
+        nx, ny = x / w * 2 - 1, 1 - y / h * 2
+        p0 = inv @ np.array([nx, ny, -1.0, 1.0], "f8")
+        p1 = inv @ np.array([nx, ny, 1.0, 1.0], "f8")
+        o = (p0 / p0[3])[:3]
+        d = (p1 / p1[3])[:3] - o
+        n = np.linalg.norm(d)
+        return o, (d / n if n > 1e-12 else d)
 
-    def pick(self, x, y, threshold=60):
-        best, best_d = None, 1e18
-        for t in self.topics:
-            projected = self._project((t["pos"][0], t["pos"][1] + TOPIC.box_y_offset, t["pos"][2]))
-            if not projected:
+    @staticmethod
+    def _ray_aabb(o, d, mn, mx):
+        tmin, tmax = -1e18, 1e18
+        for i in range(3):
+            if abs(d[i]) < 1e-12:
+                if o[i] < mn[i] or o[i] > mx[i]:
+                    return None
                 continue
-            d = math.hypot(projected[0] - x, projected[1] - y)
-            approx_r = max(30, 0.35 * t["scale"][1] * (400 / max(self.camera.distance, 1)))
-            if d < threshold + approx_r and d < best_d:
-                best, best_d = t["uid"], d
+            ta = (mn[i] - o[i]) / d[i]
+            tb = (mx[i] - o[i]) / d[i]
+            tmin = max(tmin, min(ta, tb))
+            tmax = min(tmax, max(ta, tb))
+        if tmax >= max(tmin, 0.0):
+            return tmin if tmin > 0 else tmax
+        return None
+
+    def pick(self, x, y):
+        o, d = self._ray(x, y)
+        best, best_t = None, 1e18
+        for t in self.topics:
+            ctr = np.array([t["pos"][0], t["pos"][1] + TOPIC.box_y_offset, t["pos"][2]])
+            half = np.array(t["scale"], "f8") * 0.5
+            tn = self._ray_aabb(o, d, ctr - half, ctr + half)
+            if tn is not None and tn < best_t:
+                best, best_t = t["uid"], tn
         return best
 
     # ------------------------------------------------------------------ qt events
     def mousePressEvent(self, e):
         if not self.ctx:
             return
-        self._drag = (e.button(), e.position().x(), e.position().y())
+        x, y = e.position().x(), e.position().y()
+        if e.button() == Qt.LeftButton and self.select_mode and self.gizmo.visible:
+            o, d = self._ray(x, y)
+            h = self.gizmo.pick(o, d, np.array(self.camera.position()))
+            if h is not None:
+                self._gizmo_dragging = True
+                self.gizmo.begin_drag(h, o, d, np.array(self.camera.position()))
+                self.update()
+                return
+        self._drag = (e.button(), x, y)
         if e.button() == Qt.LeftButton:
-            uid = self.pick(e.position().x(), e.position().y())
+            uid = self.pick(x, y)
             if e.modifiers() & Qt.ShiftModifier:
                 if uid:
                     self.nodes_selected.append(uid)
@@ -498,24 +590,41 @@ class Viewport(QOpenGLWidget):
                 if uid:
                     self.selected_uid = uid
                     self._rebuild_dynamic()
+                    self.gizmo.attach(self._topic(uid))
+                    self.gizmo.visible = self.select_mode
                     self.on_status(f"selected {uid}")
             self.update()
 
     def mouseMoveEvent(self, e):
+        x, y = e.position().x(), e.position().y()
+        if self._gizmo_dragging:
+            o, d = self._ray(x, y)
+            if self.gizmo.drag(o, d, np.array(self.camera.position())):
+                self._rebuild_dynamic()
+            self.update()
+            return
+        if self.select_mode and self.gizmo.visible and self._drag is None:
+            o, d = self._ray(x, y)
+            self.gizmo.hover = self.gizmo.pick(o, d, np.array(self.camera.position()))
+            self.update()
         if not self._drag:
             return
         b, lx, ly = self._drag
-        dx, dy = e.position().x() - lx, e.position().y() - ly
+        dx, dy = x - lx, y - ly
         if b == Qt.RightButton:
             self.camera.orbit(dx, dy, self.height())
         elif b == Qt.LeftButton:
             self.camera.pan(dx, dy, self.height())
         elif b == Qt.MiddleButton:
             self.camera.dolly(1.0 + dy * 0.004)
-        self._drag = (b, e.position().x(), e.position().y())
+        self._drag = (b, x, y)
         self.update()
 
     def mouseReleaseEvent(self, e):
+        if self._gizmo_dragging:
+            self._gizmo_dragging = False
+            self.gizmo.end_drag()
+            self.update()
         self._drag = None
 
     def mouseDoubleClickEvent(self, e):
@@ -524,6 +633,8 @@ class Viewport(QOpenGLWidget):
             t = self._topic(uid)
             self.selected_uid = uid
             self._rebuild_dynamic()
+            self.gizmo.attach(t)
+            self.gizmo.visible = self.select_mode
             self.fly_to((t["pos"][0], t["pos"][1], t["pos"][2]))
             self.on_status(f"fly-to {uid}")
         else:
@@ -537,6 +648,7 @@ class Viewport(QOpenGLWidget):
     # ------------------------------------------------------------------ public actions
     def toggle_select_mode(self) -> bool:
         self.select_mode = not self.select_mode
+        self.gizmo.visible = self.select_mode and self.selected_uid is not None
         self._rebuild_dynamic()
         return self.select_mode
 
@@ -564,19 +676,83 @@ class Viewport(QOpenGLWidget):
     def add_topic(self, message, color, add_light):
         self.next_topic_idx += 1
         uid = f"new{self.next_topic_idx}"
-        t = {"uid": uid, "pos": list(TOPIC.default_position), "scale": list(TOPIC.default_scale),
+        t = {"uid": uid, "pos": list(TOPIC.default_position), "rot": [0.0, 0.0, 0.0],
+             "scale": list(TOPIC.default_scale),
              "color": [float(x) for x in color], "message": message, "light_off": not add_light}
         self.topics.append(t)
         self.selected_uid = uid
         self._rebuild_dynamic()
+        self.gizmo.attach(t)
+        self.gizmo.visible = self.select_mode
         return t
+
+    # ------------------------------------------------------------- gizmo api
+    def gizmo_set_mode(self, mode: str):
+        self.gizmo.enabled = True
+        self.gizmo.set_mode(mode)
+        if self.selected_uid is None and self.topics:
+            self.selected_uid = self.topics[0]["uid"]
+        self.gizmo.attach(self._topic(self.selected_uid))
+        self.gizmo.visible = self.select_mode and self.gizmo.target is not None
+        return self.gizmo.mode
+
+    def gizmo_toggle_space(self) -> str:
+        self.gizmo.space = "world" if self.gizmo.space == "local" else "local"
+        return self.gizmo.space
+
+    def duplicate_selected(self) -> str | None:
+        src = self._topic(self.selected_uid)
+        if src is None:
+            return None
+        self.next_topic_idx += 1
+        dup = {"uid": f"dup{self.next_topic_idx}", "pos": list(src["pos"]),
+               "rot": list(src.get("rot", [0, 0, 0])), "scale": list(src["scale"]),
+               "color": list(src["color"]), "message": src.get("message", ""),
+               "light_off": src.get("light_off", False)}
+        self.topics.append(dup)
+        self.selected_uid = dup["uid"]
+        self._rebuild_dynamic()
+        self.gizmo.attach(dup)
+        self.gizmo.visible = self.select_mode
+        return dup["uid"]
+
+    def delete_selected(self) -> str | None:
+        uid = self.selected_uid
+        if uid is None:
+            return None
+        self.topics = [t for t in self.topics if t["uid"] != uid]
+        self.links = [l for l in self.links if l["a"] != uid and l["b"] != uid]
+        entry = self._text_cache.pop(uid, None)
+        if entry and self.ctx:
+            _m0, vb, nb = entry
+            vb.release(); nb.release()
+        self.selected_uid = self.topics[0]["uid"] if self.topics else None
+        self._rebuild_dynamic()
+        self.gizmo.attach(self._topic(self.selected_uid))
+        self.gizmo.visible = self.select_mode and self.selected_uid is not None
+        self.update()
+        return uid
+
+    def set_message(self, uid, msg):
+        t = self._topic(uid)
+        if t is None:
+            return False
+        t["message"] = msg
+        entry = self._text_cache.pop(uid, None)
+        if entry:
+            _m, vb, nb = entry
+            if self.ctx:
+                vb.release(); nb.release()
+        self.update()
+        return True
 
     def save_state(self) -> dict:
         return {
             "_preview_format": True,
             "camera": {"position": list(self.camera.position())},
             "target": {"position": list(self.camera.target)},
-            "topics": [{"uid": t["uid"], "posList": t["pos"], "colorList": t["color"],
+            "topics": [{"uid": t["uid"], "posList": t["pos"], "rotation": t.get("rot", [0, 0, 0]),
+                        "colorList": t["color"],
                         "scaleList": t["scale"], "message": t["message"],
                         "addLight": not t["light_off"]} for t in self.topics],
             "links": [{"parent": l["a"], "child": l["b"]} for l in self.links],
@@ -596,7 +772,9 @@ class Viewport(QOpenGLWidget):
         topics = d.get("topics", [])
         self.topics = [{
             "uid": t.get("uid", f"t{n}"),
-            "pos": list(t["posList"]), "scale": list(t["scaleList"]),
+            "pos": list(t["posList"]),
+            "rot": list(t.get("rotation", [0, 0, 0])),
+            "scale": list(t["scaleList"]),
             "color": [float(x) for x in t["colorList"]], "message": t.get("message", ""),
             "light_off": not t.get("addLight", True),
         } for n, t in enumerate(topics)]
@@ -611,6 +789,12 @@ class Viewport(QOpenGLWidget):
         if cam:
             self.camera.set_state(self._vec3(cam), self._vec3(tgt))
         self.selected_uid = self.topics[0]["uid"] if self.topics else None
+        for _m0, vb, nb in self._text_cache.values():
+            if self.ctx:
+                vb.release(); nb.release()
+        self._text_cache.clear()
         self._rebuild_dynamic()
+        self.gizmo.attach(self._topic(self.selected_uid))
+        self.gizmo.visible = self.select_mode and self.selected_uid is not None
         self.update()
         return len(self.topics)

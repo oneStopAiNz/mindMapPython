@@ -162,13 +162,12 @@ Header toolbar: SHADOW TOGGLE / ADD TOPIC / SAVE / LOAD (spec §3.1) incl. modal
 | Phase | Scope (subsystems) | Est. | Key deliverable | Acceptance gate |
 |---|---|---|---|---|
 | 0 ✅ | Spike + skeleton: repo, pyproject, Qt+moderngl bridge both OSes, CI smoke — DONE Win side (RT-FBO render + present-blit + tex-read; matrix convention locked by tests/unit/test_matrix.py) | 1 wk | Scene renders offscreen & on-screen identically; --screenshot CI mode | Spike doc + green CI |
-| 0.5 ✅ | (early pull-in) UI shell: header/FABs/modals/popups/keymap wiring | — | Interactive app booting to preview scene | smoke.png verified |
-| 1 | render core: nodes/transforms, perspective cam, frustum planes, textures, instanced draw, GLB hello (trimesh box) | 1 wk | First GGX-lit GLB render | Unit tests: math/culling vectors |
+| 0.5 ✅ | (early pull-in) UI shell: header/FABs/modals/popups/keymap wiring | — | Interactive app booting to preview scene | smoke.png verified || 1 | render core: nodes/transforms, perspective cam, frustum planes, textures, instanced draw, GLB hello (trimesh box) | 1 wk | First GGX-lit GLB render | Unit tests: math/culling vectors |
 | 2 | controls + tweens (6.2, 6.3) | 0.5 wk | Damped pan/orbit/dolly at spec constants; camToHome | Feels-identical check vs web; unit tests |
 | 3 | world: floor, fog, lights, fillers (6.4, 6.5) | 1 wk | Empty-scene screenshot @ home pose | SSIM vs web ≥0.97 (docs/captures) |
-| 4 | text pipeline (6.6) | 1.5 wk | "Topic 1\nGreat Stuff" at spec transform | Per-glyph geometric diff |
+| 4 ✅-core | text pipeline (6.6) | 1.5 wk | Extruded beveled 3D labels on all topics (`render/typeface.py` + `textgeom.py`; earcut caps, forced cap windings, multi-line) | Per-glyph diff vs web deferred to Phase 13 SSIM |
 | 5 | topics/links/filler-domains + animated shader (6.10 domain part, spec §2 topic rows) | 1 wk | Boot example scene identical (4 topics, 2 links, arrows, per-topic lights) | Boot-scene SSIM gate |
-| 6 | picking + gizmo clone (6.7, 6.8) | 1 wk | w/e/r/q/d + drag-follow link rebuild | Interaction script test |
+| 6 ✅-core | picking + gizmo clone (6.7, 6.8) | 1 wk | w/e/r/q/d live: real ray-AABB topic picking, translate/rotate/scale gizmo with analytic handle picking + constrained drag, live link rebuild on drag | Interaction script test (unit-tested math; web's attach/detach quirk superseded by model-driven links) |
 | 7 | input layer full (6.11) | 0.5 wk | All 17 bindings incl. suppression guards | keymap spec table test |
 | 8 | Qt UI shell + popups + placement (6.12, axis-marker flow) | 1 wk | Header/FABs/modals/popups parity incl. quirks | Manual QA sheet §14 |
 | 9 | SAO postchain (6.9) | 1 wk | Shadow Toggle identical | SSIM on/off pair vs web |
@@ -236,6 +235,7 @@ Header toolbar: SHADOW TOGGLE / ADD TOPIC / SAVE / LOAD (spec §3.1) incl. modal
 | D9 | Python 3.11 unavailable on dev machine → venv on **3.12.10**; `requires-python >=3.12`. All wheels install clean. |
 | D10 | Sample GLB corpus (`assets/*.glb`, user-provided 2026-12-03): 4 ComfyUI files, single-mesh ~150k tris, PNG texture, no extensions. Draco coverage tests still needed at Phase 12 via synthetic compressed variants (plan R5 stands). |
 | D11 | **Presentation architecture:** render into our own moderngl render-target FBO, then `copy_framebuffer(qt_fbo, rt)` as present, and screenshot from the RT. QOpenGLWidget's internal FBO proved not reliably readable in-paint on the dev driver (blank grabs). Consequence: screen, `--screenshot`, and future golden-diff harness all read byte-identical content. `scripts/diag_standalone.py` remains as the Qt-free engine test harness. |
+| D12 | TextGeometry `size` default is **100** in modern three (spec §2 wording said 74 from an older three doc; measured label cap-height in web captures confirms 100). Pinned by `tests/unit/test_textgeom.py::test_dimensions_sane`. Bevel is a simplified 4-level ring model (visually equivalent at 0.1 mesh scale); per-glyph geometric parity gates in Phase 13. |
 
 ## 13. Risks & mitigations
 

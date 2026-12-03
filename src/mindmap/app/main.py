@@ -70,6 +70,11 @@ def gui(scene: str | None = None, screenshot: str | None = None) -> int:
     win = MainWindow()
     win.show()
 
+    import os
+    boot_gizmo = os.environ.get("MINDMAP_GIZMO")
+    if boot_gizmo in ("translate", "rotate", "scale"):
+        win.viewport.gizmo_set_mode(boot_gizmo)
+
     if scene:
         import json
         try:
