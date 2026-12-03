@@ -152,6 +152,51 @@ def test_empty_fillers_regenerate(qapp):
 
 
 @pytest.mark.skipif(not ASSETS, reason="no sample glbs")
+def test_legacy_baked_lift_is_healed_on_load(qapp):
+    """D23: files saved by the old build carry the lift baked into position.y
+    (multiples of seat@scale100). Loader must strip it and ground the asset."""
+    from mindmap.app.viewport import Viewport
+    from mindmap.assets.glb import load_payload
+    probe = load_payload(str(ASSETS[0]))
+    base_lift = -float(min(float(p["bbox_min"][1]) for p in probe["parts"])) * 100.0
+
+    scene = Viewport().save_state()
+    def legacy_entry(mult):
+        return [{"file": str(ASSETS[0]).replace("\\", "/"), "name": "legacy",
+                 "transform": {"position": [0.0, base_lift * mult, 0.0],
+                               "rotation": [0.0, 0.0, 0.0], "scale": [100.0] * 3},
+                 "visible": True, "cullable": True}]
+    for mult in (1, 2, 3):
+        scene["assets"] = legacy_entry(mult)
+        vp = Viewport()
+        vp.load_state(scene)
+        vp._asset_pump(budget=10)
+        n = vp.asset_nodes[0]
+        assert abs(n["transform"]["position"][1]) < 1e-6, f"mult {mult} not healed"
+        assert abs(n["center"][1] - n["half"][1]) < 1e-4     # grounded
+        assert n.get("legacy_lift_healed") == mult
+        # healed position persists into the next save -> file self-repairs
+        saved = vp.save_state()
+        assert abs(saved["assets"][0]["transform"]["position"][1]) < 1e-6
+
+
+@pytest.mark.skipif(not ASSETS, reason="no sample glbs")
+def test_intentional_y_not_mistaken_for_legacy(qapp):
+    """A deliberately authored y that is NOT the signature must survive intact."""
+    from mindmap.app.viewport import Viewport
+    scene = Viewport().save_state()
+    scene["assets"] = [{"file": str(ASSETS[0]).replace("\\", "/"), "name": "authored",
+                        "transform": {"position": [0.0, 7.77, 0.0],
+                                      "rotation": [0.0, 0.0, 0.0], "scale": [100.0] * 3},
+                        "visible": True, "cullable": True}]
+    vp = Viewport()
+    vp.load_state(scene)
+    vp._asset_pump(budget=10)
+    assert abs(vp.asset_nodes[0]["transform"]["position"][1] - 7.77) < 1e-9
+    assert "legacy_lift_healed" not in vp.asset_nodes[0]
+
+
+@pytest.mark.skipif(not ASSETS, reason="no sample glbs")
 def test_textures_present_in_payloads():
     from mindmap.assets.glb import load_payload
     for p in ASSETS:

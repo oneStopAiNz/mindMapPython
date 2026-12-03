@@ -447,7 +447,7 @@ class Viewport(QOpenGLWidget):
         self._frame_no = 0
         self._asset_draws_budget = 0
         self.asset_stats = {"loaded": 0, "quarantined": [], "drawn_parts": 0,
-                            "culled_nodes": 0, "pending": 0}
+                            "culled_nodes": 0, "pending": 0, "healed": []}
         self._pl_count, self._pl_pos, self._pl_col = 0, [(0.0, -9999.0, 0.0)] * 24, \
             [(0.0, 0.0, 0.0)] * 24
         self.perf_frames = 0
@@ -601,6 +601,7 @@ class Viewport(QOpenGLWidget):
         self.asset_manifest = normalize_assets(entries)
         self.asset_nodes = []
         self._asset_queue = []
+        self.asset_stats["healed"] = []
         seen_files = set()
         for e in self.asset_manifest:
             node = dict(e)
@@ -681,10 +682,28 @@ class Viewport(QOpenGLWidget):
     def _asset_mark_ready(self, node, sha):
         """D22: seating is DERIVED (never stored/stamped) from the payload's
         bbox min-y and the node's CURRENT scale, so live view == reload, and
-        scale-dragging keeps the asset grounded automatically."""
+        scale-dragging keeps the asset grounded automatically.
+
+        D23: legacy healing — files saved by the D20-era build baked the lift
+        into transform.position.y in exact multiples of (seat at default scale
+        100). If the stored y matches that signature (k x base, k in 1..4),
+        strip it: the asset lands grounded, and the next SAVE persists the
+        clean authored position, healing the file permanently."""
         node["sha"] = sha
         node["state"] = "ready"
         node.pop("seat_lift", None)          # legacy field, ignore if present
+        payload = self._asset_payloads[sha]
+        base_lift = -float(payload.get("seat_min_y", 0.0)) * 100.0
+        y = node["transform"]["position"][1]
+        if abs(base_lift) > 1e-6:
+            for k in (4, 3, 2, 1):
+                sig = base_lift * k
+                if abs(y - sig) <= max(1e-3, abs(sig) * 1e-6):
+                    node["transform"]["position"][1] = y - sig
+                    node["legacy_lift_healed"] = k
+                    self.asset_stats.setdefault("healed", []).append(
+                        (node.get("name"), k))
+                    break
         self._asset_recompute(node)
 
     def _asset_seat(self, node):

@@ -269,7 +269,11 @@ class MainWindow(QMainWindow):
             self.set_status(f"load failed: {ex}")
             return
         n = self.viewport.load_state(d)
-        self.set_status(f"loaded {n} topics from {Path(path).name}")
+        healed = len(self.viewport.asset_stats.get("healed", []))
+        msg = f"loaded {n} topics from {Path(path).name}"
+        if healed:
+            msg += f" — auto-healed {healed} legacy asset lift(s)"
+        self.set_status(msg)
 
     def act_link_helpers(self):
         on = self.viewport.toggle_link_helpers()

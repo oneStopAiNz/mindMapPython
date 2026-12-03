@@ -104,7 +104,15 @@ additive `assets` key the old web ignores harmlessly.
   instead of showing an empty world. *One migration note:* scene files saved by the
   buggy build may carry a single baked-in extra lift — drag those assets down once
   (or re-import) and they're exact forever after.
-- **141 tests green**: keymap contract, spec numerics, matrix convention, tween easing,
+- **Starting fresh**: the app has no auto-persistence — closing & relaunching always
+  yields the clean boot scene; old scene files load only when you choose LOAD.
+- **Legacy files self-heal (D23)**: scene files saved by the buggy builds had the
+  ground-seating lift baked into asset positions. The loader now detects that exact
+  signature (multiples of the default-scale lift) and strips it on load — assets
+  land grounded, the status bar reports `auto-healed N legacy asset lift(s)`, and
+  the next SAVE re-writes the file clean forever. Deliberate heights are untouched
+  (signature is tight; guarded by tests).
+- **143 tests green**: keymap contract, spec numerics, matrix convention, tween easing,
   orbit clamps, typeface/textgeom (cap orientation & winding), gizmo math (pick +
   axis/plane/circle/scale drag deltas), filler spec + codec + slab picking +
   delete/duplicate parity, radial widget layout/pick/dispatch, corpus schema +
