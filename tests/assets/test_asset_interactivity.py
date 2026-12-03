@@ -101,6 +101,40 @@ def test_asset_delete_and_duplicate(vpa):
 
 
 @pytest.mark.skipif(not ASSETS, reason="no sample glbs")
+def test_seat_stable_across_save_load_cycles(qapp):
+    """D21 regression: seating must never mutate the authored transform —
+    repeated save->load cycles must not drift the asset."""
+    from mindmap.app.viewport import Viewport
+    vp = Viewport()
+    vp.add_asset_paths([str(ASSETS[0])])
+    vp._asset_pump(budget=10)
+    y0 = vp.asset_nodes[0]["transform"]["position"][1]
+    seat0 = vp.asset_nodes[0]["seat_lift"]
+    center0 = list(vp.asset_nodes[0]["center"])
+    for _cycle in range(3):
+        saved = vp.save_state()
+        vp2 = Viewport()
+        vp2.load_state(saved)
+        vp2._asset_pump(budget=10)
+        assert vp2.asset_nodes[0]["transform"]["position"][1] == y0
+        assert abs(vp2.asset_nodes[0]["seat_lift"] - seat0) < 1e-9
+        assert list(vp2.asset_nodes[0]["center"]) == pytest.approx(center0, abs=1e-6)
+        vp = vp2
+
+
+def test_empty_fillers_regenerate(qapp):
+    """D21: legacy preview-era saves with fillers: [] must still show a skyline."""
+    from mindmap.app.viewport import Viewport
+    vp = Viewport()
+    scene = vp.save_state()
+    scene["fillers"] = []                       # emulate the legacy file
+    vp2 = Viewport()
+    vp2.load_state(scene)
+    assert len(vp2.fillers) == 3
+    assert all(len(c["cubes"]) == 500 for c in vp2.fillers)
+
+
+@pytest.mark.skipif(not ASSETS, reason="no sample glbs")
 def test_textures_present_in_payloads():
     from mindmap.assets.glb import load_payload
     for p in ASSETS:

@@ -677,22 +677,29 @@ class Viewport(QOpenGLWidget):
                     self._asset_mark_ready(node, sha)
         self.asset_stats["pending"] = len(self._asset_queue)
 
-    def _asset_mark_ready(self, node, sha, seat=True):
+    def _asset_mark_ready(self, node, sha):
+        """Seating is stored as a SEPARATE seat_lift; transform.position stays
+        exactly as authored (D21: mutating it made every save->load cycle add
+        another lift, drifting assets upward)."""
         node["sha"] = sha
         node["state"] = "ready"
         payload = self._asset_payloads[sha]
-        if seat:                    # duplicates of seated nodes must NOT re-lift
-            min_y = min(float(p["bbox_min"][1]) for p in payload["parts"])
-            node["transform"]["position"][1] += -min_y * node["transform"]["scale"][1]
+        min_y = min(float(p["bbox_min"][1]) for p in payload["parts"])
+        node["seat_lift"] = -min_y * node["transform"]["scale"][1]
         self._asset_recompute(node)
+
+    def _asset_effective_pos(self, node):
+        tr = node["transform"]
+        return [tr["position"][0], tr["position"][1] + node.get("seat_lift", 0.0),
+                tr["position"][2]]
 
     def _asset_recompute(self, node):
         """Refresh world AABB (for culling + picking + wireframe) from the
-        node's CURRENT transform — never re-applies the seating lift."""
+        node's effective transform."""
         payload = self._asset_payloads.get(node.get("sha"))
         if payload is None:
             return
-        T = trs(position=node["transform"]["position"],
+        T = trs(position=self._asset_effective_pos(node),
                 rotation_euler=node["transform"]["rotation"],
                 scale=node["transform"]["scale"])
         c, h = bounds_from_parts(payload["parts"], T)
@@ -757,7 +764,7 @@ class Viewport(QOpenGLWidget):
                 culled += 1
                 continue
             payload = self._asset_payloads[node["sha"]]
-            M = trs(position=node["transform"]["position"],
+            M = trs(position=self._asset_effective_pos(node),
                     rotation_euler=node["transform"]["rotation"],
                     scale=node["transform"]["scale"])
             self.p_tex["u_model"].write(mb(M))
@@ -1626,7 +1633,7 @@ class Viewport(QOpenGLWidget):
             dup["transform"]["position"][0] += 160.0
             self.asset_nodes.append(dup)
             if src["file"] in self._asset_files:
-                self._asset_mark_ready(dup, self._asset_files[src["file"]], seat=False)
+                self._asset_mark_ready(dup, self._asset_files[src["file"]])
             else:
                 self._asset_queue.append(src["file"])
             self.asset_manifest = self.nodes_to_manifest()
@@ -1719,6 +1726,11 @@ class Viewport(QOpenGLWidget):
             for q in c["cubes"]:
                 q.setdefault("_box_y", 0.0)
         self.fillers = st["fillers"]
+        if not self.fillers:
+            # D21: legacy preview-era saves carried "fillers": [] — the web can
+            # never produce such a file. Regenerate a fresh skyline rather than
+            # showing an empty world (matches fresh-boot behavior).
+            self.fillers = boot_fillers()
         self._filler_dirty = "all"
         self.set_assets(st.get("assets", []))
         self.pose_hist = PoseHistory()

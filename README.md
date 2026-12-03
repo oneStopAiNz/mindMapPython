@@ -97,7 +97,14 @@ additive `assets` key the old web ignores harmlessly.
 - Boot envs for CI captures: `MINDMAP_SAO=0|1`, `MINDMAP_GIZMO=…`, `MINDMAP_GLITCH=uid`,
   `MINDMAP_LIGHTOFF=all|uid,…`, `MINDMAP_WIDGET=1`, `MINDMAP_ADDGLB=a;b…`,
   `MINDMAP_SELECTASSET=i`.
-- **139 tests green**: keymap contract, spec numerics, matrix convention, tween easing,
+- **Save/load stability (D21):** ground-seating now lives in a computed `seat_lift`
+  instead of mutating the authored transform — repeated save→load cycles keep assets
+  exactly in place (verified: 3 cycles bit-identical via `scripts/check_seat_drift.py`).
+  Loading legacy preview-era saves with `"fillers": []` regenerates the skyline
+  instead of showing an empty world. *One migration note:* scene files saved by the
+  buggy build may carry a single baked-in extra lift — drag those assets down once
+  (or re-import) and they're exact forever after.
+- **141 tests green**: keymap contract, spec numerics, matrix convention, tween easing,
   orbit clamps, typeface/textgeom (cap orientation & winding), gizmo math (pick +
   axis/plane/circle/scale drag deltas), filler spec + codec + slab picking +
   delete/duplicate parity, radial widget layout/pick/dispatch, corpus schema +
