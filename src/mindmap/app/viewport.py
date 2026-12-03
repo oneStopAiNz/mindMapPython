@@ -664,6 +664,7 @@ class Viewport(QOpenGLWidget):
             sha = payload["sha"]
             self._asset_files[path] = sha
             if sha not in self._asset_payloads:
+                payload["seat_min_y"] = min(float(p["bbox_min"][1]) for p in payload["parts"])
                 for part in payload["parts"]:
                     gpu_bytes = (part["position"].nbytes + part["normal"].nbytes +
                                  part["uv"].nbytes + part["indices"].nbytes +
@@ -678,20 +679,26 @@ class Viewport(QOpenGLWidget):
         self.asset_stats["pending"] = len(self._asset_queue)
 
     def _asset_mark_ready(self, node, sha):
-        """Seating is stored as a SEPARATE seat_lift; transform.position stays
-        exactly as authored (D21: mutating it made every save->load cycle add
-        another lift, drifting assets upward)."""
+        """D22: seating is DERIVED (never stored/stamped) from the payload's
+        bbox min-y and the node's CURRENT scale, so live view == reload, and
+        scale-dragging keeps the asset grounded automatically."""
         node["sha"] = sha
         node["state"] = "ready"
-        payload = self._asset_payloads[sha]
-        min_y = min(float(p["bbox_min"][1]) for p in payload["parts"])
-        node["seat_lift"] = -min_y * node["transform"]["scale"][1]
+        node.pop("seat_lift", None)          # legacy field, ignore if present
         self._asset_recompute(node)
+
+    def _asset_seat(self, node):
+        payload = self._asset_payloads.get(node.get("sha"))
+        if payload is None:
+            return 0.0
+        return -float(payload.get("seat_min_y", 0.0)) * node["transform"]["scale"][1]
 
     def _asset_effective_pos(self, node):
         tr = node["transform"]
-        return [tr["position"][0], tr["position"][1] + node.get("seat_lift", 0.0),
-                tr["position"][2]]
+        y = tr["position"][1]
+        if node["state"] == "ready":         # pre-load nodes draw unlifted
+            y += self._asset_seat(node)
+        return [tr["position"][0], y, tr["position"][2]]
 
     def _asset_recompute(self, node):
         """Refresh world AABB (for culling + picking + wireframe) from the
@@ -1726,10 +1733,9 @@ class Viewport(QOpenGLWidget):
             for q in c["cubes"]:
                 q.setdefault("_box_y", 0.0)
         self.fillers = st["fillers"]
-        if not self.fillers:
-            # D21: legacy preview-era saves carried "fillers": [] — the web can
-            # never produce such a file. Regenerate a fresh skyline rather than
-            # showing an empty world (matches fresh-boot behavior).
+        if not self.fillers or sum(len(c.get("cubes") or []) for c in self.fillers) == 0:
+            # D21/D22: legacy saves with absent/empty fillers (incl. clusters
+            # with zero cubes) must still show a skyline.
             self.fillers = boot_fillers()
         self._filler_dirty = "all"
         self.set_assets(st.get("assets", []))

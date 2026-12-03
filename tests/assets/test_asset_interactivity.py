@@ -102,36 +102,53 @@ def test_asset_delete_and_duplicate(vpa):
 
 @pytest.mark.skipif(not ASSETS, reason="no sample glbs")
 def test_seat_stable_across_save_load_cycles(qapp):
-    """D21 regression: seating must never mutate the authored transform —
-    repeated save->load cycles must not drift the asset."""
+    """D21/D22 regression: seating is derived from current scale; save->load
+    cycles must be exact and scaling must keep the asset grounded."""
     from mindmap.app.viewport import Viewport
+    from mindmap.render.gizmo import TransformAdapter
     vp = Viewport()
     vp.add_asset_paths([str(ASSETS[0])])
     vp._asset_pump(budget=10)
-    y0 = vp.asset_nodes[0]["transform"]["position"][1]
-    seat0 = vp.asset_nodes[0]["seat_lift"]
-    center0 = list(vp.asset_nodes[0]["center"])
+    n = vp.asset_nodes[0]
+    assert abs(n["center"][1] - n["half"][1]) < 1e-4        # grounded (bottom at y=0)
+
+    # scale up 2.5x via the gizmo path, then re-check grounding immediately
+    vp._select_at(("asset", n))
+    vp._sel["adapter"]["scale"] = [250.0, 250.0, 250.0]
+    vp._asset_recompute(n)
+    assert abs(n["center"][1] - n["half"][1]) < 1e-4, "asset sank/floated after scaling"
+
+    seat0 = vp._asset_seat(n)
+    bottom0 = n["center"][1] - n["half"][1]
     for _cycle in range(3):
         saved = vp.save_state()
         vp2 = Viewport()
         vp2.load_state(saved)
         vp2._asset_pump(budget=10)
-        assert vp2.asset_nodes[0]["transform"]["position"][1] == y0
-        assert abs(vp2.asset_nodes[0]["seat_lift"] - seat0) < 1e-9
-        assert list(vp2.asset_nodes[0]["center"]) == pytest.approx(center0, abs=1e-6)
+        m = vp2.asset_nodes[0]
+        assert m["transform"]["position"][1] == 0.0
+        assert abs(vp2._asset_seat(m) - seat0) < 1e-9
+        assert abs((m["center"][1] - m["half"][1]) - bottom0) < 1e-6
         vp = vp2
 
 
 def test_empty_fillers_regenerate(qapp):
-    """D21: legacy preview-era saves with fillers: [] must still show a skyline."""
+    """D21: legacy saves with absent/empty fillers (incl. {'cubes': []})
+    must still show a skyline."""
     from mindmap.app.viewport import Viewport
     vp = Viewport()
     scene = vp.save_state()
-    scene["fillers"] = []                       # emulate the legacy file
+    scene["fillers"] = []
     vp2 = Viewport()
     vp2.load_state(scene)
-    assert len(vp2.fillers) == 3
-    assert all(len(c["cubes"]) == 500 for c in vp2.fillers)
+    assert sum(len(c["cubes"]) for c in vp2.fillers) == 1500
+    # the nastier legacy shape: clusters present but zero cubes each
+    scene["fillers"] = [{"gridPoint": 0.0, "colors": [0.73, 0.73, 0.73], "cubes": []},
+                        {"gridPoint": 1.9, "colors": [1, 2, 0], "cubes": []},
+                        {"gridPoint": 3.8, "colors": [2, 0, 0], "cubes": []}]
+    vp3 = Viewport()
+    vp3.load_state(scene)
+    assert sum(len(c["cubes"]) for c in vp3.fillers) == 1500
 
 
 @pytest.mark.skipif(not ASSETS, reason="no sample glbs")
