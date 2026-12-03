@@ -1,9 +1,10 @@
 """MindMapApp entry point.
 
-Phases 0+ will grow the GUI here. Current behavior:
-    mindmapapp [--check] [scene.json]
-      --check  : headless self-test (deps import, data assets present, contract OK)
-      scene    : path to a scene.json to open (later phases; stored for launch)
+    mindmapapp [--check] [--screenshot out.png] [scene.json]
+
+--check       headless self-test (deps, bundled assets, contract values)
+--screenshot  boot the GUI, capture the viewport after the first frames, quit
+              (CI smoke for the Qt<->moderngl bridge; needs a GL-capable session)
 """
 
 from __future__ import annotations
@@ -53,19 +54,59 @@ def check() -> int:
     return 0 if ok else 1
 
 
+def gui(scene: str | None = None, screenshot: str | None = None) -> int:
+    from PySide6.QtCore import QTimer
+    from PySide6.QtGui import QSurfaceFormat
+    from PySide6.QtWidgets import QApplication
+
+    fmt = QSurfaceFormat()
+    fmt.setVersion(3, 3)
+    fmt.setProfile(QSurfaceFormat.CoreProfile)
+    QSurfaceFormat.setDefaultFormat(fmt)
+
+    app = QApplication(sys.argv[:1])
+    from mindmap.app.window import MainWindow
+
+    win = MainWindow()
+    win.show()
+
+    if scene:
+        import json
+        try:
+            d = json.loads(Path(scene).read_text(encoding="utf-8"))
+            n = win.viewport.load_state(d)
+            win.set_status(f"loaded {n} topics from {scene}")
+        except Exception as ex:  # non-fatal; stay open
+            win.set_status(f"scene load failed: {ex}")
+
+    if screenshot:
+        Path(screenshot).parent.mkdir(parents=True, exist_ok=True)
+
+        def snap():
+            def done(path, ok):
+                if ok:
+                    print(f"[screenshot] {path}")
+                    app.exit(0)
+                else:
+                    print(f"[screenshot] FAILED to write {path}")
+                    app.exit(2)
+            win.viewport.grab_next(screenshot, done)
+        QTimer.singleShot(1800, snap)
+        QTimer.singleShot(8000, lambda: (print("[screenshot] TIMEOUT - no frame painted"), app.exit(4)))
+
+    return app.exec()
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="mindmapapp")
-    ap.add_argument("scene", nargs="?", help="scene.json to open")
+    ap.add_argument("scene", nargs="?", help="scene.json to open at launch")
     ap.add_argument("--check", action="store_true", help="headless self-test")
+    ap.add_argument("--screenshot", metavar="PNG", help="capture viewport and exit (CI smoke)")
     args = ap.parse_args(argv)
 
     if args.check:
         return check()
-
-    # GUI comes in Phase 0 spike; keep the seam obvious.
-    print("MindMapApp: GUI bootstrap lands in Phase 0 (see PLAN.md §7). "
-          "Use --check for the headless self-test.")
-    return 0
+    return gui(args.scene, args.screenshot)
 
 
 if __name__ == "__main__":

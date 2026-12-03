@@ -161,7 +161,8 @@ Header toolbar: SHADOW TOGGLE / ADD TOPIC / SAVE / LOAD (spec §3.1) incl. modal
 
 | Phase | Scope (subsystems) | Est. | Key deliverable | Acceptance gate |
 |---|---|---|---|---|
-| 0 | Spike + skeleton: repo, pyproject, Qt+moderngl bridge both OSes, CI smoke | 1 wk | Triangle spins at 60 fps in window, headless screenshot works | Spike doc + green CI |
+| 0 ✅ | Spike + skeleton: repo, pyproject, Qt+moderngl bridge both OSes, CI smoke — DONE Win side (RT-FBO render + present-blit + tex-read; matrix convention locked by tests/unit/test_matrix.py) | 1 wk | Scene renders offscreen & on-screen identically; --screenshot CI mode | Spike doc + green CI |
+| 0.5 ✅ | (early pull-in) UI shell: header/FABs/modals/popups/keymap wiring | — | Interactive app booting to preview scene | smoke.png verified |
 | 1 | render core: nodes/transforms, perspective cam, frustum planes, textures, instanced draw, GLB hello (trimesh box) | 1 wk | First GGX-lit GLB render | Unit tests: math/culling vectors |
 | 2 | controls + tweens (6.2, 6.3) | 0.5 wk | Damped pan/orbit/dolly at spec constants; camToHome | Feels-identical check vs web; unit tests |
 | 3 | world: floor, fog, lights, fillers (6.4, 6.5) | 1 wk | Empty-scene screenshot @ home pose | SSIM vs web ≥0.97 (docs/captures) |
@@ -234,6 +235,7 @@ Header toolbar: SHADOW TOGGLE / ADD TOPIC / SAVE / LOAD (spec §3.1) incl. modal
 | D8 | In-app shortcut help: the web app ships **none**; we keep parity (no help panel), but ship `docs/shortcuts.md` for users. |
 | D9 | Python 3.11 unavailable on dev machine → venv on **3.12.10**; `requires-python >=3.12`. All wheels install clean. |
 | D10 | Sample GLB corpus (`assets/*.glb`, user-provided 2026-12-03): 4 ComfyUI files, single-mesh ~150k tris, PNG texture, no extensions. Draco coverage tests still needed at Phase 12 via synthetic compressed variants (plan R5 stands). |
+| D11 | **Presentation architecture:** render into our own moderngl render-target FBO, then `copy_framebuffer(qt_fbo, rt)` as present, and screenshot from the RT. QOpenGLWidget's internal FBO proved not reliably readable in-paint on the dev driver (blank grabs). Consequence: screen, `--screenshot`, and future golden-diff harness all read byte-identical content. `scripts/diag_standalone.py` remains as the Qt-free engine test harness. |
 
 ## 13. Risks & mitigations
 

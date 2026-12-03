@@ -29,12 +29,28 @@ MindMapApp/
 
 ## Status
 
-**§14 pre-Phase-0 checklist: COMPLETE (2026-12-03).**
-Repo skeleton, `pyproject.toml`, `.venv` (Python 3.12) with deps installed and editable-installed;
-15 web-owned assets bundled & verified; 14 golden captures + manifest in `docs/captures/`;
-3 real `scene.json` exports in `tests/compat/corpus/`; contract test suite green
-(46 passed — keyboard 17-binding contract, spec numerics, corpus schema, GLB corpus).
-Sample GLBs under `assets/` (4× ComfyUI, ~150k tris each) are wired into `tests/assets/`.
+**§14 pre-Phase-0 checklist: COMPLETE.** **Phase 0 + UI shell: BUILDING & SMOKE-GREEN (2026-12-03).**
 
-Next up: **Phase 0** — Qt+moderngl context-bridge spike (spinning triangle, Win + Linux, headless
-screenshot working). See PLAN.md §7.
+- Window boots natively: header (Shadow Toggle / Add Topic / Save / Load), FAB rail
+  (home / link helpers / select mode / screen-space pan), sliding text & color popups,
+  Add-Topic modal with the spec's exact fields (incl. the unused intensity slider).
+- Viewport renders the boot scene via PySide6 QOpenGLWidget + moderngl: grid ground,
+  fog, topic boxes with the spec light rig (Lambert preview), link curves + arrow cones,
+  axis marker, selection wireframe. Web camera scheme: left-drag=pan, right-drag=orbit,
+  middle=zoom, wheel=zoom, clamps 100–800 & polar ≤90°, Exponential.InOut tweens
+  (home / dblclick fly-to).
+- **scene.json LOAD works against the real web corpus** (camera pose + topics + links
+  restored); SAVE writes a preview-format JSON (full byte-compatible io arrives Phase 11).
+- Keymap wired to the 17-binding contract (`--check` + tests green: 61 passed).
+- `scripts/diag_standalone.py` renders the scene without Qt — pure-engine test harness.
+- `mindmapapp --screenshot out.png` = CI frame capture (renders to an explicit
+  render-target FBO, blits to screen, reads the same buffer).
+
+Known gaps vs plan (tracked): no 3D gizmo model yet (w/e/r status-message only), no SAO
+(Phase 9), no 3D text (Phase 4), fillers not instanced yet, colors approximate (Phase 3/4).
+
+Run it:
+```powershell
+cd MindMapApp; .venv\Scripts\python -m mindmap.app.main            # interactive
+.venv\Scripts\python -m mindmap.app.main tmp\boot.png              # open a web-saved scene
+```

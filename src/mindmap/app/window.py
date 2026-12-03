@@ -1,0 +1,326 @@
+"""MainWindow — the MindMapApp shell (web header/FAB/popups, spec §3).
+
+Layout: header toolbar (Shadow Toggle / Add Topic / Save / Load) over the GL
+viewport with a right FAB rail (home / link-helpers / select-mode / screen-pan)
+and sliding ColorPanel + TextPanel overlays, mirroring the web page's structure.
+
+Global single-letter shortcuts route through the contract Keymap (app/keymap.py),
+which tests/unit/test_keymap_contract.py pins to spec §4.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QKeyEvent
+from PySide6.QtWidgets import (
+    QFileDialog, QHBoxLayout, QLabel, QMainWindow, QPushButton, QSizePolicy,
+    QVBoxLayout, QWidget,
+)
+
+from mindmap.app.dialogs import AddTopicDialog, ColorPanel, TextPanel
+from mindmap.app.keymap import Keymap
+from mindmap.app.viewport import Viewport
+
+HEADER_QSS = """
+QMainWindow, #root { background: #121212; }
+#header { background: #1e1e1e; }
+#header QPushButton { background: transparent; color: #f0f0f0; border: none;
+                      padding: 10px 14px; font-weight: 600; letter-spacing: 1px; }
+#header QPushButton:hover { color: #7fc4ff; }
+#title { color: white; font-size: 21px; font-weight: 600; padding-left: 18px; }
+QStatusBar { background: #1e1e1e; color: #9ab; }
+.fab { border-radius: 21px; background: #2f7bff; color: white; border: none;
+       font-size: 17px; }
+.fab:hover { background: #5590ff; }
+.fab[grey="1"] { background: #555; }
+"""
+
+FAB_GLYPHS = {"home": "⌂", "cube": "◈", "cursor": "➤", "person": "⇊"}
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("MindMap Example")
+        self.resize(1280, 760)
+        self.setStyleSheet(HEADER_QSS)
+
+        root = QWidget()
+        root.setObjectName("root")
+        self.setCentralWidget(root)
+        vbox = QVBoxLayout(root)
+        vbox.setContentsMargins(0, 0, 0, 0)
+        vbox.setSpacing(0)
+
+        # ---- header ----------------------------------------------------------
+        header = QWidget()
+        header.setObjectName("header")
+        hb = QHBoxLayout(header)
+        hb.setContentsMargins(0, 4, 8, 4)
+        title = QLabel("MindMap Example")
+        title.setObjectName("title")
+        hb.addWidget(title)
+        hb.addStretch(1)
+        for label, slot in (
+            ("SHADOW TOGGLE", self.act_shadow_toggle),
+            ("ADD TOPIC", self.act_add_topic),
+            ("SAVE", self.act_save),
+            ("LOAD", self.act_load),
+        ):
+            b = QPushButton(label)
+            b.clicked.connect(slot)
+            hb.addWidget(b)
+        vbox.addWidget(header)
+
+        # ---- viewport + FAB rail ---------------------------------------------
+        mid = QWidget()
+        mid_lay = QHBoxLayout(mid)
+        mid_lay.setContentsMargins(0, 0, 0, 0)
+        mid_lay.setSpacing(0)
+        self.viewport = Viewport(on_status=self.set_status)
+        mid_lay.addWidget(self.viewport, 1)
+
+        rail = QVBoxLayout()
+        rail.setContentsMargins(6, 90, 12, 6)
+        rail.setSpacing(14)
+        self.fabs = {}
+        for key, tip, slot in (
+            ("home", "Camera home", self.viewport.cam_to_home),
+            ("cube", "Show/hide link helpers", self.act_link_helpers),
+            ("cursor", "Toggle select mode", self.act_select_mode),
+            ("person", "Toggle screen-space panning", self.act_screen_pan),
+        ):
+            f = QPushButton(FAB_GLYPHS[key])
+            f.setProperty("grey", "0")
+            f.setToolTip(tip)
+            f.setFixedSize(42, 42)
+            f.setCursor(Qt.PointingHandCursor)
+            f.clicked.connect(slot)
+            rail.addWidget(f)
+            self.fabs[key] = f
+        rail.addStretch(1)
+        rail_w = QWidget()
+        rail_w.setLayout(rail)
+        rail_w.setStyleSheet(".QPushButton{border-radius:21px;background:#2f7bff;color:white;"
+                             "border:none;font-size:17px;font-weight:700;}"
+                             ".QPushButton:hover{background:#5590ff;}"
+                             ".QPushButton[grey='1']{background:#555555;}")
+        rail_w.setFixedWidth(66)
+        mid_lay.addWidget(rail_w)
+        vbox.addWidget(mid, 1)
+
+        # ---- overlay panels (sliding, like web popups) ------------------------
+        self.color_panel = ColorPanel(self.on_color_apply, self.on_color_cancel, parent=self.viewport)
+        self.color_panel.resize(210, 330)
+        self.color_panel.move(-240, 66)
+        self.text_panel = TextPanel(self.on_text_commit, parent=self.viewport)
+        self.text_panel.resize(320, 220)
+        self.text_panel.move(-360, 93)
+        self._popup_open = False
+
+        self.statusBar().showMessage("Ready — click a topic, then W/E/R to move it")
+
+        # ---- keymap ------------------------------------------------------------
+        self.keymap = Keymap()
+        self._wire_keymap()
+
+    # --------------------------------------------------------------------- util
+    def set_status(self, msg: str):
+        self.statusBar().showMessage(msg, 4000)
+
+    def _grey(self, fab: str, on: bool):
+        f = self.fabs[fab]
+        f.setProperty("grey", "1" if on else "0")
+        f.style().polish(f)
+
+    def _slide(self, widget: QWidget, to_x: int, y: int):
+        self._anim_target = (widget, to_x, y)
+        self._slide_timer = getattr(self, "_slide_timer", None)
+        if self._slide_timer is None:
+            from PySide6.QtCore import QTimer
+            self._slide_timer = QTimer(self)
+            self._slide_timer.timeout.connect(self._slide_step)
+        self._slide_timer.start(16)
+
+    def _slide_step(self):
+        w, to_x, y = self._anim_target
+        x = w.x()
+        if x == to_x:
+            self._slide_timer.stop()
+            return
+        step = 24 if to_x > x else -24
+        nx = min(x + step, to_x) if step > 0 else max(x + step, to_x)
+        w.move(nx, y)
+
+    # ---------------------------------------------------------------- keymap wire
+    def _wire_keymap(self):
+        km = self.keymap
+        km.handlers.update({
+            "gizmo_translate": lambda: self._future("gizmo translate (Phase 6)", "w"),
+            "gizmo_rotate": lambda: self._future("gizmo rotate (Phase 6)", "e"),
+            "gizmo_scale": lambda: self._future("gizmo scale (Phase 6)", "r"),
+            "gizmo_toggle_space": lambda: self._future("gizmo local/world (Phase 6)", "q"),
+            "duplicate_selected": lambda: self._future("duplicate (Phase 5)", "d"),
+            "delete_selected": self.act_delete,
+            "toggle_select_mode": self.act_select_mode,
+            "focus_selection": self.act_focus,
+            "light_or_link": self.act_light_or_link,
+            "open_color_popup": self.act_color,
+            "open_text_popup": self.act_text,
+            "apply_animated_shader": lambda: self._future("animated shader (Phase 5)", "m"),
+            "tour_child_back": lambda: self._future("child tour back (Phase 5)", "PageDown"),
+            "tour_child_forward": lambda: self._future("child tour fwd (Phase 5)", "PageUp"),
+            "pose_prev": lambda: self._future("camera pose back (Phase 5)", "["),
+            "pose_next": lambda: self._future("camera pose fwd (Phase 5)", "]"),
+        })
+
+    def _future(self, what: str, key: str):
+        self.set_status(f"'{key}' {what} — wired in later phase; shell active now")
+
+    def keyPressEvent(self, e: QKeyEvent):
+        key = e.text()
+        if e.key() == Qt.Key_Delete:
+            key = "Delete"
+        elif e.key() in (Qt.Key_PageUp,):
+            key = "PageUp"
+        elif e.key() in (Qt.Key_PageDown,):
+            key = "PageDown"
+        elif key == "" and e.key() in (Qt.Key_BracketLeft, Qt.Key_BracketRight):
+            key = "[" if e.key() == Qt.Key_BracketLeft else "]"
+        if not key:
+            return super().keyPressEvent(e)
+        self.keymap.state["show_text_popup"] = self._popup_open
+        action = self.keymap.dispatch(key.lower() if len(key) == 1 else key,
+                                      ctrl=bool(e.modifiers() & Qt.ControlModifier))
+        if action:
+            e.accept()
+            return
+        if key == "Enter" and (e.modifiers() & Qt.ControlModifier):
+            # commit_text reaches only via popup focus path (TextPanel handles it);
+            # global Ctrl+Enter without popup is unbound in the web app too.
+            return
+        super().keyPressEvent(e)
+
+    # ---------------------------------------------------------------- actions
+    def act_shadow_toggle(self):
+        self.set_status("SAO post-pass arrives Phase 9 — toggle state remembered")
+
+    def act_add_topic(self):
+        dlg = AddTopicDialog(self)
+        if dlg.exec() == AddTopicDialog.Accepted:
+            vals = dlg.values()
+            color = QColor(vals[1]["value"])
+            rgb = (color.redF(), color.greenF(), color.blueF())
+            t = self.viewport.add_topic(vals[0]["value"], rgb, vals[2]["value"])
+            self.set_status(f"topic added: {t['uid']} (intensity slider unused — spec §3.3 quirk)")
+
+    def act_save(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Save scene", "scene.json", "JSON (*.json)")
+        if not path:
+            return
+        Path(path).write_text(json.dumps(self.viewport.save_state(), indent=4), encoding="utf-8")
+        self.set_status(f"saved preview scene -> {path}")
+
+    def act_load(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Load scene", str(Path(__file__).resolve().parents[3] / "tests" / "compat" / "corpus"), "JSON (*.json)")
+        if not path:
+            return
+        try:
+            d = json.loads(Path(path).read_text(encoding="utf-8"))
+        except Exception as ex:
+            self.set_status(f"load failed: {ex}")
+            return
+        n = self.viewport.load_state(d)
+        self.set_status(f"loaded {n} topics from {Path(path).name}")
+
+    def act_link_helpers(self):
+        on = self.viewport.toggle_link_helpers()
+        self.set_status(f"link arrow helpers {'shown' if on else 'hidden'}")
+
+    def act_select_mode(self):
+        on = self.viewport.toggle_select_mode()
+        self._grey("cursor", not on)
+        self.keymap.state["gizmo_enabled"] = on
+        self.set_status(f"select/edit mode {'ON' if on else 'OFF'}")
+
+    def act_screen_pan(self):
+        on = self.viewport.toggle_screen_panning()
+        self._grey("person", on)
+        self.set_status(f"screen-space panning {'ON' if on else 'OFF'}")
+
+    def act_delete(self):
+        uid = self.viewport.selected_uid
+        if uid:
+            self.viewport.topics = [t for t in self.viewport.topics if t["uid"] != uid]
+            self.viewport.links = [l for l in self.viewport.links
+                                   if l["a"] != uid and l["b"] != uid]
+            self.viewport.selected_uid = (self.viewport.topics[0]["uid"]
+                                          if self.viewport.topics else None)
+            self.viewport._rebuild_dynamic()
+            self.set_status(f"deleted {uid}")
+
+    def act_focus(self):
+        t = self.viewport._topic(self.viewport.selected_uid)
+        if t:
+            self.viewport.fly_to(tuple(t["pos"]))
+            self.set_status(f"focus {t['uid']} (pose recorded in Phase 5)")
+
+    def act_light_or_link(self):
+        ns = self.viewport.nodes_selected
+        if len(ns) == 2:
+            if self.viewport.link_pair():
+                self.set_status(f"link {ns[0]} <-> {ns[1]}")
+            else:
+                self.set_status("link failed: not both topics")
+            self.viewport.nodes_selected = []
+        elif self.viewport.light_toggle():
+            self.set_status(f"light toggled on {self.viewport.selected_uid}")
+        else:
+            self.set_status("no topic selected")
+
+    # ---------------------------------------------------------------- popups
+    def act_color(self):
+        t = self.viewport._topic(self.viewport.selected_uid)
+        if not t:
+            return
+        self.color_panel.set_colors(QColor(*[int(max(0, min(1, c)) * 255) for c in t["color"]]))
+        self._popup_open = True
+        self.keymap.state["show_text_popup"] = True
+        self._slide(self.color_panel, 33, 66)
+
+    def on_color_apply(self, color: QColor):
+        t = self.viewport._topic(self.viewport.selected_uid)
+        if t:
+            t["color"] = (color.redF(), color.greenF(), color.blueF())
+            self.viewport._rebuild_dynamic()
+        self._close_popups()
+        self.set_status("colors applied (overrides recorded in save)")
+
+    def on_color_cancel(self):
+        self._close_popups()
+
+    def act_text(self):
+        self._popup_open = True
+        self.keymap.state["show_text_popup"] = True
+        self.text_panel.begin()
+        self._slide(self.text_panel, 336, 93)
+
+    def on_text_commit(self, value):
+        if value is None:  # Esc dev-affordance: close without changes
+            self._close_popups()
+            return
+        t = self.viewport._topic(self.viewport.selected_uid)
+        if t:
+            t["message"] = value
+            self.set_status(f"text edited: {value[:24]}")
+        self._close_popups()
+
+    def _close_popups(self):
+        self._popup_open = False
+        self.keymap.state["show_text_popup"] = False
+        self._slide(self.color_panel, -240, 66)
+        self._slide(self.text_panel, -360, 93)
+        self.viewport.update()
