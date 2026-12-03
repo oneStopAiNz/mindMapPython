@@ -74,6 +74,13 @@ def gui(scene: str | None = None, screenshot: str | None = None) -> int:
     boot_gizmo = os.environ.get("MINDMAP_GIZMO")
     if boot_gizmo in ("translate", "rotate", "scale"):
         win.viewport.gizmo_set_mode(boot_gizmo)
+    sao_env = os.environ.get("MINDMAP_SAO")
+    if sao_env is not None:
+        win.viewport.set_sao(sao_env != "0")
+    glitch_uid = os.environ.get("MINDMAP_GLITCH")
+    if glitch_uid:
+        win.viewport.selected_uid = glitch_uid
+        win.viewport.apply_glitch(glitch_uid)
 
     if scene:
         import json

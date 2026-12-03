@@ -23,6 +23,10 @@ from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from mindmap.render.camera import OrbitCamera
 from mindmap.render.gizmo import HOVER_COLOR, Gizmo
 from mindmap.render.matrix import look_at, mb, perspective, trs
+from mindmap.render.sao import (FRAG_BLUR, FRAG_COMPOSITE, FRAG_SAO, VERT_QUAD,
+                                blur_offsets, blur_weights)
+from mindmap.render.sceneops import (PoseHistory, ground_plane_hit, resolve_place,
+                                     tour_step)
 from mindmap.render.textgeom import build_text_mesh
 from mindmap.render.tween import Tween, TweenSystem
 from mindmap.render.typeface import TypeFace
@@ -73,18 +77,17 @@ in vec3 v_world;
 in vec3 v_normal;
 uniform vec3 u_color;
 uniform vec3 u_camera_pos;
+uniform int uPlCount;
+uniform vec3 uPlPos[24];
+uniform vec3 uPlCol[24];
 out vec4 frag;
 
 const vec3 FOG_COLOR = vec3({WORLD.fog_color[0]}, {WORLD.fog_color[1]}, {WORLD.fog_color[2]});
 const float FOG_DENSITY = {WORLD.fog_density_exp2};
 
-vec3 lambert_dir(vec3 L, vec3 lc, float li) {{
-    return lc * li * max(dot(v_normal, -L), 0.0);
-}}
 void main() {{
     vec3 N = normalize(v_normal);
     vec3 amb = vec3(0.3333, 0.3333, 0.3333);              // AmbientLight 0x555555
-    // DirectionalLight blue (0,0,1)x3 from (0,1500,1000)
     vec3 L1 = normalize(vec3(0.0, 1500.0, 1000.0));
     vec3 L2 = normalize(vec3(-1.0, -1.0, -1.0));
     vec3 c1 = vec3(0.0, 0.0, 1.0) * 0.9 * max(dot(N, -L1), 0.0);
@@ -92,12 +95,19 @@ void main() {{
     vec3 toPoint = vec3(0.0, 200.0, 200.0) - v_world;
     float pd = length(toPoint);
     vec3 cp = vec3(0.5) * 2.2 * max(dot(N, toPoint / pd), 0.0) / (1.0 + 0.004 * pd);
-    // emissive core keeps topics neon like the web render
+    vec3 col = (amb + c1 + c2 + cp) * 0.35;
+    for (int i = 0; i < 24; i++) {{                        // per-topic point lights
+        if (i >= uPlCount) break;
+        vec3 Lv = uPlPos[i] - v_world;
+        float dl = length(Lv);
+        float att = clamp(1.0 - dl / {TOPIC.light_distance}, 0.0, 1.0);
+        col += uPlCol[i] * att * att * max(dot(N, Lv / max(dl, 1e-5)), 0.0) * 0.02;
+    }}
     vec3 base = u_color * (0.55 + 0.45 * max(dot(N, vec3(0.2, 1.0, 0.4)), 0.0));
-    vec3 col = base * (amb + c1 + c2 + cp) * 0.35 + u_color * 0.55;
+    vec3 outc = base * col + u_color * 0.55;
     float depth = length(v_world - u_camera_pos);
     float fog = 1.0 - exp(-FOG_DENSITY * FOG_DENSITY * depth * depth);
-    frag = vec4(mix(col, FOG_COLOR, fog), 1.0);
+    frag = vec4(mix(outc, FOG_COLOR, fog), 1.0);
 }}
 """
 
@@ -216,6 +226,43 @@ def _arrow(dirv, origin, size=1.0):
     return np.array(verts, "f4") + np.array(origin, "f4")
 
 
+# Animated glitch shader — verbatim port of the web's mw-class ShaderMaterial
+# (the 'm' override). rect-SDF blobs orbit with u_time; raw output, no fog
+# (the original had none).
+VERT_GLITCH = """
+#version 330
+in vec3 in_position;
+uniform mat4 u_mvp;
+uniform mat4 u_model;
+out vec3 v_position;
+void main() {
+    v_position = in_position;
+    gl_Position = u_mvp * u_model * vec4(in_position, 1.0);
+}
+"""
+
+FRAG_GLITCH = """
+#version 330
+in vec3 v_position;
+uniform float u_time;
+out vec4 frag;
+
+float rect(vec2 pt, vec2 size, vec2 center) {
+    vec2 halfsize = size * 0.5;
+    vec2 p = pt - center;
+    float horz = step(-halfsize.x, p.x) - step(halfsize.x, p.x);
+    float vert = step(-halfsize.y, p.y) - step(halfsize.y, p.y);
+    return horz * vert;
+}
+void main() {
+    vec2 center = vec2(cos(u_time) * 0.5, sin(u_time) * 0.5);
+    vec3 color = vec3(1.0, 0.0, 0.0) * rect(v_position.xy, vec2(0.5), center);
+    vec3 color2 = vec3(0.0, 1.0, 0.0) * rect(v_position.xy, vec2(0.1), center * 0.5);
+    frag = vec4(color + color2, 1.0);
+}
+"""
+
+
 class Viewport(QOpenGLWidget):
     def __init__(self, on_status=None, parent=None):
         super().__init__(parent)
@@ -238,6 +285,11 @@ class Viewport(QOpenGLWidget):
         self._gizmo_dragging = False
         self._text_cache = {}
         self.face = None
+        self.pose_hist = PoseHistory()
+        self.tour_last = None
+        self.axis_marker = [0.0, 0.0]
+        self.sao_enabled = True
+        self._u_time = 0.0
         self._drag = None  # (button, x, y)
         self._geo = {}
         self._timer = QTimer(self)
@@ -251,6 +303,29 @@ class Viewport(QOpenGLWidget):
         self.p_lambert = self.ctx.program(vertex_shader=VERT_LAMBERT, fragment_shader=FRAG_LAMBERT)
         self.p_basic = self.ctx.program(vertex_shader=VERT_BASIC, fragment_shader=FRAG_BASIC)
         self.p_ground = self.ctx.program(vertex_shader=VERT_GROUND, fragment_shader=FRAG_GROUND)
+        self.p_glitch = self.ctx.program(vertex_shader=VERT_GLITCH, fragment_shader=FRAG_GLITCH)
+        self.p_sao = self.ctx.program(vertex_shader=VERT_QUAD, fragment_shader=FRAG_SAO)
+        self.p_vblur = self.ctx.program(vertex_shader=VERT_QUAD, fragment_shader=FRAG_BLUR)
+        self.p_hblur = self.ctx.program(vertex_shader=VERT_QUAD, fragment_shader=FRAG_BLUR)
+        self.p_comp = self.ctx.program(vertex_shader=VERT_QUAD, fragment_shader=FRAG_COMPOSITE)
+        quad = self.ctx.buffer(np.array([-1, -1, 3, -1, -1, 3], "f4").tobytes())
+        self._quad_vaos = {}
+        for p in (self.p_sao, self.p_vblur, self.p_hblur, self.p_comp):
+            self._quad_vaos[id(p)] = self.ctx.vertex_array(p, [(quad, "2f", "in_xy")])
+        # blur configuration (three BlurShaderUtils.configure, radius 8 stddev 4)
+        w = blur_weights()
+        self.p_vblur["uWeights"].value = w
+        self.p_vblur["uOffsets"].value = blur_offsets(direction=(0.0, 1.0))
+        self.p_hblur["uWeights"].value = w
+        self.p_hblur["uOffsets"].value = blur_offsets(direction=(1.0, 0.0))
+        self.p_sao["uDepth"].value = 0
+        self.p_vblur["uDiffuse"].value = 0
+        self.p_vblur["uDepth"].value = 1
+        self.p_hblur["uDiffuse"].value = 0
+        self.p_hblur["uDepth"].value = 1
+        self.p_comp["uColor"].value = 0
+        self.p_comp["uMask"].value = 1
+        self._quad_buf = quad
         v, n = _cube_geometry()
         self._geo["cube_vbo"] = self.ctx.buffer(v.tobytes())
         self._geo["cube_nbo"] = self.ctx.buffer(n.tobytes())
@@ -260,6 +335,8 @@ class Viewport(QOpenGLWidget):
             [(self._geo["cube_vbo"], "3f", "in_position"),
              (self._geo["cube_nbo"], "3f", "in_normal")],
         )
+        self._cube_vao_glitch = self.ctx.vertex_array(
+            self.p_glitch, [(self._geo["cube_vbo"], "3f", "in_position")])
         self.ctx.enable(moderngl.DEPTH_TEST)
         from pathlib import Path as _P
         self.face = TypeFace(_P(__file__).resolve().parent.parent / "data" / "fonts" /
@@ -320,19 +397,28 @@ class Viewport(QOpenGLWidget):
         framebuffer Qt bound for the widget, so screen + grab read the SAME buffer
         (QOpenGLWidget's internal FBOs are not reliably readable in-paint on all
         drivers; the standalone diag proved the scene code itself is correct)."""
-        if getattr(self, "_rt_size", None) != (w, h):
-            for attr in ("_rt_fbo", "_rt_tex", "_rt_depth"):
-                obj = getattr(self, attr, None)
-                if obj is not None:
-                    try:
-                        obj.release()
-                    except Exception:
-                        pass
-            self._rt_tex = self.ctx.texture((w, h), 4)
-            self._rt_depth = self.ctx.depth_renderbuffer((w, h))
-            self._rt_fbo = self.ctx.framebuffer(color_attachments=[self._rt_tex],
-                                                depth_attachment=self._rt_depth)
-            self._rt_size = (w, h)
+        if getattr(self, "_rt_size", None) == (w, h):
+            return
+        for attr in ("_rt_fbo", "_rt_tex", "_rt_depth_tex", "_sao_rt", "_sao_tex",
+                     "_blur_rt", "_blur_tex", "_final_rt", "_final_tex"):
+            obj = getattr(self, attr, None)
+            if obj is not None:
+                try:
+                    obj.release()
+                except Exception:
+                    pass
+        ctx = self.ctx
+        self._rt_tex = ctx.texture((w, h), 4)
+        self._rt_depth_tex = ctx.depth_texture((w, h))
+        self._rt_fbo = ctx.framebuffer(color_attachments=[self._rt_tex],
+                                       depth_attachment=self._rt_depth_tex)
+        self._sao_tex = ctx.texture((w, h), 4)
+        self._sao_rt = ctx.framebuffer(color_attachments=[self._sao_tex])
+        self._blur_tex = ctx.texture((w, h), 4)
+        self._blur_rt = ctx.framebuffer(color_attachments=[self._blur_tex])
+        self._final_tex = ctx.texture((w, h), 4)
+        self._final_rt = ctx.framebuffer(color_attachments=[self._final_tex])
+        self._rt_size = (w, h)
 
     def paintGL(self):
         ctx = self.ctx
@@ -362,15 +448,33 @@ class Viewport(QOpenGLWidget):
         vao.render(moderngl.TRIANGLES)
         buf.release(); vao.release()
 
+        # topic boxes (+ per-topic point lights, spec §2 Topic light rows)
         self.p_lambert["u_mvp"].write(mb(mvp))
         self.p_lambert["u_camera_pos"].write(cam_np.tobytes())
+        pl_pos, pl_col = [], []
+        for t in self.topics:
+            if t.get("light_off") or len(pl_pos) >= 24:
+                continue
+            pl_pos.append((t["pos"][0], t["pos"][1] + TOPIC.light_offset[0] * 0 + TOPIC.light_offset[1],
+                           t["pos"][2] + TOPIC.light_offset[2]))
+            pl_col.append(tuple(float(c) * TOPIC.light_intensity for c in t["color"]))
+        while len(pl_pos) < 24:
+            pl_pos.append((0.0, -9999.0, 0.0))
+            pl_col.append((0.0, 0.0, 0.0))
+        self.p_lambert["uPlCount"].value = min(len([t for t in self.topics if not t.get("light_off")]), 24)
+        self.p_lambert["uPlPos"].value = pl_pos
+        self.p_lambert["uPlCol"].value = pl_col
+        self.p_glitch["u_mvp"].write(mb(mvp))
+        self.p_glitch["u_time"].value = self._u_time
         for t in self.topics:
             model = trs(position=(t["pos"][0], t["pos"][1] + TOPIC.box_y_offset, t["pos"][2]),
                         rotation_euler=t.get("rot", (0, 0, 0)), scale=t["scale"])
+            if t.get("glitch"):
+                self.p_glitch["u_model"].write(mb(model))
+                self._cube_vao_glitch.render(moderngl.TRIANGLES)
+                continue
             self.p_lambert["u_model"].write(mb(model))
             col = np.array(t["color"], "f4")
-            if t.get("light_off"):
-                col = col * 0.35
             self.p_lambert["u_color"].write(col.tobytes())
             self._cube_vao.render(moderngl.TRIANGLES)
 
@@ -383,10 +487,12 @@ class Viewport(QOpenGLWidget):
         if self.show_link_helpers and self._arrow_tris:
             self._geo["arrows_vao"].render(moderngl.TRIANGLES, vertices=self._arrow_tris)
 
-        # axis marker (insertion helper), 80 units, RGB=XYZ
+        # axis marker (insertion helper), 80 units, RGB=XYZ, at axis_marker
+        mx, mz = self.axis_marker
         for axis, color in (((1, 0, 0), (1, .25, .25)), ((0, 1, 0), (.3, 1, .3)), ((0, 0, 1), (.3, .5, 1))):
             s = TOPIC.axis_marker_size
-            seg = ctx.buffer(np.array([[0, 0, 0], [axis[0] * s, axis[1] * s, axis[2] * s]], "f4").tobytes())
+            seg = ctx.buffer(np.array([[mx, 0.5, mz],
+                                       [mx + axis[0] * s, 0.5 + axis[1] * s, mz + axis[2] * s]], "f4").tobytes())
             vao = ctx.simple_vertex_array(self.p_basic, seg, "in_position")
             self.p_basic["u_color"].write(np.array(color, "f4").tobytes())
             vao.render(moderngl.LINES, vertices=2)
@@ -432,8 +538,12 @@ class Viewport(QOpenGLWidget):
                      @ np.diag([0.1, 0.1, 0.1, 1.0]))
             self.p_lambert["u_model"].write(mb(m_txt))
             self.p_lambert["u_color"].write(np.array(t["color"], "f4").tobytes())
-            tvao = ctx.vertex_array(self.p_lambert, [(vb, "3f", "in_position"),
-                                                     (nb, "3f", "in_normal")])
+            if t.get("glitch"):
+                self.p_glitch["u_model"].write(mb(m_txt))
+                tvao = ctx.vertex_array(self.p_glitch, [(vb, "3f", "in_position")])
+            else:
+                tvao = ctx.vertex_array(self.p_lambert, [(vb, "3f", "in_position"),
+                                                         (nb, "3f", "in_normal")])
             tvao.render(moderngl.TRIANGLES)
             tvao.release()
 
@@ -456,19 +566,56 @@ class Viewport(QOpenGLWidget):
                 gvao.release(); gbuf.release()
             ctx.enable(moderngl.DEPTH_TEST)
 
-        # present: blit render target -> Qt's bound framebuffer
-        ctx.copy_framebuffer(qt_fb, self._rt_fbo)
+        # ---- post chain (Phase 9): SAO mask -> blur V -> blur H -> composite ---
+        ctx.disable(moderngl.DEPTH_TEST)
+        if self.sao_enabled:
+            self._sao_rt.use()
+            ctx.clear(1.0, 1.0, 1.0, 1.0)
+            self._rt_depth_tex.use(0)
+            self.p_sao["uProj"].write(mb(proj))
+            self.p_sao["uInvProj"].write(mb(np.linalg.inv(proj).astype("f4")))
+            self.p_sao["uNear"].value = CAMERA.near
+            self.p_sao["uFar"].value = CAMERA.far
+            self.p_sao["uSize"].value = (w, h)
+            self.p_sao["uScale"].value = WORLD.sao["saoScale"]
+            self.p_sao["uIntensity"].value = WORLD.sao["saoIntensity"]
+            self.p_sao["uBias"].value = WORLD.sao["saoBias"]
+            self.p_sao["uKernelRadius"].value = WORLD.sao["saoKernelRadius"]
+            self._quad_vaos[id(self.p_sao)].render(moderngl.TRIANGLES)
 
-        # pending frame grab (CI smoke / golden harness) — reads our own RT,
+            cutoff = 0.01 * (CAMERA.far - CAMERA.near)          # saoBlurDepthCutoff
+            for prog, src_tex, dst_rt in ((self.p_vblur, self._sao_tex, self._blur_rt),
+                                          (self.p_hblur, self._blur_tex, self._sao_rt)):
+                dst_rt.use()
+                ctx.clear(1.0, 1.0, 1.0, 1.0)
+                src_tex.use(0)
+                self._rt_depth_tex.use(1)
+                prog["uSize"].value = (w, h)
+                prog["uNear"].value = CAMERA.near
+                prog["uFar"].value = CAMERA.far
+                prog["uDepthCutoff"].value = cutoff
+                self._quad_vaos[id(prog)].render(moderngl.TRIANGLES)
+
+        self._final_rt.use()
+        ctx.clear(0.0, 0.0, 0.0, 1.0)
+        self._rt_tex.use(0)
+        self._sao_tex.use(1)
+        self.p_comp["uUseMask"].value = 1.0 if self.sao_enabled else 0.0
+        self._quad_vaos[id(self.p_comp)].render(moderngl.TRIANGLES)
+        ctx.enable(moderngl.DEPTH_TEST)
+
+        # present: blit final -> Qt's bound framebuffer
+        ctx.copy_framebuffer(qt_fb, self._final_rt)
+
+        # pending frame grab (CI smoke / golden harness) — reads the final buffer,
         # i.e. exactly what was blitted to screen this frame
         grab = getattr(self, "_grab", None)
         if grab:
             from PySide6.QtGui import QImage
-            self._rt_fbo.use()
             path, on_done = grab
             self._grab = None
             try:
-                data = self._rt_tex.read()
+                data = self._final_tex.read()
                 arr = np.frombuffer(data, np.uint8).reshape(h, w, 4)[::-1]
                 img = QImage(arr.tobytes(), w, h, 4 * w, QImage.Format_RGBA8888).copy()
                 ok = img.save(path, "PNG")
@@ -489,7 +636,11 @@ class Viewport(QOpenGLWidget):
         now = time.perf_counter() * 1000
         dt = now - self._last_ms if self._last_ms else 16.0
         self._last_ms = now
-        if self.tweens.active or getattr(self, "_grab", None):
+        anim = bool(self.tweens.active) or getattr(self, "_grab", None) is not None
+        if any(t.get("glitch") for t in self.topics):
+            self._u_time += TOPIC.animated_shader_u_time_step   # web: u_time += .01/frame
+            anim = True
+        if anim:
             self.tweens.tick(dt)
             self.update()
 
@@ -518,9 +669,72 @@ class Viewport(QOpenGLWidget):
         pos, tgt = CAMERA.start_position, CAMERA.start_target
         return self.tween_camera(target=tgt, position=pos, duration=TWEEN.home_duration_ms)
 
-    def fly_to(self, center, duration=TWEEN.dblclick_duration_ms):
+    def fly_to(self, center, duration=TWEEN.dblclick_duration_ms, record=True):
+        if record:
+            self.pose_hist.push(tuple(center))
         pos = tuple(np.array(center) + np.array(TWEEN.settle_offset))
         return self.tween_camera(target=tuple(center), position=pos, duration=duration)
+
+    # ---------------------------------------------------------- Phase 5 actions
+    def pose_prev(self):
+        p = self.pose_hist.prev()
+        if p is None:
+            self.on_status("no saved poses")     # D4 guard (web crashed here)
+            return None
+        self.fly_to(p, TWEEN.focus_duration_ms, record=False)
+        return p
+
+    def pose_next(self):
+        p = self.pose_hist.next()
+        if p is None:
+            self.on_status("no saved poses")
+            return None
+        self.fly_to(p, TWEEN.focus_duration_ms, record=False)
+        return p
+
+    def neighbours(self, uid):
+        out = []
+        for l in self.links:
+            if l["a"] == uid:
+                out.append(l["b"])
+            elif l["b"] == uid:
+                out.append(l["a"])
+        return out
+
+    def tour(self, direction: str):
+        """PageDown/PageUp child tour with the spec §7.2 double-advance quirk."""
+        t = self._topic(self.selected_uid)
+        if t is None:
+            return None
+        nbrs = self.neighbours(t["uid"])
+        fly_idx, t["childViewIndex"], self.tour_last = tour_step(
+            t.get("childViewIndex", 0), self.tour_last, direction, len(nbrs))
+        if fly_idx is None:
+            return None
+        n = self._topic(nbrs[fly_idx])
+        center = (n["pos"][0], n["pos"][1] + TOPIC.box_y_offset, n["pos"][2])
+        self.fly_to(center, TWEEN.tour_duration_ms, record=False)
+        return n["uid"]
+
+    def apply_glitch(self, uid=None):
+        t = self._topic(uid or self.selected_uid)
+        if t is not None:
+            t["glitch"] = True
+        return t
+
+    def set_sao(self, enabled: bool):
+        self.sao_enabled = bool(enabled)
+        self.update()
+        return self.sao_enabled
+
+    def move_marker_to_ground(self, o, d):
+        hit = ground_plane_hit(o, d, 0.5)
+        if hit is None:
+            return None
+        self.axis_marker = [hit[0], hit[2]]
+        self.fly_to((hit[0], hit[1] + 100.0, hit[2]), TWEEN.dblclick_duration_ms, record=True)
+        self.update()
+        return hit
 
     # ------------------------------------------------------------------ picking
     def _ray(self, x, y):
@@ -638,8 +852,9 @@ class Viewport(QOpenGLWidget):
             self.fly_to((t["pos"][0], t["pos"][1], t["pos"][2]))
             self.on_status(f"fly-to {uid}")
         else:
-            w, h = self.width(), max(self.height(), 1)
-            self.on_status("dblclick ground: insertion marker move (Phase 6)")
+            o, d = self._ray(e.position().x(), e.position().y())
+            if self.move_marker_to_ground(o, d):
+                self.on_status("insertion marker moved (Add Topic will place here)")
 
     def wheelEvent(self, e):
         self.camera.wheel_dolly(e.angleDelta().y() * -1)
@@ -676,7 +891,8 @@ class Viewport(QOpenGLWidget):
     def add_topic(self, message, color, add_light):
         self.next_topic_idx += 1
         uid = f"new{self.next_topic_idx}"
-        t = {"uid": uid, "pos": list(TOPIC.default_position), "rot": [0.0, 0.0, 0.0],
+        pos = resolve_place(list(TOPIC.default_position), self.axis_marker)
+        t = {"uid": uid, "pos": pos, "rot": [0.0, 0.0, 0.0],
              "scale": list(TOPIC.default_scale),
              "color": [float(x) for x in color], "message": message, "light_off": not add_light}
         self.topics.append(t)

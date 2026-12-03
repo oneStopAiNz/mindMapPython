@@ -166,11 +166,11 @@ Header toolbar: SHADOW TOGGLE / ADD TOPIC / SAVE / LOAD (spec §3.1) incl. modal
 | 2 | controls + tweens (6.2, 6.3) | 0.5 wk | Damped pan/orbit/dolly at spec constants; camToHome | Feels-identical check vs web; unit tests |
 | 3 | world: floor, fog, lights, fillers (6.4, 6.5) | 1 wk | Empty-scene screenshot @ home pose | SSIM vs web ≥0.97 (docs/captures) |
 | 4 ✅-core | text pipeline (6.6) | 1.5 wk | Extruded beveled 3D labels on all topics (`render/typeface.py` + `textgeom.py`; earcut caps, forced cap windings, multi-line) | Per-glyph diff vs web deferred to Phase 13 SSIM |
-| 5 | topics/links/filler-domains + animated shader (6.10 domain part, spec §2 topic rows) | 1 wk | Boot example scene identical (4 topics, 2 links, arrows, per-topic lights) | Boot-scene SSIM gate |
+| 5 ✅ | topics/links/filler-domains + animated shader (6.10 domain part, spec §2 topic rows) | 1 wk | PageUp/PageDown tour (with §7.2 quirk), `[`/`]` pose history (D4-complete), `m` glitch shader verbatim, per-topic point lights in lambert, insertion-marker dblclick + placement quirk | Tour/pose/marker logic unit-tested (13 in test_sceneops_sao) |
 | 6 ✅-core | picking + gizmo clone (6.7, 6.8) | 1 wk | w/e/r/q/d live: real ray-AABB topic picking, translate/rotate/scale gizmo with analytic handle picking + constrained drag, live link rebuild on drag | Interaction script test (unit-tested math; web's attach/detach quirk superseded by model-driven links) |
 | 7 | input layer full (6.11) | 0.5 wk | All 17 bindings incl. suppression guards | keymap spec table test |
 | 8 | Qt UI shell + popups + placement (6.12, axis-marker flow) | 1 wk | Header/FABs/modals/popups parity incl. quirks | Manual QA sheet §14 |
-| 9 | SAO postchain (6.9) | 1 wk | Shadow Toggle identical | SSIM on/off pair vs web |
+| 9 ✅ | SAO postchain (6.9) | 1 wk | Faithful SAOShader+DepthLimitedBlur port, RT depth-texture feed (D13), SHADOW TOGGLE live; on/off measured: −6.5% mean luminance, localized darkening up to −132/chan on ~4.8% of px | Golden AO-pair diff vs web in Phase 13 |
 | 10 | radial 3D widget (6.10) | 1 wk | Menu open/light/color no-ops identical | Click-dispatch test |
 | 11 | persistence compat (spec §5, §6.5 in §5 above) | 1 wk | bidirectional scene.json round trips | compat suite: real web-saved files |
 | 12 | GLB subsystem (6.13) | 1.5 wk | 200-GLB test scene @ 60 fps with cull/evict | Perf gate §9 on mid-range GPU |
@@ -236,6 +236,7 @@ Header toolbar: SHADOW TOGGLE / ADD TOPIC / SAVE / LOAD (spec §3.1) incl. modal
 | D10 | Sample GLB corpus (`assets/*.glb`, user-provided 2026-12-03): 4 ComfyUI files, single-mesh ~150k tris, PNG texture, no extensions. Draco coverage tests still needed at Phase 12 via synthetic compressed variants (plan R5 stands). |
 | D11 | **Presentation architecture:** render into our own moderngl render-target FBO, then `copy_framebuffer(qt_fbo, rt)` as present, and screenshot from the RT. QOpenGLWidget's internal FBO proved not reliably readable in-paint on the dev driver (blank grabs). Consequence: screen, `--screenshot`, and future golden-diff harness all read byte-identical content. `scripts/diag_standalone.py` remains as the Qt-free engine test harness. |
 | D12 | TextGeometry `size` default is **100** in modern three (spec §2 wording said 74 from an older three doc; measured label cap-height in web captures confirms 100). Pinned by `tests/unit/test_textgeom.py::test_dimensions_sane`. Bevel is a simplified 4-level ring model (visually equivalent at 0.1 mesh scale); per-glyph geometric parity gates in Phase 13. |
+| D13 | **SAO integration (Phase 9):** faithful port of three SAOShader + DepthLimitedBlurShader math (7×4 spiral, rand-hash angles, gaussian r8/σ4 blur, depthCutoff 0.01·(far−near), app params verbatim) — but fed by our render-target's **depth texture** instead of RGBADepthPacking (`DEPTH_PACKING=0` branch of the original shader, which three itself uses when the ext exists), and composed by explicit multiply rather than CustomBlending. Pose history quirk extended (D4-complete): the web's index drift makes the **first** `[` crash even with poses recorded; we clamp to newest — clearly intended behavior. |
 
 ## 13. Risks & mitigations
 

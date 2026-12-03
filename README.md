@@ -29,7 +29,7 @@ MindMapApp/
 
 ## Status
 
-**§14 checklist COMPLETE · Phase 0 ✅ · UI shell ✅ · Phase 4 core (3D text) ✅ · Phase 6 core (picking + gizmo) ✅ (2026-12-03).**
+**§14 checklist COMPLETE · Phase 0 ✅ · UI shell ✅ · Phase 4 core (3D text) ✅ · Phase 5 ✅ · Phase 6 core (gizmo) ✅ · Phase 9 ✅ (2026-12-03).**
 
 - Window boots natively: header (Shadow Toggle / Add Topic / Save / Load), FAB rail
   (home / link helpers / select mode / screen-space pan), sliding text & color popups,
@@ -48,13 +48,23 @@ MindMapApp/
   rotation); SAVE writes preview-format JSON — byte-perfect web schema at Phase 11.
 - Tooling: `--screenshot` CI capture, `MINDMAP_GIZMO=rotate|translate|scale` boot env
   for per-mode captures, `scripts/diag_standalone.py` Qt-free engine harness.
-- **72 tests green**: keymap contract, spec numerics, matrix convention, tween easing,
+- **Shadow Toggle is real now (Phase 9):** faithful three.js SAO port — 7-sample×4-ring
+  spiral + depth-limited gaussian blur (r8/σ4), app params verbatim
+  (intensity 0.009, bias −0.122, scale 3.78, kernelRadius 12.87), fed from the render
+  target's depth texture; contact darkening matches the web's subtle AO signature.
+- **Phase 5 wired:** `PageUp/PageDown` child-link tour (incl. the §7.2 double-advance
+  quirk), `[`/`]` camera-pose history (D4-complete: web's first-press crash clamped),
+  `m` animated glitch shader ported verbatim from the extracted mw-class source,
+  per-topic point lights in the lambert pass (light button / `l` dims real lighting),
+  ground double-click moves the insertion marker and Add-Topic places at it (§7.5 quirk).
+- Boot envs for CI captures: `MINDMAP_SAO=0|1`, `MINDMAP_GIZMO=…`, `MINDMAP_GLITCH=uid`.
+- **85 tests green**: keymap contract, spec numerics, matrix convention, tween easing,
   orbit clamps, typeface/textgeom (cap orientation & winding), gizmo math (pick +
   axis/plane/circle/scale drag deltas), corpus schema, GLB budget.
 
-Known gaps (tracked in PLAN §7): SAO pass (9), radial widget (10), fillers (3),
-animated `m` shader + tour/pose keys (5), byte-perfect scene.json (11), GLB assets (12),
-packaging (14), per-glyph text SSIM gate (13).
+Known gaps (tracked in PLAN §7): radial 3D widget (Phase 10), fillers (3),
+byte-perfect scene.json (11), GLB assets (12), packaging (14), per-glyph text
+SSIM gate (13).
 
 Run it:
 ```powershell

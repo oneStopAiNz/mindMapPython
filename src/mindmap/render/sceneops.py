@@ -1,0 +1,97 @@
+"""Pure scene operations: camera pose history, child-link tour, placement markers.
+
+Faithful ports of the web handler snippets (docs/parity-spec.md §4 & §7) —
+kept GL-free and Qt-free so they can be unit-tested directly.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+
+class PoseHistory:
+    """cameraPoses[] + cameraPoseIndex in the web app (index starts at 1, list
+    starts empty; pushes happen on focus 'f' and double-click fly-to).
+
+    Web quirks §7.1/D4 extended: the web's index drifts past the list end by
+    one on every push, so the FIRST '[' press yields undefined (crash) even
+    with poses recorded. We clamp to the newest valid entry — the behavior the
+    web clearly intended.
+    """
+
+    def __init__(self):
+        self.poses: list[tuple] = []
+        self.index = 1
+
+    def push(self, pose):
+        self.poses.append(tuple(pose))
+        self.index += 1
+
+    def prev(self):
+        if not self.poses:
+            return None
+        self.index -= 1
+        if self.index < 0:
+            self.index = len(self.poses) - 1
+        if self.index >= len(self.poses):          # D4-complete clamp (web: crash)
+            self.index = len(self.poses) - 1
+        return self.poses[self.index]
+
+    def next(self):
+        if not self.poses:
+            return None
+        self.index += 1
+        if self.index >= len(self.poses):
+            self.index = 0
+        if self.index >= len(self.poses):          # single-pose edge
+            self.index = len(self.poses) - 1
+        return self.poses[self.index]
+
+
+def tour_step(child_idx: int, last_key: str | None, direction: str, n_links: int):
+    """PageDown/PageUp child tour, replicated exactly including the double
+    advance after a direction change (spec §7.2, decision D3: reproduce).
+
+    Returns (fly_index, new_child_idx, new_last_key); fly_index None -> no links.
+    """
+    if n_links <= 0:
+        return None, child_idx, last_key
+    idx = child_idx
+    if direction == "down":
+        if last_key == "up":
+            idx -= 1
+        idx -= 1
+        if idx < 0:
+            idx = n_links - 1
+        return idx, idx, "down"
+    # up
+    if last_key == "down":
+        idx += 1
+    if idx >= n_links:
+        idx = 0
+    fly = idx
+    idx += 1                      # the quirk: extra advance AFTER flying
+    return fly, idx, "up"
+
+
+def ground_plane_hit(ray_o, ray_d, plane_y: float = 0.5):
+    """Ray vs horizontal plane (web: axisHelper moves to hit.y+0.5)."""
+    o = np.asarray(ray_o, "f8")
+    d = np.asarray(ray_d, "f8")
+    if abs(d[1]) < 1e-9:
+        return None
+    t = (plane_y - o[1]) / d[1]
+    if t <= 0:
+        return None
+    p = o + d * t
+    return (float(p[0]), float(p[1]), float(p[2]))
+
+
+def resolve_place(pos, marker) -> list:
+    """uiAddTopic quirk (spec §7.5): x==0 or z==0 -> axis-marker coordinate."""
+    out = list(pos)
+    if out[0] == 0:
+        out[0] = marker[0]
+    if out[2] == 0:
+        out[2] = marker[1]
+    return out

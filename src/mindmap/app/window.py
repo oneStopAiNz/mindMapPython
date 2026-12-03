@@ -170,12 +170,20 @@ class MainWindow(QMainWindow):
             "light_or_link": self.act_light_or_link,
             "open_color_popup": self.act_color,
             "open_text_popup": self.act_text,
-            "apply_animated_shader": lambda: self._future("animated shader (Phase 5)", "m"),
-            "tour_child_back": lambda: self._future("child tour back (Phase 5)", "PageDown"),
-            "tour_child_forward": lambda: self._future("child tour fwd (Phase 5)", "PageUp"),
-            "pose_prev": lambda: self._future("camera pose back (Phase 5)", "["),
-            "pose_next": lambda: self._future("camera pose fwd (Phase 5)", "]"),
+            "apply_animated_shader": self.act_glitch,
+            "tour_child_back": lambda: self.act_tour("down"),
+            "tour_child_forward": lambda: self.act_tour("up"),
+            "pose_prev": self.viewport.pose_prev,
+            "pose_next": self.viewport.pose_next,
         })
+
+    def act_glitch(self):
+        t = self.viewport.apply_glitch()
+        self.set_status(f"animated shader applied to {t['uid']}" if t else "nothing selected")
+
+    def act_tour(self, direction):
+        uid = self.viewport.tour(direction)
+        self.set_status(f"tour {direction} -> {uid}" if uid else "selected topic has no links")
 
     def _gizmo(self, mode: str):
         self.viewport.gizmo_set_mode(mode)
@@ -221,7 +229,8 @@ class MainWindow(QMainWindow):
 
     # ---------------------------------------------------------------- actions
     def act_shadow_toggle(self):
-        self.set_status("SAO post-pass arrives Phase 9 — toggle state remembered")
+        on = self.viewport.set_sao(not self.viewport.sao_enabled)
+        self.set_status(f"SAO ambient occlusion {'ON' if on else 'OFF'} (composer pass 1)")
 
     def act_add_topic(self):
         dlg = AddTopicDialog(self)
