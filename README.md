@@ -112,6 +112,11 @@ additive `assets` key the old web ignores harmlessly.
   land grounded, the status bar reports `auto-healed N legacy asset lift(s)`, and
   the next SAVE re-writes the file clean forever. Deliberate heights are untouched
   (signature is tight; guarded by tests).
+- **Loads are GL-safe (D24)**: rebuilding GPU buffers during LOAD must happen with the
+  widget context current — silently dropped GL calls used to make the whole skyline
+  vanish when loading scene files (data fine, nothing drawn). Fixed with an explicit
+  makeCurrent/doneCurrent discipline + deferred rebuild path; your `scene.json` now
+  renders the full 1500-tower skyline, grounded parlour asset, links and topics.
 - **143 tests green**: keymap contract, spec numerics, matrix convention, tween easing,
   orbit clamps, typeface/textgeom (cap orientation & winding), gizmo math (pick +
   axis/plane/circle/scale drag deltas), filler spec + codec + slab picking +

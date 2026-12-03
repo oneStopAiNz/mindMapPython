@@ -919,6 +919,8 @@ class Viewport(QOpenGLWidget):
         view = look_at(eye, self.camera.target)
         mvp = (proj @ view)
         cam_np = np.array(eye, "f4")
+        if getattr(self, "_links_dirty", False):
+            self._rebuild_dynamic()
 
         # ground
         gx = 4000.0
@@ -1764,15 +1766,25 @@ class Viewport(QOpenGLWidget):
         self._sel = {"kind": "topic" if self.topics else None,
                      "uid": self.selected_uid,
                      "obj": self.topics[0] if self.topics else None,
-                     "filler": None}
-        for _m0, vb, nb in list(self._text_cache.values()):
-            if self.ctx:
-                vb.release(); nb.release()
+                     "filler": None, "adapter": None}
+        # GL object churn (release + rebuild) must run with the widget context
+        # current — Qt only guarantees it inside GL callbacks (D24: outside,
+        # filler/link rebuilds silently produced nothing).
+        old_texts = list(self._text_cache.values())
         self._text_cache.clear()
-        self._rebuild_dynamic()
         if self.ctx:
-            self._rebuild_filler_gpu("all")
+            self.makeCurrent()
+            try:
+                for _m0, vb, nb in old_texts:
+                    vb.release(); nb.release()
+                self._rebuild_dynamic()
+                self._rebuild_filler_gpu("all")
+            finally:
+                self.doneCurrent()
             self._filler_dirty = None
+            self._links_dirty = False
+        else:
+            self._links_dirty = True          # paint will rebuild once GL exists
         self.gizmo.attach(self._sel["obj"])
         self.gizmo.visible = self.select_mode and self._sel["obj"] is not None
         self.update()
