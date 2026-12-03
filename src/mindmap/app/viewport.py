@@ -597,13 +597,15 @@ class Viewport(QOpenGLWidget):
     # ------------------------------------------------------------------ GLB assets
     def set_assets(self, entries):
         """Replace the asset manifest (normalized); queues payload loads."""
+        import copy
         self.asset_manifest = normalize_assets(entries)
         self.asset_nodes = []
         self._asset_queue = []
         seen_files = set()
         for e in self.asset_manifest:
             node = dict(e)
-            node["state"] = "pending"
+            node["transform"] = copy.deepcopy(e["transform"])  # pump lifts seat y;
+            node["state"] = "pending"                          # keep manifest pristine
             node["sha"] = None
             node["center"] = None
             node["half"] = None
@@ -614,6 +616,30 @@ class Viewport(QOpenGLWidget):
         self.asset_stats["pending"] = len(self._asset_queue)
         self.update()
         return len(self.asset_nodes)
+
+    def asset_report(self):
+        ready = sum(1 for x in self.asset_nodes if x["state"] == "ready")
+        err = len(self.asset_stats["quarantined"])
+        return {"nodes": len(self.asset_nodes), "ready": ready,
+                "pending": self.asset_stats["pending"], "quarantined": err}
+
+    def add_asset_paths(self, files, origin=None, spacing=160.0, scale=100.0):
+        """User-facing import (ADD GLB button / drag-drop). Returns node count.
+
+        Placed in a row starting at the insertion marker (x,z), seated on the
+        ground by the loader pump; manifest-friendly absolute paths."""
+        ox, oz = origin if origin is not None else (self.axis_marker[0], self.axis_marker[1])
+        base = list(self.asset_manifest)
+        new = []
+        for i, f in enumerate(files):
+            new.append({
+                "file": str(f).replace("\\", "/"),
+                "name": Path(f).stem,
+                "transform": {"position": [float(ox) + i * spacing, 0.0, float(oz)],
+                              "rotation": [0.0, 0.0, 0.0], "scale": [scale] * 3},
+                "visible": True, "cullable": True,
+            })
+        return self.set_assets(base + new)
 
     def _asset_pump(self, budget=2):
         """Drain up to `budget` file loads per frame (keeps UI interactive)."""

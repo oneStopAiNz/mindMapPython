@@ -47,6 +47,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("MindMap Example")
         self.resize(1280, 760)
         self.setStyleSheet(HEADER_QSS)
+        self.setAcceptDrops(True)
 
         root = QWidget()
         root.setObjectName("root")
@@ -67,6 +68,7 @@ class MainWindow(QMainWindow):
         for label, slot in (
             ("SHADOW TOGGLE", self.act_shadow_toggle),
             ("ADD TOPIC", self.act_add_topic),
+            ("ADD GLB", self.act_add_glb),
             ("SAVE", self.act_save),
             ("LOAD", self.act_load),
         ):
@@ -294,6 +296,40 @@ class MainWindow(QMainWindow):
 
     def act_light_or_link(self):
         self.set_status(self.viewport.light_or_link())
+
+    def act_add_glb(self):
+        last = getattr(self, "_last_asset_dir", None) or str(Path.home())
+        files, _ = QFileDialog.getOpenFileNames(
+            self, "Import GLB assets", last, "GLB models (*.glb)")
+        if not files:
+            return
+        self._last_asset_dir = str(Path(files[0]).parent)
+        n = self.viewport.add_asset_paths(files)
+        self._post_asset_status(f"{n} asset nodes queued")
+
+    def _post_asset_status(self, prefix: str):
+        r = self.viewport.asset_report()
+        msg = f"{prefix} — ready {r['ready']}/{r['nodes']}, pending {r['pending']}"
+        if r["quarantined"]:
+            msg += f", QUARANTINED {r['quarantined']} (see status log)"
+            print("[quarantine]", self.viewport.asset_stats["quarantined"][-3:])
+        self.set_status(msg)
+        self.viewport.update()
+
+    # ------------------------------------------------------------- drag & drop
+    def dragEnterEvent(self, e):
+        urls = e.mimeData().urls() if e.mimeData().hasUrls() else []
+        if any(u.toLocalFile().lower().endswith(".glb") for u in urls):
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        files = [u.toLocalFile() for u in e.mimeData().urls()
+                 if u.toLocalFile().lower().endswith(".glb")]
+        if not files:
+            return
+        e.acceptProposedAction()
+        n = self.viewport.add_asset_paths(files)
+        self._post_asset_status(f"{n} asset nodes queued via drop")
 
     # ---------------------------------------------------------------- popups
     def act_color(self):

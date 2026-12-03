@@ -42,7 +42,7 @@ cooldown + CPU-retained re-upload), quarantine for bad/Draco files, and CLI flag
 `--assets DIR` / `--perf N`. Asset manifests persist inside `scene.json` under an
 additive `assets` key the old web ignores harmlessly.
 
-- Window boots natively: header (Shadow Toggle / Add Topic / Save / Load), FAB rail
+- Window boots natively: header (Shadow Toggle / Add Topic / **Add GLB** / Save / Load), FAB rail
   (home / link helpers / select mode / screen-space pan), sliding text & color popups,
   Add-Topic modal with the spec's exact fields (incl. the unused intensity slider).
 - Viewport: grid ground, fog, topic boxes w/ spec light rig (Lambert preview), link
@@ -98,4 +98,13 @@ Run it:
 ```powershell
 cd MindMapApp; .venv\Scripts\python -m mindmap.app.main                          # interactive
 .venv\Scripts\python -m mindmap.app.main tests\compat\corpus\scene_boot.json     # open a web-saved scene
+.venv\Scripts\python -m mindmap.app.main --assets assets                         # queue every .glb in a folder
+.venv\Scripts\python -m mindmap.app.main tmp\scene200.json --perf 150            # 200-asset cull/perf gate
 ```
+
+Loading a GLB into the running app (any of):
+- **ADD GLB** button in the header — multi-select files; they appear at the
+  insertion marker (double-click ground to move it first, like the web's Add Topic)
+- **drag & drop** `.glb` files anywhere onto the window
+- launch with `--assets <folder>`; or a scene.json with an `"assets"` manifest
+- status bar reports `ready/pending/quarantined` per import

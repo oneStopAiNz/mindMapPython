@@ -121,6 +121,9 @@ def gui(scene: str | None = None, screenshot: str | None = None,
     if os.environ.get("MINDMAP_WIDGET") == "1":
         win.viewport.widget_open = True
         win.viewport._widget_anim = 1.0
+    addglb = os.environ.get("MINDMAP_ADDGLB")      # ';'-separated paths (CI for the ADD GLB button)
+    if addglb:
+        win.viewport.add_asset_paths([f for f in addglb.split(";") if f.strip()])
 
     if screenshot:
         Path(screenshot).parent.mkdir(parents=True, exist_ok=True)

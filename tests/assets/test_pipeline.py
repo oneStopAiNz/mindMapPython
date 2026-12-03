@@ -1,8 +1,11 @@
 """Phase 12 asset pipeline tests — culling math, VRAM cache, manifest, GLB
 payload extraction against the user's sample corpus, headless pump."""
 
+import os
 import time
 from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 import pytest
@@ -148,7 +151,37 @@ def test_quarantine_paths(tmp_path):
     assert e2.value.kind in ("parse", "draco-required")
 
 
-# --------------------------------------------------------------------- headless pump
+# --------------------------------------------------------------------- import api
+@pytest.mark.skipif(not ASSETS, reason="no sample glbs")
+def test_add_asset_paths_row_and_pristine_manifest(qapp):
+    from mindmap.app.viewport import Viewport
+    vp = Viewport()
+    vp.axis_marker = [500.0, -300.0]
+    n = vp.add_asset_paths([str(ASSETS[0]), str(ASSETS[1])])
+    assert n == 2
+    a, b = vp.asset_nodes
+    assert a["transform"]["position"][0] == 500.0
+    assert abs(b["transform"]["position"][0] - (500.0 + 160.0)) < 1e-6   # row spacing
+    vp._asset_pump(budget=100)
+    lifted = vp.asset_nodes[0]["transform"]["position"][1]
+    # manifest must stay pristine (no baked lift) and re-queue must not double-lift
+    assert vp.asset_manifest[0]["transform"]["position"][1] == 0.0
+    vp.add_asset_paths([str(ASSETS[1])])           # re-sets everything
+    vp._asset_pump(budget=100)
+    assert abs(vp.asset_nodes[0]["transform"]["position"][1] - lifted) < 1e-6
+
+
+@pytest.mark.skipif(not ASSETS, reason="no sample glbs")
+def test_asset_report_headless(qapp):
+    from mindmap.app.viewport import Viewport
+    vp = Viewport()
+    vp.add_asset_paths([str(ASSETS[0])])
+    r = vp.asset_report()
+    assert r["nodes"] == 1 and r["pending"] == 1 and r["ready"] == 0
+    vp._asset_pump(budget=10)
+    r = vp.asset_report()
+    assert r["ready"] == 1 and r["pending"] == 0 and r["quarantined"] == 0
+
 @pytest.mark.skipif(not ASSETS, reason="no sample glbs")
 def test_set_assets_and_pump_headless(qapp):
     os_env = __import__("os").environ
