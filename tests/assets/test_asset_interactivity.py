@@ -1,0 +1,111 @@
+"""D20 asset interactivity: adapter math, picking, save-sync, delete/duplicate."""
+
+import math
+import os
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import numpy as np
+import pytest
+
+from mindmap.render.gizmo import Gizmo, TransformAdapter
+
+ASSETS = sorted((Path(__file__).resolve().parents[2] / "assets").glob("*.glb"))
+pytest.importorskip("PySide6")
+
+
+def test_adapter_roundtrip():
+    node = {"transform": {"position": [1.0, 2.0, 3.0],
+                          "rotation": [0.0, 0.0, 0.0], "scale": [100.0] * 3}}
+    a = TransformAdapter(node)
+    assert a["pos"] == [1.0, 2.0, 3.0]
+    assert a.get("_box_y", -20.0) == 0.0
+    a["pos"] = [5.0, 6.0, 7.0]
+    assert node["transform"]["position"] == [5.0, 6.0, 7.0]
+    with pytest.raises(KeyError):
+        a["nope"]
+
+
+def test_gizmo_center_on_adapter():
+    node = {"transform": {"position": [10.0, 20.0, 30.0],
+                          "rotation": [0.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0]}}
+    g = Gizmo()
+    g.attach(TransformAdapter(node))
+    assert np.allclose(g.center(), [10.0, 20.0, 30.0])     # _box_y 0 for assets
+
+
+@pytest.fixture(scope="module")
+def vpa(qapp):
+    from mindmap.app.viewport import Viewport
+    vp = Viewport()
+    vp.resize(1200, 800)
+    return vp
+
+
+@pytest.mark.skipif(not ASSETS, reason="no sample glbs")
+def test_pick_select_and_move_asset(vpa):
+    vpa.axis_marker = [300.0, 400.0]
+    vpa.add_asset_paths([str(ASSETS[0])])
+    vpa._asset_pump(budget=10)
+    node = vpa.asset_nodes[0]
+    assert node["state"] == "ready" and node["center"] is not None
+    # project node center to widget px and pick it
+    from mindmap.render.matrix import look_at, perspective
+    from mindmap.spec_constants import CAMERA
+    eye = np.array(vpa.camera.position(), "f8")
+    M = perspective(CAMERA.fov, 1200 / 800, CAMERA.near, CAMERA.far) @ look_at(
+        eye, tuple(vpa.camera.target))
+    c = np.array(node["center"], "f8")
+    clip = M @ np.array([c[0], c[1], c[2], 1.0])
+    ndc = clip[:3] / clip[3]
+    px, py = (ndc[0] * 0.5 + 0.5) * 1200, (1 - (ndc[1] * 0.5 + 0.5)) * 800
+    # the ray must intersect the asset's world AABB (nearest-hit may legitimately
+    # be a closer filler cube standing in front — occlusion is correct behavior)
+    o, d = vpa._ray(px, py)
+    ca = np.array(node["center"], "f8")[None, :]
+    ha = np.array(node["half"], "f8")[None, :]
+    assert np.isfinite(vpa._slabs(o, d, ca - ha, ca + ha)[0])
+    hit = vpa.pick(px, py)
+    assert hit is not None                      # something selectable along the ray
+    vpa._select_at(("asset", node))             # direct asset selection path
+    assert vpa._sel["kind"] == "asset"
+    # move via adapter (what the gizmo drag does) then save must reflect it
+    adapter = vpa._sel["adapter"]
+    adapter["pos"] = [adapter["pos"][0] + 50.0, adapter["pos"][1], adapter["pos"][2]]
+    vpa._asset_recompute(node)
+    assert abs(float(node["center"][0]) - (c[0] + 50.0)) < 1e-6
+    saved = vpa.save_state()["assets"][0]["transform"]["position"]
+    assert abs(saved[0] - node["transform"]["position"][0]) < 1e-6
+
+
+@pytest.mark.skipif(not ASSETS, reason="no sample glbs")
+def test_asset_delete_and_duplicate(vpa):
+    n0 = len(vpa.asset_nodes)
+    node = vpa.asset_nodes[0]
+    vpa._set_selection("asset", node, None, None, adapter=TransformAdapter(node))
+    res = vpa.duplicate_selected()
+    assert res[0] == "asset" and len(vpa.asset_nodes) == n0 + 1
+    dup = vpa.asset_nodes[-1]
+    assert dup["state"] == "ready"                      # instant via file cache
+    assert abs(dup["transform"]["position"][0] - (node["transform"]["position"][0] + 160.0)) < 1e-6
+    assert abs(dup["transform"]["position"][1] - node["transform"]["position"][1]) < 1e-6
+    # delete both assets again
+    vpa._set_selection("asset", dup, None, None, adapter=TransformAdapter(dup))
+    assert vpa.delete_selected()[0] == "asset"
+    vpa._set_selection("asset", vpa.asset_nodes[0], None, None,
+                       adapter=TransformAdapter(vpa.asset_nodes[0]))
+    vpa.delete_selected()
+    assert vpa.asset_nodes == []
+    assert vpa.asset_manifest == []
+
+
+@pytest.mark.skipif(not ASSETS, reason="no sample glbs")
+def test_textures_present_in_payloads():
+    from mindmap.assets.glb import load_payload
+    for p in ASSETS:
+        pay = load_payload(str(p))
+        part = pay["parts"][0]
+        assert part["texture"] is not None, f"{p.name}: texture lost"
+        assert part["texture"]["w"] >= 256
+        assert 0.0 <= float(part["color"][0]) <= 2.0

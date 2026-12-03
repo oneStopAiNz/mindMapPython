@@ -84,15 +84,29 @@ additive `assets` key the old web ignores harmlessly.
   BTN clicks take priority over scene selection, menu tweens 350 ms.
   Fan ORDER is a documented reconstruction (PLAN D17) — the web ships no
   opened-menu capture; everything else is exact per recovered code.
+- **Assets are interactive (D20):** click a GLB — it selects (yellow world-AABB
+  wireframe + gear), drags with the **gizmo** (`w/e/r/q/f/d` all work; culling
+  bounds and picks update live during the drag), double-click flies to it,
+  Delete removes it (deliberate extension of web-parity D15 for the new type),
+  and every move/rotate/scale persists through SAVE (manifest synced from live
+  nodes). Ground-seating applies exactly once, including duplicates.
+- **Texture fix:** trimesh 5.x renamed `PBRMaterial.image` → `baseColorTexture`
+  (found by probing your files); float-vs-uint8 baseColorFactor now detected.
+  All four samples verified with their 1024² maps — see
+  `docs/captures/app_asset_selected_2026-12-04.png` (fireplace, frames, headstones).
 - Boot envs for CI captures: `MINDMAP_SAO=0|1`, `MINDMAP_GIZMO=…`, `MINDMAP_GLITCH=uid`,
-  `MINDMAP_LIGHTOFF=all|uid,…`, `MINDMAP_WIDGET=1`.
-- **103 tests green**: keymap contract, spec numerics, matrix convention, tween easing,
+  `MINDMAP_LIGHTOFF=all|uid,…`, `MINDMAP_WIDGET=1`, `MINDMAP_ADDGLB=a;b…`,
+  `MINDMAP_SELECTASSET=i`.
+- **139 tests green**: keymap contract, spec numerics, matrix convention, tween easing,
   orbit clamps, typeface/textgeom (cap orientation & winding), gizmo math (pick +
   axis/plane/circle/scale drag deltas), filler spec + codec + slab picking +
-  delete/duplicate parity, radial widget layout/pick/dispatch, corpus schema, GLB budget.
+  delete/duplicate parity, radial widget layout/pick/dispatch, corpus schema +
+  web-shape round-trips, GLB pipeline (culler/cache/payload/manifest) and asset
+  interactivity (adapter, save-sync, delete/duplicate, textures-present).
 
-Known gaps (tracked in PLAN §7): byte-perfect scene.json (11), GLB assets (12),
-packaging (14), per-glyph text + framing-matched SSIM harness (13).
+Known gaps (tracked in PLAN §7): framing-matched SSIM harness (13), packaging (14),
+Draco decoding (R5/D18 — quarantines cleanly today), PBR-exact material shading
+calibration (Phase 13 item, cosmetic not behavioral).
 
 Run it:
 ```powershell

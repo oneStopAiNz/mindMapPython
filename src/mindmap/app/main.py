@@ -124,6 +124,18 @@ def gui(scene: str | None = None, screenshot: str | None = None,
     addglb = os.environ.get("MINDMAP_ADDGLB")      # ';'-separated paths (CI for the ADD GLB button)
     if addglb:
         win.viewport.add_asset_paths([f for f in addglb.split(";") if f.strip()])
+    sel_asset = os.environ.get("MINDMAP_SELECTASSET")
+    if sel_asset:                                   # deterministic asset selection for CI
+        from PySide6.QtCore import QTimer as _QTT
+        def _do_select():
+            vp = win.viewport
+            vp._asset_pump(budget=200)
+            i = int(sel_asset)
+            if i < len(vp.asset_nodes) and vp.asset_nodes[i]["state"] == "ready":
+                node = vp.asset_nodes[i]
+                vp._select_at(("asset", node))
+                vp.gizmo_set_mode("translate")
+        _QTT.singleShot(1200, _do_select)
 
     if screenshot:
         Path(screenshot).parent.mkdir(parents=True, exist_ok=True)

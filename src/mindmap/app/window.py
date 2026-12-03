@@ -204,8 +204,12 @@ class MainWindow(QMainWindow):
 
     def act_duplicate(self):
         res = self.viewport.duplicate_selected()
-        self.set_status(f"duplicated filler cube -> c{res[0]}#{res[1]}" if res
-                        else "d duplicates filler cubes only (web parity)")
+        if res and res[0] == "asset":
+            self.set_status(f"asset duplicated -> '{res[1]}'")
+        elif res:
+            self.set_status(f"duplicated filler cube -> c{res[0]}#{res[1]}")
+        else:
+            self.set_status("d duplicates filler cubes/assets only (web parity)")
 
     def _future(self, what: str, key: str):
         self.set_status(f"'{key}' {what} — wired in later phase; shell active now")
@@ -284,10 +288,12 @@ class MainWindow(QMainWindow):
 
     def act_delete(self):
         res = self.viewport.delete_selected()
-        if res:
+        if res and res[0] == "asset":
+            self.set_status(f"removed asset '{res[1]}'")
+        elif res:
             self.set_status(f"deleted filler cube c{res[0]}#{res[1]}")
         else:
-            self.set_status("Delete affects filler cubes only (web parity: topics persist)")
+            self.set_status("Delete affects filler cubes/assets only (web parity: topics persist)")
 
     def act_focus(self):
         target = self.viewport.focus_selection()

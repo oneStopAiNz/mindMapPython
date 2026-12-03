@@ -85,17 +85,25 @@ def load_payload(path) -> dict:
         color = np.array([0.8, 0.8, 0.8, 1.0], "f4")
         try:
             mat = getattr(geom.visual, "material", None)
-            img = getattr(mat, "image", None)
             if mat is not None:
-                cf = getattr(mat, "baseColorFactor", None) or getattr(mat, "main_color", None)
+                # trimesh 5.x: PBRMaterial.baseColorTexture, float 0..1 factors;
+                # trimesh 4.x alias: .image; SimpleMaterial: main_color uint8
+                cf = getattr(mat, "baseColorFactor", None)
+                if cf is None:
+                    cf = getattr(mat, "main_color", None)
                 if cf is not None:
-                    c = np.asarray(cf, "f4") / 255.0
-                    color = c if c.shape == (4,) else np.array([c[0], c[1], c[2], 1.0], "f4")
-            if img is not None:
-                from PIL import Image
-                im = img.convert("RGBA") if hasattr(img, "convert") else Image.open(img).convert("RGBA")
-                arr = np.asarray(im)[::-1].copy()      # GL bottom-up
-                tex = {"w": arr.shape[1], "h": arr.shape[0], "rgba": arr}
+                    raw = np.asarray(cf, "f8")
+                    c = raw / 255.0 if raw.max() > 1.0 else raw
+                    color = np.array([c[0], c[1], c[2], 1.0], "f4")
+                img = getattr(mat, "baseColorTexture", None)
+                if img is None:
+                    img = getattr(mat, "image", None)      # trimesh 4 alias
+                if img is not None:
+                    from PIL import Image
+                    im = img.convert("RGBA") if hasattr(img, "convert") \
+                        else Image.open(img).convert("RGBA")
+                    arr = np.asarray(im)[::-1].copy()      # GL bottom-up
+                    tex = {"w": arr.shape[1], "h": arr.shape[0], "rgba": arr}
         except Exception:
             tex = None
         tris = len(faces)

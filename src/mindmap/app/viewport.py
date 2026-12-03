@@ -28,7 +28,7 @@ from mindmap.assets.manifest import normalize as normalize_assets
 
 from mindmap.io.scene_json import decode_scene, encode_scene
 from mindmap.render.camera import OrbitCamera
-from mindmap.render.gizmo import HOVER_COLOR, Gizmo
+from mindmap.render.gizmo import HOVER_COLOR, Gizmo, TransformAdapter
 from mindmap.render.matrix import look_at, mb, perspective, trs
 from mindmap.render.sao import (FRAG_BLUR, FRAG_COMPOSITE, FRAG_SAO, VERT_QUAD,
                                 blur_offsets, blur_weights)
@@ -677,18 +677,38 @@ class Viewport(QOpenGLWidget):
                     self._asset_mark_ready(node, sha)
         self.asset_stats["pending"] = len(self._asset_queue)
 
-    def _asset_mark_ready(self, node, sha):
+    def _asset_mark_ready(self, node, sha, seat=True):
         node["sha"] = sha
         node["state"] = "ready"
         payload = self._asset_payloads[sha]
-        min_y = min(float(p["bbox_min"][1]) for p in payload["parts"])
-        node["transform"]["position"][1] += -min_y * node["transform"]["scale"][1]
+        if seat:                    # duplicates of seated nodes must NOT re-lift
+            min_y = min(float(p["bbox_min"][1]) for p in payload["parts"])
+            node["transform"]["position"][1] += -min_y * node["transform"]["scale"][1]
+        self._asset_recompute(node)
+
+    def _asset_recompute(self, node):
+        """Refresh world AABB (for culling + picking + wireframe) from the
+        node's CURRENT transform — never re-applies the seating lift."""
+        payload = self._asset_payloads.get(node.get("sha"))
+        if payload is None:
+            return
         T = trs(position=node["transform"]["position"],
                 rotation_euler=node["transform"]["rotation"],
                 scale=node["transform"]["scale"])
         c, h = bounds_from_parts(payload["parts"], T)
         node["center"] = c
         node["half"] = h
+
+    def nodes_to_manifest(self):
+        out = []
+        for x in self.asset_nodes:
+            tr = x["transform"]
+            out.append({"file": x["file"], "name": x["name"],
+                        "transform": {"position": [float(v) for v in tr["position"]],
+                                      "rotation": [float(v) for v in tr["rotation"]],
+                                      "scale": [float(v) for v in tr["scale"]]},
+                        "visible": bool(x["visible"]), "cullable": bool(x["cullable"])})
+        return out
 
     def _asset_alloc(self, key, part):
         ctx = self.ctx
@@ -757,15 +777,19 @@ class Viewport(QOpenGLWidget):
         self.asset_stats["culled_nodes"] = culled
 
     # ------------------------------------------------------------------ selection
-    def _set_selection(self, kind, obj, uid=None, filler=None):
-        self._sel = {"kind": kind, "uid": uid, "obj": obj, "filler": filler}
+    def _set_selection(self, kind, obj, uid=None, filler=None, adapter=None):
+        self._sel = {"kind": kind, "uid": uid, "obj": obj, "filler": filler,
+                     "adapter": adapter}
         self.selected_uid = uid
-        if obj is not None:
+        if obj is not None and kind != "asset":
             self._edges_scale = tuple(obj["scale"])
             oy = obj.get("_box_y", -20.0)
             self._edge_model_pos = (obj["pos"][0], obj["pos"][1] + oy, obj["pos"][2])
-        self.gizmo.attach(obj)
-        self.gizmo.visible = self.select_mode and obj is not None
+        elif kind == "asset":
+            self._edges_scale = None    # asset edges drawn from center/half
+        gizmo_target = adapter if adapter is not None else obj
+        self.gizmo.attach(gizmo_target)
+        self.gizmo.visible = self.select_mode and gizmo_target is not None
         self.update()
 
     def _rebuild_dynamic(self):
@@ -947,17 +971,25 @@ class Viewport(QOpenGLWidget):
             vao.render(moderngl.LINES, vertices=2)
             vao.release(); seg.release()
 
-        # selection wireframe (BoxHelper yellow) — follows topic OR filler cube
+        # selection wireframe (BoxHelper yellow) — topic, filler cube OR asset AABB
         sel_obj = self._sel.get("obj")
+        sel_kind = self._sel.get("kind")
         if sel_obj is not None and self.select_mode:
             self.p_basic["u_color"].write(np.array([1, 1, 0], "f4").tobytes())
-            oy = sel_obj.get("_box_y", TOPIC.box_y_offset)
-            e = _box_edges(sel_obj["scale"]) + np.array(
-                [sel_obj["pos"][0], sel_obj["pos"][1] + oy, sel_obj["pos"][2]], "f4")
-            ebo = ctx.buffer(e.reshape(-1, 3).astype("f4").tobytes())
-            vao = ctx.simple_vertex_array(self.p_basic, ebo, "in_position")
-            vao.render(moderngl.LINES, vertices=24)
-            vao.release(); ebo.release()
+            e = None
+            if sel_kind == "asset":
+                if sel_obj.get("center") is not None:
+                    e = _box_edges(np.array(sel_obj["half"], "f8") * 2.08) \
+                        + np.array(sel_obj["center"], "f4")
+            else:
+                oy = sel_obj.get("_box_y", TOPIC.box_y_offset)
+                e = _box_edges(sel_obj["scale"]) + np.array(
+                    [sel_obj["pos"][0], sel_obj["pos"][1] + oy, sel_obj["pos"][2]], "f4")
+            if e is not None:
+                ebo = ctx.buffer(np.asarray(e, "f4").reshape(-1, 3).tobytes())
+                vao = ctx.simple_vertex_array(self.p_basic, ebo, "in_position")
+                vao.render(moderngl.LINES, vertices=24)
+                vao.release(); ebo.release()
 
         # ---- 3D text labels (Phase 4) -------------------------------------
         for k in [k for k in self._text_cache if self._topic(k) is None]:
@@ -1215,8 +1247,16 @@ class Viewport(QOpenGLWidget):
             self._widget_worlds = []
             return None
         oy = obj.get("_box_y", TOPIC.box_y_offset)
-        cx, cy, cz = obj["pos"][0], obj["pos"][1] + oy, obj["pos"][2]
-        sy, sz = obj["scale"][1], obj["scale"][2]
+        if self._sel["kind"] == "asset":
+            if obj.get("center") is None:
+                self._widget_worlds = []
+                return None
+            cx, cy, cz = obj["center"]
+            sy = obj["half"][1] * 2.0
+            sz = obj["half"][2] * 2.0
+        else:
+            cx, cy, cz = obj["pos"][0], obj["pos"][1] + oy, obj["pos"][2]
+            sy, sz = obj["scale"][1], obj["scale"][2]
         anchor = np.array([cx, cy + sy / 2.0 + 25.0, cz - sz / 2.0 - 5.0])
         right, up, _n = _bb_basis(np.asarray(eye, "f8"), anchor)
         anim = self._widget_anim
@@ -1361,7 +1401,33 @@ class Viewport(QOpenGLWidget):
             j = int(np.argmin(ts))
             if ts[j] < best_t:
                 best, best_t = ("filler", (ci, j)), float(ts[j])
+        for node in self.asset_nodes:                      # GLB assets (D20)
+            if node["state"] != "ready" or not node["visible"] or node.get("center") is None:
+                continue
+            c = np.array(node["center"], "f8")[None, :]
+            hn = np.array(node["half"], "f8")[None, :]
+            tn = float(self._slabs(o, d, c - hn, c + hn)[0])
+            if tn < best_t:
+                best, best_t = ("asset", node), tn
         return best
+
+    def sel_center(self):
+        kind, obj = self._sel["kind"], self._sel["obj"]
+        if obj is None:
+            return None
+        if kind == "asset":
+            return list(map(float, obj["center"])) if obj.get("center") is not None else None
+        oy = obj.get("_box_y", TOPIC.box_y_offset)
+        return [obj["pos"][0], obj["pos"][1] + oy, obj["pos"][2]]
+
+    def sel_top_center(self):
+        c = self.sel_center()
+        if c is None:
+            return None
+        obj = self._sel["obj"]
+        top = (obj["half"][1] if self._sel["kind"] == "asset"
+               else obj["scale"][1] / 2.0)
+        return [c[0], c[1] + top, c[2]]
 
     def _select_at(self, sel):
         """Apply a pick result to selection state."""
@@ -1374,6 +1440,9 @@ class Viewport(QOpenGLWidget):
             t = self._topic(key)
             self._set_selection("topic", t, key, None)
             return f"selected {key}"
+        if kind == "asset":
+            self._set_selection("asset", key, None, None, adapter=TransformAdapter(key))
+            return f"selected asset {key.get('name', 'asset')}"
         ci, idx = key
         obj = self.fillers[ci]["cubes"][idx]
         self._set_selection("filler", obj, None, (ci, idx))
@@ -1418,9 +1487,12 @@ class Viewport(QOpenGLWidget):
         if self._gizmo_dragging:
             o, d = self._ray(x, y)
             if self.gizmo.drag(o, d, np.array(self.camera.position())):
-                if self._sel["kind"] == "filler":
+                kind = self._sel["kind"]
+                if kind == "filler":
                     self._filler_dirty = self._sel["filler"][0]
-                elif self._sel["kind"] == "topic":
+                elif kind == "asset":
+                    self._asset_recompute(self._sel["obj"])
+                elif kind == "topic":
                     self._rebuild_dynamic()
             self.update()
             return
@@ -1455,10 +1527,11 @@ class Viewport(QOpenGLWidget):
         if sel:
             self._select_at(sel)
             kind, key = sel
-            obj = self._sel["obj"]
-            oy = obj.get("_box_y", TOPIC.box_y_offset if kind == "topic" else 0.0)
-            self.fly_to((obj["pos"][0], obj["pos"][1] + oy + obj["scale"][1] / 2, obj["pos"][2]))
-            self.on_status(f"fly-to {key}")
+            dest = self.sel_top_center()
+            if dest is not None:
+                self.fly_to(dest)
+            label = key if kind != "asset" else key.get("name", "asset")
+            self.on_status(f"fly-to {label}")
         else:
             o, d = self._ray(e.position().x(), e.position().y())
             if self.move_marker_to_ground(o, d):
@@ -1499,9 +1572,12 @@ class Viewport(QOpenGLWidget):
     def gizmo_set_mode(self, mode: str):
         self.gizmo.enabled = True
         self.gizmo.set_mode(mode)
-        if self.selected_uid is None and self.topics:
+        if self._sel.get("obj") is not None:
+            target = self._sel.get("adapter") or self._sel["obj"]
+            self.gizmo.attach(target)
+        elif self.selected_uid is None and self.topics:
             self.selected_uid = self.topics[0]["uid"]
-        self.gizmo.attach(self._topic(self.selected_uid))
+            self.gizmo.attach(self._topic(self.selected_uid))
         self.gizmo.visible = self.select_mode and self.gizmo.target is not None
         return self.gizmo.mode
 
@@ -1511,8 +1587,18 @@ class Viewport(QOpenGLWidget):
 
     def delete_selected(self):
         """Web parity (decision D15): the original's deleteSelected() loops ONLY
-        filler.cubesObjs — topics are not deletable via Delete, ever."""
-        if self._sel["kind"] != "filler":
+        filler.cubesObjs — topics are not deletable via Delete, ever.
+        Assets (D20, new capability) are removable too."""
+        kind = self._sel["kind"]
+        if kind == "asset":
+            node = self._sel["obj"]
+            self.asset_nodes = [x for x in self.asset_nodes if x is not node]
+            self.asset_manifest = self.nodes_to_manifest()
+            self._set_selection(None, None, None, None)
+            self.nodes_selected = []
+            self.update()
+            return ("asset", node["name"])
+        if kind != "filler":
             return None
         ci, idx = self._sel["filler"]
         if idx >= len(self.fillers[ci]["cubes"]):
@@ -1526,8 +1612,28 @@ class Viewport(QOpenGLWidget):
 
     def duplicate_selected(self):
         """Web parity: 'd' duplicates ONLY cubes found in filler lists (topics are
-        not in cubesObjs, so d does nothing on a topic in the original)."""
-        if self._sel["kind"] != "filler":
+        not in cubesObjs, so d does nothing on a topic in the original).
+        Assets duplicate as a D20 extension, offset +160 x so both are visible."""
+        import copy as _copy
+        kind = self._sel["kind"]
+        if kind == "asset":
+            src = self._sel["obj"]
+            dup = _copy.deepcopy(src)
+            dup["state"] = "pending"
+            dup["sha"] = None
+            dup["center"] = None
+            dup["half"] = None
+            dup["transform"]["position"][0] += 160.0
+            self.asset_nodes.append(dup)
+            if src["file"] in self._asset_files:
+                self._asset_mark_ready(dup, self._asset_files[src["file"]], seat=False)
+            else:
+                self._asset_queue.append(src["file"])
+            self.asset_manifest = self.nodes_to_manifest()
+            self._set_selection("asset", dup, None, None, adapter=TransformAdapter(dup))
+            self.update()
+            return ("asset", dup["name"])
+        if kind != "filler":
             return None
         src = self._sel["obj"]
         ci, _ = self._sel["filler"]
@@ -1559,14 +1665,16 @@ class Viewport(QOpenGLWidget):
         return "l: selection is not a topic (no-op, web parity)"
 
     def focus_selection(self):
-        """'f': fly to bbox center of whatever is selected, recording the pose."""
-        obj = self._sel["obj"]
-        if obj is None:
+        """'f': fly to bbox center of whatever is selected (topic/filler/asset),
+        recording the pose."""
+        c = self.sel_center()
+        if c is None:
             return None
-        oy = obj.get("_box_y", TOPIC.box_y_offset)
-        c = (obj["pos"][0], obj["pos"][1] + oy, obj["pos"][2])
         self.fly_to(c, TWEEN.focus_duration_ms, record=True)
-        return self._sel["uid"] or self._sel["filler"]
+        kind = self._sel["kind"]
+        return (self._sel["uid"] if kind == "topic"
+                else self._sel["filler"] if kind == "filler"
+                else self._sel["obj"].get("name"))
 
     def set_message(self, uid, msg):
         t = self._topic(uid)
@@ -1593,7 +1701,8 @@ class Viewport(QOpenGLWidget):
             "target": list(map(float, tgt)),
             "topics": self.topics, "links": self.links,
             "fillers": self.fillers,
-            "assets": getattr(self, "asset_manifest", []),
+            "assets": self.nodes_to_manifest() if self.asset_nodes
+                      else getattr(self, "asset_manifest", []),
         }
         return encode_scene(state)
 
