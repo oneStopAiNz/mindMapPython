@@ -81,6 +81,12 @@ def gui(scene: str | None = None, screenshot: str | None = None) -> int:
     if glitch_uid:
         win.viewport.selected_uid = glitch_uid
         win.viewport.apply_glitch(glitch_uid)
+    lights_off = os.environ.get("MINDMAP_LIGHTOFF")
+    if lights_off:
+        for uid in lights_off.split(","):
+            t = win.viewport._topic(uid.strip())
+            if t:
+                t["light_off"] = True
 
     if scene:
         import json

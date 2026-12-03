@@ -294,8 +294,8 @@ class MainWindow(QMainWindow):
             else:
                 self.set_status("link failed: not both topics")
             self.viewport.nodes_selected = []
-        elif self.viewport.light_toggle():
-            self.set_status(f"light toggled on {self.viewport.selected_uid}")
+        elif (t := self.viewport.light_toggle()):
+            self.set_status(f"topic light -> {'OFF' if t['light_off'] else 'ON'} on {t['uid']}")
         else:
             self.set_status("no topic selected")
 

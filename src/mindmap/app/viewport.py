@@ -100,8 +100,10 @@ void main() {{
         if (i >= uPlCount) break;
         vec3 Lv = uPlPos[i] - v_world;
         float dl = length(Lv);
-        float att = clamp(1.0 - dl / {TOPIC.light_distance}, 0.0, 1.0);
-        col += uPlCol[i] * att * att * max(dot(N, Lv / max(dl, 1e-5)), 0.0) * 0.02;
+        // decay:0 semantics (web): near-constant strength inside the 200-unit
+        // cutoff, fading only over the last 20 units
+        float att = clamp(({TOPIC.light_distance} - dl) / 20.0, 0.0, 1.0);
+        col += uPlCol[i] * att * max(dot(N, Lv / max(dl, 1e-5)), 0.0) * 0.15;
     }}
     vec3 base = u_color * (0.55 + 0.45 * max(dot(N, vec3(0.2, 1.0, 0.4)), 0.0));
     vec3 outc = base * col + u_color * 0.55;
