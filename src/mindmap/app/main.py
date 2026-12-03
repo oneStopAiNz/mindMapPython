@@ -54,7 +54,8 @@ def check() -> int:
     return 0 if ok else 1
 
 
-def gui(scene: str | None = None, screenshot: str | None = None) -> int:
+def gui(scene: str | None = None, screenshot: str | None = None,
+        assets: str | None = None, perf: int = 0) -> int:
     from PySide6.QtCore import QTimer
     from PySide6.QtGui import QSurfaceFormat
     from PySide6.QtWidgets import QApplication
@@ -78,6 +79,23 @@ def gui(scene: str | None = None, screenshot: str | None = None) -> int:
             win.set_status(f"loaded {n} topics from {scene}")
         except Exception as ex:  # non-fatal; stay open
             win.set_status(f"scene load failed: {ex}")
+
+    if assets:
+        from mindmap.assets.manifest import default_layout, normalize, scan
+        found = normalize(default_layout(scan(assets)))
+        # additive on top of any scene-provided assets (CLI = explicit intent)
+        base = list(win.viewport.asset_manifest)
+        win.viewport.set_assets(base + found)
+        print(f"[assets] +{len(found)} nodes queued from {assets} "
+              f"(scene had {len(base)})")
+    if perf:
+        win.viewport.perf_frames = int(perf)
+
+        def report(stats):
+            print("[perf] " + " ".join(f"{k}={v}" for k, v in stats.items()))
+            app.exit(0)
+        win.viewport.on_perf = report
+        QTimer.singleShot(120000, lambda: (print("[perf] TIMEOUT"), app.exit(5)))
 
     import os
     boot_gizmo = os.environ.get("MINDMAP_GIZMO")
@@ -127,11 +145,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("scene", nargs="?", help="scene.json to open at launch")
     ap.add_argument("--check", action="store_true", help="headless self-test")
     ap.add_argument("--screenshot", metavar="PNG", help="capture viewport and exit (CI smoke)")
+    ap.add_argument("--assets", metavar="DIR", help="queue every *.glb in DIR (grid layout)")
+    ap.add_argument("--perf", type=int, default=0, metavar="N",
+                    help="render N frames with queued assets, print perf stats, exit")
     args = ap.parse_args(argv)
 
     if args.check:
         return check()
-    return gui(args.scene, args.screenshot)
+    return gui(args.scene, args.screenshot, args.assets, args.perf)
 
 
 if __name__ == "__main__":

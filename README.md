@@ -29,7 +29,18 @@ MindMapApp/
 
 ## Status
 
-**§14 checklist COMPLETE · Phases 0, 3, 4, 5, 6, 9, 10 ✅ · UI shell ✅ (2026-12-03).**
+**§14 checklist COMPLETE · Phases 0, 3, 4, 5, 6, 9, 10, 11, 12 ✅ (2026-12-04).**
+
+New since the widget — **web-faithful persistence (Phase 11)**: SAVE emits files the
+deployed web app itself could load (key order, Vector3/Euler `{isEuler,_x…}` shapes,
+the inverted `light.enabled` quirk mirrored raw, override-hex precedence, links on
+start topics only; 15 corpus round-trip tests) — and **GLB assets at scale (Phase 12)**:
+the 4 sample meshes import with mipmapped textures, ground-seat automatically, and a
+generated **200-asset scene paints ~16.3 ms/frame** with 41 drawn / 159 frustum-culled
+nodes, SHA1 geometry dedupe (4 uploads, 21.9 MB resident under a 4 GB LRU cache with
+cooldown + CPU-retained re-upload), quarantine for bad/Draco files, and CLI flags
+`--assets DIR` / `--perf N`. Asset manifests persist inside `scene.json` under an
+additive `assets` key the old web ignores harmlessly.
 
 - Window boots natively: header (Shadow Toggle / Add Topic / Save / Load), FAB rail
   (home / link helpers / select mode / screen-space pan), sliding text & color popups,

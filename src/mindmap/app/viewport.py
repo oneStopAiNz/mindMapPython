@@ -21,6 +21,11 @@ from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtGui import QSurfaceFormat
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
+from mindmap.assets.culler import aabb_visible, bounds_from_parts, frustum_planes
+from mindmap.assets.glb import AssetError, load_payload
+from mindmap.assets.gpu_cache import GpuCache
+from mindmap.assets.manifest import normalize as normalize_assets
+
 from mindmap.io.scene_json import decode_scene, encode_scene
 from mindmap.render.camera import OrbitCamera
 from mindmap.render.gizmo import HOVER_COLOR, Gizmo
@@ -332,6 +337,70 @@ void main() {
 """
 
 
+VERT_TEX = """
+#version 330
+in vec3 in_position;
+in vec3 in_normal;
+in vec2 in_uv;
+uniform mat4 u_mvp;
+uniform mat4 u_model;
+out vec3 v_world;
+out vec3 v_normal;
+out vec2 v_uv;
+void main() {
+    vec4 wp = u_model * vec4(in_position, 1.0);
+    v_world = wp.xyz;
+    v_normal = normalize(mat3(u_model) * in_normal);
+    v_uv = in_uv;
+    gl_Position = u_mvp * wp;
+}
+"""
+
+FRAG_TEX = f"""
+#version 330
+in vec3 v_world;
+in vec3 v_normal;
+in vec2 v_uv;
+uniform vec3 u_color;
+uniform vec3 u_camera_pos;
+uniform sampler2D uTex;
+uniform int uUseTex;
+uniform int uPlCount;
+uniform vec3 uPlPos[24];
+uniform vec3 uPlCol[24];
+out vec4 frag;
+
+const float FOG_DENSITY = {WORLD.fog_density_exp2};
+void main() {{
+    vec3 N = normalize(v_normal);
+    vec3 albedo = u_color;
+    float alpha = 1.0;
+    if (uUseTex == 1) {{
+        vec4 t = texture(uTex, v_uv);
+        albedo *= t.rgb;
+        alpha = t.a;
+    }}
+    vec3 amb = vec3(0.3333);
+    vec3 L1 = normalize(vec3(0.0, 1500.0, 1000.0));
+    vec3 L2 = normalize(vec3(-1.0, -1.0, -1.0));
+    vec3 c1 = vec3(0.0, 0.0, 1.0) * 0.9 * max(dot(N, -L1), 0.0);
+    vec3 c2 = vec3(0.0, 0.133, 0.533) * 0.9 * max(dot(N, -L2), 0.0);
+    vec3 col = (amb + c1 + c2) * 0.8;
+    for (int i = 0; i < 24; i++) {{
+        if (i >= uPlCount) break;
+        vec3 Lv = uPlPos[i] - v_world;
+        float dl = length(Lv);
+        float att = clamp(({TOPIC.light_distance} - dl) / 20.0, 0.0, 1.0);
+        col += uPlCol[i] * att * max(dot(N, Lv / max(dl, 1e-5)), 0.0) * 0.08;
+    }}
+    vec3 outc = albedo * (col * 0.7 + 0.18);
+    float depth = length(v_world - u_camera_pos);
+    float fog = 1.0 - exp(-FOG_DENSITY * FOG_DENSITY * depth * depth);
+    frag = vec4(mix(outc, vec3(0.0), fog), alpha);
+}}
+"""
+
+
 class Viewport(QOpenGLWidget):
     def __init__(self, on_status=None, parent=None):
         super().__init__(parent)
@@ -368,6 +437,24 @@ class Viewport(QOpenGLWidget):
         self._widget_tex = {}
         self._widget_worlds = []      # [(name, np.xyz)] refreshed each paint
         self.on_widget_action = None  # window wires 'color' etc. here
+        # ---- GLB asset subsystem (Phase 12)
+        self.asset_manifest = []
+        self.asset_nodes = []
+        self._asset_payloads = {}
+        self._asset_files = {}        # path -> sha, avoids re-parsing known files
+        self._asset_queue = []
+        self._asset_gpu = GpuCache(4 * 1024 ** 3, self._asset_alloc, self._asset_free)
+        self._frame_no = 0
+        self._asset_draws_budget = 0
+        self.asset_stats = {"loaded": 0, "quarantined": [], "drawn_parts": 0,
+                            "culled_nodes": 0, "pending": 0}
+        self._pl_count, self._pl_pos, self._pl_col = 0, [(0.0, -9999.0, 0.0)] * 24, \
+            [(0.0, 0.0, 0.0)] * 24
+        self.perf_frames = 0
+        self._perf_count = 0
+        self._perf_ms = 0.0
+        self._perf_last = None
+        self.on_perf = None
         self._drag = None  # (button, x, y)
         self._geo = {}
         self._timer = QTimer(self)
@@ -415,6 +502,7 @@ class Viewport(QOpenGLWidget):
         self._quad_buf = quad
         # ---- radial widget (Phase 10)
         self.p_bill = self.ctx.program(vertex_shader=VERT_BILL, fragment_shader=FRAG_BILL)
+        self.p_tex = self.ctx.program(vertex_shader=VERT_TEX, fragment_shader=FRAG_TEX)
         b = np.array([-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1], "f4")
         uv = np.array([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1], "f4")
         self._bill_xy = self.ctx.buffer(b.tobytes())
@@ -505,6 +593,142 @@ class Viewport(QOpenGLWidget):
             vao = self.ctx.vertex_array(self.p_lambert, [
                 (vbo, "3f", "in_position"), (nbo, "3f", "in_normal")])
             self._filler_gpu[k] = {"vao": vao, "vbo": vbo, "nbo": nbo, "n": len(verts)}
+
+    # ------------------------------------------------------------------ GLB assets
+    def set_assets(self, entries):
+        """Replace the asset manifest (normalized); queues payload loads."""
+        self.asset_manifest = normalize_assets(entries)
+        self.asset_nodes = []
+        self._asset_queue = []
+        seen_files = set()
+        for e in self.asset_manifest:
+            node = dict(e)
+            node["state"] = "pending"
+            node["sha"] = None
+            node["center"] = None
+            node["half"] = None
+            self.asset_nodes.append(node)
+            if e["file"] not in seen_files:
+                seen_files.add(e["file"])
+                self._asset_queue.append(e["file"])
+        self.asset_stats["pending"] = len(self._asset_queue)
+        self.update()
+        return len(self.asset_nodes)
+
+    def _asset_pump(self, budget=2):
+        """Drain up to `budget` file loads per frame (keeps UI interactive)."""
+        n = 0
+        while self._asset_queue and n < budget:
+            path = self._asset_queue.pop(0)
+            n += 1
+            if path in self._asset_files:                    # already parsed
+                sha = self._asset_files[path]
+                for node in self.asset_nodes:
+                    if node["file"] == path and node["state"] == "pending":
+                        self._asset_mark_ready(node, sha)
+                continue
+            try:
+                payload = load_payload(path)
+            except AssetError as e:
+                self.asset_stats["quarantined"].append(str(e))
+                for node in self.asset_nodes:
+                    if node["file"] == path and node["state"] == "pending":
+                        node["state"] = "error"
+                continue
+            sha = payload["sha"]
+            self._asset_files[path] = sha
+            if sha not in self._asset_payloads:
+                for part in payload["parts"]:
+                    gpu_bytes = (part["position"].nbytes + part["normal"].nbytes +
+                                 part["uv"].nbytes + part["indices"].nbytes +
+                                 (part["texture"]["w"] * part["texture"]["h"] * 4
+                                  if part["texture"] else 0))
+                    part["gpu_bytes"] = gpu_bytes
+                self._asset_payloads[sha] = payload
+                self.asset_stats["loaded"] += 1
+            for node in self.asset_nodes:
+                if node["file"] == path and node["state"] == "pending":
+                    self._asset_mark_ready(node, sha)
+        self.asset_stats["pending"] = len(self._asset_queue)
+
+    def _asset_mark_ready(self, node, sha):
+        node["sha"] = sha
+        node["state"] = "ready"
+        payload = self._asset_payloads[sha]
+        min_y = min(float(p["bbox_min"][1]) for p in payload["parts"])
+        node["transform"]["position"][1] += -min_y * node["transform"]["scale"][1]
+        T = trs(position=node["transform"]["position"],
+                rotation_euler=node["transform"]["rotation"],
+                scale=node["transform"]["scale"])
+        c, h = bounds_from_parts(payload["parts"], T)
+        node["center"] = c
+        node["half"] = h
+
+    def _asset_alloc(self, key, part):
+        ctx = self.ctx
+        vbo = ctx.buffer(part["position"].tobytes())
+        nbo = ctx.buffer(part["normal"].tobytes())
+        ubo = ctx.buffer(part["uv"].tobytes())
+        ibo = ctx.buffer(part["indices"].tobytes())
+        vao = ctx.vertex_array(self.p_tex, [
+            (vbo, "3f", "in_position"), (nbo, "3f", "in_normal"),
+            (ubo, "2f", "in_uv")], index_buffer=ibo)
+        tex = None
+        if part["texture"] is not None:
+            t = part["texture"]
+            tex = ctx.texture((t["w"], t["h"]), 4, t["rgba"].tobytes())
+            tex.build_mipmaps()
+            tex.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR)
+        return {"vao": vao, "tex": tex, "count": len(part["indices"])}, part["gpu_bytes"]
+
+    def _asset_free(self, rec):
+        rec["vao"].release()
+        if rec["tex"] is not None:
+            rec["tex"].release()
+
+    def _paint_assets(self, mvp, eye):
+        self._asset_pump()
+        nodes = [x for x in self.asset_nodes if x["state"] == "ready" and x["visible"]]
+        self._frame_no += 1
+        if not nodes:
+            self.asset_stats["drawn_parts"] = 0
+            self.asset_stats["culled_nodes"] = 0
+            return
+        centers = np.array([n["center"] for n in nodes])
+        halves = np.array([n["half"] for n in nodes])
+        cullable = np.array([n["cullable"] for n in nodes])
+        planes = frustum_planes(mvp)
+        vis = aabb_visible(centers, halves, planes) | ~cullable
+        self.p_tex["u_mvp"].write(mb(mvp))
+        self.p_tex["u_camera_pos"].value = tuple(float(v) for v in eye)
+        for prog in (self.p_tex,):
+            prog["uPlCount"].value = self._pl_count
+            prog["uPlPos"].value = self._pl_pos
+            prog["uPlCol"].value = self._pl_col
+        drawn = culled = 0
+        for node, v in zip(nodes, vis):
+            if not v:
+                culled += 1
+                continue
+            payload = self._asset_payloads[node["sha"]]
+            M = trs(position=node["transform"]["position"],
+                    rotation_euler=node["transform"]["rotation"],
+                    scale=node["transform"]["scale"])
+            self.p_tex["u_model"].write(mb(M))
+            for pi, part in enumerate(payload["parts"]):
+                rec = self._asset_gpu.touch(f"{node['sha']}:{pi}", part, self._frame_no)
+                if rec is None:
+                    continue
+                self.p_tex["u_color"].value = tuple(float(c) for c in part["color"][:3])
+                if rec["tex"] is not None:
+                    self.p_tex["uUseTex"].value = 1
+                    rec["tex"].use(0)
+                else:
+                    self.p_tex["uUseTex"].value = 0
+                rec["vao"].render()
+                drawn += 1
+        self.asset_stats["drawn_parts"] = drawn
+        self.asset_stats["culled_nodes"] = culled
 
     # ------------------------------------------------------------------ selection
     def _set_selection(self, kind, obj, uid=None, filler=None):
@@ -598,6 +822,8 @@ class Viewport(QOpenGLWidget):
         ctx = self.ctx
         if ctx is None:
             return
+        import time as _t
+        _p0 = _t.perf_counter()
         # remember Qt's framebuffer for the present-blit (BEFORE we rebind to our RT)
         qt_fb = ctx.detect_framebuffer()
         dpr = self.devicePixelRatio()
@@ -638,6 +864,7 @@ class Viewport(QOpenGLWidget):
             prog["uPlCount"].value = n_pl
             prog["uPlPos"].value = pl_pos
             prog["uPlCol"].value = pl_col
+        self._pl_count, self._pl_pos, self._pl_col = n_pl, pl_pos, pl_col
 
         # filler skyline (3 clusters, baked world-space geometry, 1 draw each)
         if getattr(self, "_filler_dirty", None) is not None:
@@ -654,6 +881,9 @@ class Viewport(QOpenGLWidget):
             self.p_lambert["u_color"].write(
                 np.array(self.fillers[ci]["colors"], "f4").tobytes())
             g["vao"].render(moderngl.TRIANGLES)
+
+        # ---- GLB assets (Phase 12): frustum-culled, VRAM-budgeted ------------
+        self._paint_assets(mvp, eye)
 
         # topic boxes
         self.p_lambert["uEm"].value = 0.55
@@ -824,6 +1054,20 @@ class Viewport(QOpenGLWidget):
             if on_done:
                 on_done(path, ok)
 
+        # perf accounting (Phase 12 CI gate): run N frames, then report + quit
+        if self.perf_frames:
+            self._perf_count += 1
+            self._perf_ms += (_t.perf_counter() - _p0) * 1000.0
+            if self._perf_count >= self.perf_frames:
+                stats = dict(self.asset_stats)
+                stats.update(cache=self._asset_gpu.stats(),
+                             frame_ms_avg=round(self._perf_ms / self._perf_count, 3),
+                             frames=self._perf_count,
+                             visible_nodes=len(self.asset_nodes))
+                if self.on_perf:
+                    self.on_perf(stats)
+                self.perf_frames = 0
+
     def resizeGL(self, w, h):
         ctx = self.ctx
         if ctx:
@@ -839,6 +1083,8 @@ class Viewport(QOpenGLWidget):
         if any(t.get("glitch") for t in self.topics):
             self._u_time += TOPIC.animated_shader_u_time_step   # web: u_time += .01/frame
             anim = True
+        if self._asset_queue or self.perf_frames:
+            anim = True            # keep the pump / perf loop running
         if anim:
             self.tweens.tick(dt)
             self.update()
@@ -1339,7 +1585,7 @@ class Viewport(QOpenGLWidget):
                 q.setdefault("_box_y", 0.0)
         self.fillers = st["fillers"]
         self._filler_dirty = "all"
-        self.asset_manifest = st.get("assets", [])
+        self.set_assets(st.get("assets", []))
         self.pose_hist = PoseHistory()
         self.tour_last = None
         self.selected_uid = self.topics[0]["uid"] if self.topics else None
