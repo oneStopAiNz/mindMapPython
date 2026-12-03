@@ -1,50 +1,141 @@
-"""TextGeometry-equivalent: contours -> triangulated beveled extrusion.
+"""TextGeometry-equivalent: contours -> beveled extrusion with analytic smooth
+normals.
 
-Matches the web app's parameters (docs/parity-spec.md §2 topic text):
-font=helvetiker_bold, size=74 (three default, never overridden),
-height=50 (default), bevelThickness=2, bevelSize=5, bevelEnabled — all in
-raw font units; the app later multiplies the MESH by 0.1 and rotates Y by pi.
+Port of three.js ExtrudeGeometry's ring construction for the web app's
+parameters (docs/parity-spec.md §2 topic text): font=helvetiker_bold,
+size=100 (three default), depth=50, bevelThickness=2, bevelSize=5; the app
+later multiplies the MESH by 0.1 and rotates Y by pi (rig per spec §7.9).
 
-Bevel model: flat inset caps at both ends, full-size shoulder rings, straight
-wall between — visually equal to three's ExtrudeGeometry at these params.
-Triangulation: mapbox_earcut, per glyph component (outer ring + assigned
-holes). Multi-line messages stack downward by font lineHeight, centered.
+Geometry (as three): ring stack bottom -> top = bevelSegments rings with
+z=-bt*cos(t*pi/2), offset=bs*sin(t*pi/2); side wall z=0..depth at offset bs;
+mirrored top bevel. Offset directions are three's getBevelVec (offset-line
+intersection, collinear cases, sqrt(2) spike clamp). Windings normalized to
+three's canonical form (outer CW, holes CCW in y-up) so bevel signs are
+right for helvetiker data. Multi-line messages stack downward by three's
+line-height formula, centered.
+
+Shading (deliberate improvement over the web, and the "elegance" pass):
+three's geometry is non-indexed and its computeVertexNormals() therefore
+emits flat per-facet normals — the curved side walls and the bevel fillets
+read as scalloped bands of facets, which looks jagged. Here every surface
+band (wall strip between two consecutive rings) computes its normals
+analytically at build time: each ring vertex carries the area-weighted
+average of the two adjacent quad normals (CIRCUMFERENTIAL smoothing, so a
+light sweeps across the curved walls and fillets as one continuous band),
+while vertices are duplicated across band boundaries so the cap rims and
+the shoulder edges stay crisp. No welding, no union-find: O(points), fully
+vectorized. CONTOUR_SEGMENTS uses adaptive flattening (typeface.py) so the
+2D outline is deviation-bounded smooth rather than a fixed-count polygon.
 """
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 from mapbox_earcut import triangulate_float32
 
-from mindmap.render.typeface import TypeFace, classify_rings, _point_in_poly
+from mindmap.render.typeface import (TypeFace, classify_rings, _point_in_poly,
+                                     _signed_area)
 
 SIZE = 100.0           # three TextGeometry default size (web app never overrode it)
 HEIGHT = 50.0          # default depth
 BEVEL_THICKNESS = 2.0
 BEVEL_SIZE = 5.0
+BEVEL_SEGMENTS = 3     # three ExtrudeGeometry default; band normals are smoothed anyway
 
 
-def _inset(ring, amount, is_outer: bool):
+def _bevel_vec(pt, prev, nxt):
+    """three.js ExtrudeGeometry.getBevelVec (unit offset, spike-clamped)."""
+    v_prev = (pt[0] - prev[0], pt[1] - prev[1])
+    v_next = (nxt[0] - pt[0], nxt[1] - pt[1])
+    v_prev_lensq = v_prev[0] ** 2 + v_prev[1] ** 2
+    collinear0 = v_prev[0] * v_next[1] - v_prev[1] * v_next[0]
+    if abs(collinear0) > 2.220446049250313e-16:
+        l_prev = math.sqrt(v_prev_lensq)
+        l_next = math.sqrt(v_next[0] ** 2 + v_next[1] ** 2)
+        ps = (prev[0] - v_prev[1] / l_prev, prev[1] + v_prev[0] / l_prev)
+        ns = (nxt[0] - v_next[1] / l_next, nxt[1] + v_next[0] / l_next)
+        den = v_prev[0] * v_next[1] - v_prev[1] * v_next[0]
+        sf = ((ns[0] - ps[0]) * v_next[1] - (ns[1] - ps[1]) * v_next[0]) / den
+        vx = ps[0] + v_prev[0] * sf - pt[0]
+        vy = ps[1] + v_prev[1] * sf - pt[1]
+        lensq = vx * vx + vy * vy
+        if lensq <= 2:
+            return (vx, vy)
+        shrink = math.sqrt(lensq / 2)
+    else:
+        EPS = 2.220446049250313e-16
+        if v_prev[0] > EPS:
+            direction_eq = v_next[0] > EPS
+        elif v_prev[0] < -EPS:
+            direction_eq = v_next[0] < -EPS
+        else:
+            direction_eq = math.copysign(1, v_prev[1]) == math.copysign(1, v_next[1])
+        if direction_eq:
+            vx, vy = -v_prev[1], v_prev[0]
+            shrink = math.sqrt(v_prev_lensq)
+        else:
+            vx, vy = v_prev
+            shrink = math.sqrt(v_prev_lensq / 2)
+    return (vx / shrink, vy / shrink)
+
+
+def _ring_movements(ring):
     n = len(ring)
-    out = []
-    sgn = 1.0 if is_outer else -1.0
-    for i in range(n):
-        px, py = ring[(i - 1) % n]
-        x, y = ring[i]
-        nx, ny = ring[(i + 1) % n]
-        d1 = (x - px, y - py)
-        d2 = (nx - x, ny - y)
-        l1 = max((d1[0] ** 2 + d1[1] ** 2) ** 0.5, 1e-9)
-        l2 = max((d2[0] ** 2 + d2[1] ** 2) ** 0.5, 1e-9)
-        n1 = (-d1[1] / l1, d1[0] / l1)
-        n2 = (-d2[1] / l2, d2[0] / l2)
-        bx, by = n1[0] + n2[0], n1[1] + n2[1]
-        bl = max((bx * bx + by * by) ** 0.5, 1e-6)
-        bx, by = bx / bl, by / bl
-        cos_half = max(bx * n1[0] + by * n1[1], 0.35)
-        k = sgn * amount / cos_half
-        out.append((x + bx * k, y + by * k))
-    return out
+    return [_bevel_vec(ring[i], ring[(i - 1) % n], ring[(i + 1) % n])
+            for i in range(n)]
+
+
+def _offset_ring(ring, movements, amount):
+    if amount == 0.0:
+        return list(ring)
+    return [(p[0] + m[0] * amount, p[1] + m[1] * amount)
+            for p, m in zip(ring, movements)]
+
+
+def _ensure_winding(ring, want_cw: bool):
+    """Normalize ring direction (three's canonical: outer CW, hole CCW, y-up)."""
+    cw = _signed_area(ring) < 0
+    return list(reversed(ring)) if cw != want_cw else list(ring)
+
+
+def _band(rA, rB, zA, zB):
+    """Smooth-shaded surface strip between two consecutive rings.
+
+    Emits two triangles per ring edge with per-corner normals: the normal at
+    each ring vertex is the normalized sum of the adjacent two quad normals
+    (circumferential smoothing -> continuous highlights along curves), while
+    each band owns its vertices, so rims between bands stay creased.
+    Orientation follows three's sidewall winding (valid for canonical ring
+    windings: outer CW -> outward, holes CCW -> into counter).
+    """
+    n = len(rA)
+    if n < 3:
+        return np.zeros((0, 3)), np.zeros((0, 3))
+    A = np.asarray(rA, dtype="f8")
+    B = np.asarray(rB, dtype="f8")
+    lo = np.column_stack([A, np.full(n, zA, "f8")])
+    hi = np.column_stack([B, np.full(n, zB, "f8")])
+    a = lo                     # vertex i, lower ring
+    b = np.roll(lo, 1, axis=0)  # vertex i-1, lower ring
+    c = np.roll(hi, 1, axis=0)  # vertex i-1, upper ring
+    e = hi                      # vertex i, upper ring
+    fn1 = np.cross(b - a, e - a)
+    fn2 = np.cross(c - b, e - b)
+    fseg = fn1 + fn2
+    lf = np.linalg.norm(fseg, axis=1)
+    fseg = fseg / np.maximum(lf, 1e-12)[:, None]
+    vn = fseg + np.roll(fseg, -1, axis=0)     # segments (i-1,i) and (i,i+1)
+    lv = np.linalg.norm(vn, axis=1)
+    vn = np.where(lv[:, None] > 1e-12, vn / np.maximum(lv, 1e-12)[:, None], fseg)
+    vi = vn
+    vim = np.roll(vn, 1, axis=0)               # vertex i-1
+    pos = np.concatenate([np.stack([a, b, e], axis=1),
+                          np.stack([b, c, e], axis=1)], axis=0)
+    nor = np.concatenate([np.stack([vi, vim, vi], axis=1),
+                          np.stack([vim, vim, vi], axis=1)], axis=0)
+    return pos.reshape(-1, 3).astype("f4"), nor.reshape(-1, 3).astype("f4")
 
 
 class _Glyph:
@@ -77,9 +168,28 @@ def _glyph_regions(face: TypeFace, line: str, size: float, y0: float) -> list[_G
                 if owner is not None:
                     per_outer[owner].append(h)
             for i, r in enumerate(rs):
-                glyphs.append(_Glyph(r, per_outer[i]))
+                outer = _ensure_winding(r, want_cw=True)
+                inner = [_ensure_winding(hr, want_cw=False)
+                         for hr in per_outer[i]]
+                glyphs.append(_Glyph(outer, inner))
         x += adv
     return glyphs
+
+
+def _bevel_levels(bt: float, d: float, bs: float, nseg: int) -> list[tuple[float, float]]:
+    """(z, xy-offset) per ring level, bottom -> top; three's loop order."""
+    seq: list[tuple[float, float]] = []
+    for b in range(nseg):                                   # bottom bevel
+        t = b / nseg
+        seq.append((-bt * math.cos(t * math.pi / 2),
+                    bs * math.sin(t * math.pi / 2)))
+    seq.append((0.0, bs))                                   # back shoulder
+    seq.append((d, bs))                                     # front shoulder
+    for b in range(nseg - 1, -1, -1):                       # top bevel
+        t = b / nseg
+        seq.append((d + bt * math.cos(t * math.pi / 2),
+                    bs * math.sin(t * math.pi / 2)))
+    return seq
 
 
 def build_text_mesh(face: TypeFace, message: str) -> dict | None:
@@ -103,54 +213,35 @@ def build_text_mesh(face: TypeFace, message: str) -> dict | None:
         g.outer = [(x - cxm, y - cym) for x, y in g.outer]
         g.holes = [[(x - cxm, y - cym) for x, y in hr] for hr in g.holes]
 
-    bt, bs, d = BEVEL_THICKNESS, BEVEL_SIZE, HEIGHT
-    z_levels = (-bt, 0.0, d, d + bt)
+    levels = _bevel_levels(BEVEL_THICKNESS, HEIGHT, BEVEL_SIZE, BEVEL_SEGMENTS)
 
-    def inset_regions(amount):
-        out = []
-        for g in regions:
-            out.append(_Glyph(_inset(g.outer, amount, True),
-                              [_inset(hr, amount, False) for hr in g.holes]))
-        return out
+    # per-glyph ring movement vectors, then one ring set per level
+    movs = [(_ring_movements(g.outer),
+             [_ring_movements(hr) for hr in g.holes]) for g in regions]
+    ring_sets = []
+    for _, off in levels:
+        ring_sets.append([
+            _Glyph(_offset_ring(g.outer, mv[0], off),
+                   [_offset_ring(hr, m, off) for hr, m in zip(g.holes, mv[1])])
+            for g, mv in zip(regions, movs)])
 
-    # level ring sets: inset caps at ±bt, full shoulders at 0 and d
-    ring_sets = [inset_regions(bs), regions, regions, inset_regions(bs)]
+    chunks_p: list[np.ndarray] = []
+    chunks_n: list[np.ndarray] = []
 
-    positions, normals = [], []
-
-    def tri3(a, b, c):
-        ab = np.subtract(b, a)
-        ac = np.subtract(c, a)
-        n = np.cross(ab, ac)
-        ln = np.linalg.norm(n)
-        n = n / ln if ln > 1e-9 else np.array([0.0, 0.0, 1.0])
-        for v in (a, b, c):
-            positions.append(tuple(float(q) for q in v))
-            normals.append(tuple(float(q) for q in n))
-
-    # walls
-    for lvl in range(3):
-        za, zb = z_levels[lvl], z_levels[lvl + 1]
-        ra, rb = ring_sets[lvl], ring_sets[lvl + 1]
-        for ga, gb in zip(ra, rb):
+    # skin: every consecutive level pair, outer ring + each hole ring
+    for lvl in range(len(levels) - 1):
+        za, zb = levels[lvl][0], levels[lvl + 1][0]
+        for ga, gb in zip(ring_sets[lvl], ring_sets[lvl + 1]):
             for ring_a, ring_b in [(ga.outer, gb.outer)] + list(zip(ga.holes, gb.holes)):
-                npts = len(ring_a)
-                for i in range(npts):
-                    j = (i + 1) % npts
-                    a = (ring_a[i][0], ring_a[i][1], za)
-                    b = (ring_a[j][0], ring_a[j][1], za)
-                    c = (ring_b[j][0], ring_b[j][1], zb)
-                    e = (ring_b[i][0], ring_b[i][1], zb)
-                    # ensure wall normal points outward of material (consistent order)
-                    tri3(a, b, c)
-                    tri3(a, c, e)
+                p, nr = _band(ring_a, ring_b, za, zb)
+                if len(p):
+                    chunks_p.append(p); chunks_n.append(nr)
 
-    # caps: mapbox-earcut normalizes winding regardless of input order, so we
-    # feed canonical rings and FORCE the desired triangle winding per cap:
-    #   top cap (z=+): CCW in xy  -> normal +z ; bottom cap: CW -> -z
+    # flat caps on the nominal outline rings (z=-bt, z=depth+bt), crisp ±z
     def cap(level_idx: int):
-        z = z_levels[level_idx]
-        want_sign = 1.0 if level_idx == len(z_levels) - 1 else -1.0
+        z = levels[level_idx][0]
+        want_sign = 1.0 if level_idx == len(levels) - 1 else -1.0
+        flat = np.array([0.0, 0.0, want_sign], "f4")
         for g in ring_sets[level_idx]:
             rings = [g.outer] + list(g.holes)
             verts: list[float] = []
@@ -162,26 +253,24 @@ def build_text_mesh(face: TypeFace, message: str) -> dict | None:
             ring_ends = np.cumsum([len(r) for r in rings]).astype(np.uint32)
             tri = triangulate_float32(np.array(verts, np.float32).reshape(-1, 2),
                                       ring_ends).reshape(-1, 3)
-            a, b, c = tri[:, 0], tri[:, 1], tri[:, 2]
-            ax = np.take(verts, 2 * a); ay = np.take(verts, 2 * a + 1)
-            bx = np.take(verts, 2 * b); by = np.take(verts, 2 * b + 1)
-            cx = np.take(verts, 2 * c); cy = np.take(verts, 2 * c + 1)
+            aa, bb, cc = tri[:, 0], tri[:, 1], tri[:, 2]
+            ax = np.take(verts, 2 * aa); ay = np.take(verts, 2 * aa + 1)
+            bx = np.take(verts, 2 * bb); by = np.take(verts, 2 * bb + 1)
+            cx = np.take(verts, 2 * cc); cy = np.take(verts, 2 * cc + 1)
             areas = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay)
             tri = np.where(areas[:, None] * want_sign < 0, tri[:, ::-1], tri)
-            for aa, bb, cc in tri:
-                p_a = (verts[2 * aa], verts[2 * aa + 1], z)
-                p_b = (verts[2 * bb], verts[2 * bb + 1], z)
-                p_c = (verts[2 * cc], verts[2 * cc + 1], z)
-                tri3(p_a, p_b, p_c)
+            idx = tri.reshape(-1)
+            pv = np.column_stack([np.take(verts, 2 * idx),
+                                  np.take(verts, 2 * idx + 1),
+                                  np.full(len(idx), z)])
+            chunks_p.append(pv.astype("f4"))
+            chunks_n.append(np.tile(flat, (len(idx), 1)))
 
     cap(0)
-    cap(3)
+    cap(len(levels) - 1)
 
-    if not positions:
+    if not chunks_p:
         return None
-    pos = np.asarray(positions, dtype="f4")
-    nor = np.asarray(normals, dtype="f4")
-    if pos.shape[0] % 3:
-        pos = pos[: -(pos.shape[0] % 3)]
-        nor = nor[: -(nor.shape[0] % 3)]
+    pos = np.concatenate(chunks_p, axis=0)
+    nor = np.concatenate(chunks_n, axis=0)
     return {"position": pos, "normal": nor}

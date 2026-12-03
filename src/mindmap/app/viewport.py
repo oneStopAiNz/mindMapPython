@@ -149,6 +149,74 @@ void main() {{
 }}
 """
 
+# Text labels: identical diffuse rig to FRAG_LAMBERT, plus a Blinn specular
+# lobe from the same lights. The extruded text now carries crease-smoothed
+# normals (see render/textgeom.py), so the bevel fillets shade as continuous
+# quarter-round surfaces and every light in the scene paints a clean band of
+# highlight sweeping across them; cap rims stay crisp (crease-split normals).
+FRAG_TEXT = f"""
+#version 330
+in vec3 v_world;
+in vec3 v_normal;
+uniform vec3 u_color;
+uniform vec3 u_camera_pos;
+uniform float uEm;
+uniform float uSpec;
+uniform float uShin;
+uniform int uPlCount;
+uniform vec3 uPlPos[24];
+uniform vec3 uPlCol[24];
+out vec4 frag;
+
+const vec3 FOG_COLOR = vec3({WORLD.fog_color[0]}, {WORLD.fog_color[1]}, {WORLD.fog_color[2]});
+const float FOG_DENSITY = {WORLD.fog_density_exp2};
+
+vec3 glint(vec3 N, vec3 L, vec3 V, vec3 lightCol, float k) {{
+    vec3 H = normalize(L + V);
+    return lightCol * k * max(dot(N, L), 0.0) * pow(max(dot(N, H), 0.0), uShin);
+}}
+
+void main() {{
+    vec3 N = normalize(v_normal);
+    vec3 V = normalize(u_camera_pos - v_world);
+    vec3 amb = vec3(0.3333, 0.3333, 0.3333);              // AmbientLight 0x555555
+    vec3 L1 = normalize(vec3(0.0, 1500.0, 1000.0));
+    vec3 L2 = normalize(vec3(-1.0, -1.0, -1.0));
+    vec3 c1 = vec3(0.0, 0.0, 1.0) * 0.9 * max(dot(N, -L1), 0.0);
+    vec3 c2 = vec3(0.0, 0.133, 0.533) * 0.9 * max(dot(N, -L2), 0.0);
+    vec3 toPoint = vec3(0.0, 200.0, 200.0) - v_world;
+    float pd = length(toPoint);
+    vec3 cp = vec3(0.5) * 2.2 * max(dot(N, toPoint / pd), 0.0) / (1.0 + 0.004 * pd);
+    vec3 col = (amb + c1 + c2 + cp) * 0.35;
+    for (int i = 0; i < 24; i++) {{                        // per-topic point lights
+        if (i >= uPlCount) break;
+        vec3 Lv = uPlPos[i] - v_world;
+        float dl = length(Lv);
+        float att = clamp(({TOPIC.light_distance} - dl) / 20.0, 0.0, 1.0);
+        col += uPlCol[i] * att * max(dot(N, Lv / max(dl, 1e-5)), 0.0) * 0.08;
+    }}
+    vec3 base = u_color * (0.55 + 0.45 * max(dot(N, vec3(0.2, 1.0, 0.4)), 0.0));
+    vec3 outc = base * col + u_color * uEm;
+    // bevel highlights: same rig, Blinn glint, fresnel-boosted at grazing
+    float fres = 0.25 + 0.75 * pow(1.0 - max(dot(N, V), 0.0), 3.0);
+    vec3 spec = vec3(0.0);
+    spec += glint(N, -L1, V, vec3(0.55, 0.70, 1.0), 0.8);
+    spec += glint(N, -L2, V, vec3(0.20, 0.45, 0.95), 0.4);
+    spec += glint(N, toPoint / pd, V, vec3(1.0, 0.95, 0.85), 1.6 / (1.0 + 0.004 * pd));
+    for (int i = 0; i < 24; i++) {{
+        if (i >= uPlCount) break;
+        vec3 Lv = uPlPos[i] - v_world;
+        float dl = length(Lv);
+        float att = clamp(({TOPIC.light_distance} - dl) / 20.0, 0.0, 1.0);
+        spec += glint(N, Lv / max(dl, 1e-5), V, uPlCol[i], att * 2.6);
+    }}
+    outc += spec * fres * uSpec;
+    float depth = length(v_world - u_camera_pos);
+    float fog = 1.0 - exp(-FOG_DENSITY * FOG_DENSITY * depth * depth);
+    frag = vec4(mix(outc, FOG_COLOR, fog), 1.0);
+}}
+"""
+
 VERT_BASIC = """
 #version 330
 in vec3 in_position;
@@ -475,6 +543,7 @@ class Viewport(QOpenGLWidget):
     def _init_gl_inner(self):
         self.ctx = moderngl.create_context()
         self.p_lambert = self.ctx.program(vertex_shader=VERT_LAMBERT, fragment_shader=FRAG_LAMBERT)
+        self.p_text = self.ctx.program(vertex_shader=VERT_LAMBERT, fragment_shader=FRAG_TEXT)
         self.p_basic = self.ctx.program(vertex_shader=VERT_BASIC, fragment_shader=FRAG_BASIC)
         self.p_ground = self.ctx.program(vertex_shader=VERT_GROUND, fragment_shader=FRAG_GROUND)
         self.p_glitch = self.ctx.program(vertex_shader=VERT_GLITCH, fragment_shader=FRAG_GLITCH)
@@ -945,7 +1014,7 @@ class Viewport(QOpenGLWidget):
         while len(pl_pos) < 24:
             pl_pos.append((0.0, -9999.0, 0.0))
             pl_col.append((0.0, 0.0, 0.0))
-        for prog in (self.p_lambert,):
+        for prog in (self.p_lambert, self.p_text):
             prog["uPlCount"].value = n_pl
             prog["uPlPos"].value = pl_pos
             prog["uPlCol"].value = pl_col
@@ -1032,6 +1101,11 @@ class Viewport(QOpenGLWidget):
             vb.release(); nb.release()
         self.p_lambert["u_mvp"].write(mb(mvp))
         self.p_lambert["u_camera_pos"].write(cam_np.tobytes())
+        self.p_text["u_mvp"].write(mb(mvp))
+        self.p_text["u_camera_pos"].write(cam_np.tobytes())
+        self.p_text["uEm"].value = 0.55          # same emissive level as topic boxes
+        self.p_text["uSpec"].value = 1.0         # bevel highlight strength
+        self.p_text["uShin"].value = 42.0        # tight-ish glint along the fillet
         for t in self.topics:
             msg = t.get("message") or ""
             if not msg:
@@ -1055,14 +1129,14 @@ class Viewport(QOpenGLWidget):
                      @ trs(rotation_euler=(0.0, math.pi, 0.0))
                      @ trs(position=(0.0, 0.0, sz / 2.0 + 1.0))
                      @ np.diag([0.1, 0.1, 0.1, 1.0]))
-            self.p_lambert["u_model"].write(mb(m_txt))
-            self.p_lambert["u_color"].write(np.array(t["color"], "f4").tobytes())
             if t.get("glitch"):
                 self.p_glitch["u_model"].write(mb(m_txt))
                 tvao = ctx.vertex_array(self.p_glitch, [(vb, "3f", "in_position")])
             else:
-                tvao = ctx.vertex_array(self.p_lambert, [(vb, "3f", "in_position"),
-                                                         (nb, "3f", "in_normal")])
+                self.p_text["u_model"].write(mb(m_txt))
+                self.p_text["u_color"].write(np.array(t["color"], "f4").tobytes())
+                tvao = ctx.vertex_array(self.p_text, [(vb, "3f", "in_position"),
+                                                      (nb, "3f", "in_normal")])
             tvao.render(moderngl.TRIANGLES)
             tvao.release()
 
