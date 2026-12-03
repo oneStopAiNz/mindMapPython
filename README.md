@@ -29,8 +29,7 @@ MindMapApp/
 
 ## Status
 
-**§14 checklist COMPLETE · Phase 0 ✅ · UI shell ✅ · Phase 3 ✅ · Phase 4 core (3D text) ✅ ·
-Phase 5 ✅ · Phase 6 core (gizmo) ✅ · Phase 9 ✅ (2026-12-03).**
+**§14 checklist COMPLETE · Phases 0, 3, 4, 5, 6, 9, 10 ✅ · UI shell ✅ (2026-12-03).**
 
 - Window boots natively: header (Shadow Toggle / Add Topic / Save / Load), FAB rail
   (home / link helpers / select mode / screen-space pan), sliding text & color popups,
@@ -66,15 +65,23 @@ Phase 5 ✅ · Phase 6 core (gizmo) ✅ · Phase 9 ✅ (2026-12-03).**
   (base topics are undeletable there); fillers use baked buffers, not fragile
   divisor-instancing. Topic-light strength recalibrated (k=0.08): 9.9% pixel response,
   peak Δ130 — visible and web-plausible.
+- **Radial 3D widget (Phase 10):** clicking the gear billboard opens the half-disc
+  menu (fanned at the spec's radius-30/45° arc) with the original icon textures —
+  💡 toggles the topic light (icon greys when off, hidden for non-topic selections
+  exactly like the web), 🎨 opens the color popup, ⚙ collapses, and
+  typography/dimensions/back remain the web's console-only stubs (parity).
+  BTN clicks take priority over scene selection, menu tweens 350 ms.
+  Fan ORDER is a documented reconstruction (PLAN D17) — the web ships no
+  opened-menu capture; everything else is exact per recovered code.
 - Boot envs for CI captures: `MINDMAP_SAO=0|1`, `MINDMAP_GIZMO=…`, `MINDMAP_GLITCH=uid`,
-  `MINDMAP_LIGHTOFF=all|uid,…`.
-- **85 tests green**: keymap contract, spec numerics, matrix convention, tween easing,
+  `MINDMAP_LIGHTOFF=all|uid,…`, `MINDMAP_WIDGET=1`.
+- **103 tests green**: keymap contract, spec numerics, matrix convention, tween easing,
   orbit clamps, typeface/textgeom (cap orientation & winding), gizmo math (pick +
-  axis/plane/circle/scale drag deltas), corpus schema, GLB budget.
+  axis/plane/circle/scale drag deltas), filler spec + codec + slab picking +
+  delete/duplicate parity, radial widget layout/pick/dispatch, corpus schema, GLB budget.
 
-Known gaps (tracked in PLAN §7): radial 3D widget (Phase 10),
-byte-perfect scene.json (11), GLB assets (12), packaging (14), per-glyph text +
-framing-matched SSIM harness (13).
+Known gaps (tracked in PLAN §7): byte-perfect scene.json (11), GLB assets (12),
+packaging (14), per-glyph text + framing-matched SSIM harness (13).
 
 Run it:
 ```powershell

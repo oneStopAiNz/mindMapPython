@@ -123,6 +123,10 @@ class MainWindow(QMainWindow):
 
         self.statusBar().showMessage("Ready — click a topic, then W/E/R to move it")
 
+        # widget 'color' button opens the same popup as the 'c' key
+        self.viewport.on_widget_action = lambda kind: (
+            self.act_color() if kind == "color" else None)
+
         # ---- keymap ------------------------------------------------------------
         self.keymap = Keymap()
         self._wire_keymap()

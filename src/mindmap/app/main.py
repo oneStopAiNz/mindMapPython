@@ -100,6 +100,9 @@ def gui(scene: str | None = None, screenshot: str | None = None) -> int:
             targets = [t for t in vp.topics if t["uid"] in wanted]
         for t in targets:
             t["light_off"] = True
+    if os.environ.get("MINDMAP_WIDGET") == "1":
+        win.viewport.widget_open = True
+        win.viewport._widget_anim = 1.0
 
     if screenshot:
         Path(screenshot).parent.mkdir(parents=True, exist_ok=True)

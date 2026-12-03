@@ -30,6 +30,10 @@ from mindmap.render.sceneops import (PoseHistory, fillers_from_json, fillers_to_
 from mindmap.render.textgeom import build_text_mesh
 from mindmap.render.tween import Tween, TweenSystem
 from mindmap.render.typeface import TypeFace
+from mindmap.render.widget import (BUTTON_SIZE, CLOSED_GEAR, FAN_BUTTONS, OPEN_GEAR,
+                                   SPLASH_OPACITY, fan_positions, pick_button,
+                                   splash_mesh, world_button_pos)
+from mindmap.render.widget import billboard_basis as _bb_basis
 from mindmap.spec_constants import CAMERA, TWEEN, TOPIC, WORLD
 
 # -----------------------------------------------------------------------------
@@ -290,6 +294,42 @@ void main() {
 """
 
 
+VERT_BILL = """
+#version 330
+in vec2 in_xy;
+in vec2 in_uv;
+uniform mat4 u_mvp;
+uniform vec3 u_center;
+uniform vec3 u_right;
+uniform vec3 u_up;
+uniform float u_size;
+out vec2 vUv;
+void main() {
+    vec3 wp = u_center + u_right * (in_xy.x * u_size) + u_up * (in_xy.y * u_size);
+    vUv = in_uv;
+    gl_Position = u_mvp * vec4(wp, 1.0);
+}
+"""
+
+FRAG_BILL = """
+#version 330
+in vec2 vUv;
+uniform sampler2D uTex;
+uniform int uUseTex;
+uniform vec3 uColor;
+uniform float uOpacity;
+out vec4 frag;
+void main() {
+    if (uUseTex == 1) {
+        vec4 t = texture(uTex, vUv);
+        frag = vec4(uColor * t.rgb, t.a * uOpacity);
+    } else {
+        frag = vec4(uColor, uOpacity);
+    }
+}
+"""
+
+
 class Viewport(QOpenGLWidget):
     def __init__(self, on_status=None, parent=None):
         super().__init__(parent)
@@ -321,6 +361,11 @@ class Viewport(QOpenGLWidget):
         self.axis_marker = [0.0, 0.0]
         self.sao_enabled = True
         self._u_time = 0.0
+        self.widget_open = False
+        self._widget_anim = 0.0
+        self._widget_tex = {}
+        self._widget_worlds = []      # [(name, np.xyz)] refreshed each paint
+        self.on_widget_action = None  # window wires 'color' etc. here
         self._drag = None  # (button, x, y)
         self._geo = {}
         self._timer = QTimer(self)
@@ -330,6 +375,15 @@ class Viewport(QOpenGLWidget):
 
     # ------------------------------------------------------------------ GL setup
     def initializeGL(self):
+        try:
+            self._init_gl_inner()
+        except Exception:
+            import traceback
+            from pathlib import Path as _P0
+            _P0.home.joinpath("mm_initgl_error.txt").write_text(traceback.format_exc())
+            raise
+
+    def _init_gl_inner(self):
         self.ctx = moderngl.create_context()
         self.p_lambert = self.ctx.program(vertex_shader=VERT_LAMBERT, fragment_shader=FRAG_LAMBERT)
         self.p_basic = self.ctx.program(vertex_shader=VERT_BASIC, fragment_shader=FRAG_BASIC)
@@ -357,6 +411,25 @@ class Viewport(QOpenGLWidget):
         self.p_comp["uColor"].value = 0
         self.p_comp["uMask"].value = 1
         self._quad_buf = quad
+        # ---- radial widget (Phase 10)
+        self.p_bill = self.ctx.program(vertex_shader=VERT_BILL, fragment_shader=FRAG_BILL)
+        b = np.array([-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1], "f4")
+        uv = np.array([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1], "f4")
+        self._bill_xy = self.ctx.buffer(b.tobytes())
+        self._bill_uv = self.ctx.buffer(uv.tobytes())
+        self._bill_tex_vao = self.ctx.vertex_array(self.p_bill, [
+            (self._bill_xy, "2f", "in_xy"), (self._bill_uv, "2f", "in_uv")])
+        self._splash_xy = self.ctx.buffer(splash_mesh().tobytes())
+        self._splash_vao = self.ctx.vertex_array(self.p_bill, [
+            (self._splash_xy, "2f", "in_xy")])
+        self._bill_count = 6
+        self._splash_count = len(splash_mesh())
+        icons = Path(__file__).resolve().parent.parent / "data" / "icons"
+        for name, main in (("settings", "settingsIcon_diff"), ("light", "lightIcon"),
+                           ("color", "colorPallette"), ("typography", "typographyIcon"),
+                           ("dimensions", "dimensions"), ("back", "backButton")):
+            self._widget_tex[name] = self._load_icon(icons / f"{main}.png",
+                                                     icons / f"{main}_alpha.png")
         v, n = _cube_geometry()
         self._geo["cube_vbo"] = self.ctx.buffer(v.tobytes())
         self._geo["cube_nbo"] = self.ctx.buffer(n.tobytes())
@@ -377,6 +450,22 @@ class Viewport(QOpenGLWidget):
         self._filler_dirty = None
         self.gizmo.attach(self._topic(self.selected_uid))
         self.gizmo.visible = self.select_mode
+
+    def _load_icon(self, main_p, alpha_p):
+        from PIL import Image
+        im = Image.open(main_p).convert("RGBA")
+        arr = np.asarray(im)
+        if (arr[:, :, 3] == 255).all():          # no native alpha -> three-style
+            try:                                   # alphaMap green channel
+                g = np.asarray(Image.open(alpha_p).convert("RGB"))[:, :, 1]
+                arr = arr.copy()
+                arr[:, :, 3] = g
+            except Exception:
+                pass
+        arr = arr[::-1]                           # GL bottom-up
+        tex = self.ctx.texture(arr.shape[1::-1], 4, arr.tobytes())
+        tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
+        return tex
 
     # ------------------------------------------------------------------ fillers
     def _filler_bake(self, ci: int):
@@ -671,6 +760,9 @@ class Viewport(QOpenGLWidget):
                 gvao.release(); gbuf.release()
             ctx.enable(moderngl.DEPTH_TEST)
 
+        # ---- radial floating widget (Phase 10) ------------------------------
+        self._paint_widget(mvp, eye)
+
         # ---- post chain (Phase 9): SAO mask -> blur V -> blur H -> composite ---
         ctx.disable(moderngl.DEPTH_TEST)
         if self.sao_enabled:
@@ -841,6 +933,101 @@ class Viewport(QOpenGLWidget):
         self.update()
         return hit
 
+    # ------------------------------------------------------------------ radial widget
+    def _widget_frame(self, eye):
+        """Per-frame anchor/basis + world button positions (also for picking)."""
+        obj = self._sel["obj"] if self.select_mode else None
+        if obj is None:
+            self._widget_worlds = []
+            return None
+        oy = obj.get("_box_y", TOPIC.box_y_offset)
+        cx, cy, cz = obj["pos"][0], obj["pos"][1] + oy, obj["pos"][2]
+        sy, sz = obj["scale"][1], obj["scale"][2]
+        anchor = np.array([cx, cy + sy / 2.0 + 25.0, cz - sz / 2.0 - 5.0])
+        right, up, _n = _bb_basis(np.asarray(eye, "f8"), anchor)
+        anim = self._widget_anim
+        gear_xy = tuple(CLOSED_GEAR[i] + (OPEN_GEAR[i] - CLOSED_GEAR[i]) * anim
+                        for i in (0, 1))
+        worlds = [("settings", world_button_pos(anchor, right, up, gear_xy))]
+        if anim > 0.02:
+            # BTN_Light only exists for topic selections (web: lightBtn.visible=false
+            # otherwise)
+            fan = FAN_BUTTONS if self._sel["kind"] == "topic" else \
+                tuple(n for n in FAN_BUTTONS if n != "light")
+            for nm, lxy in fan_positions(fan):
+                worlds.append((nm, world_button_pos(anchor, right, up, lxy)))
+        self._widget_worlds = worlds
+        return dict(anchor=anchor, right=right, up=up, anim=anim)
+
+    def _paint_widget(self, mvp, eye):
+        st = self._widget_frame(eye)
+        if st is None:
+            return
+        ctx = self.ctx
+        ctx.disable(moderngl.DEPTH_TEST)
+        ctx.enable(moderngl.BLEND)
+        ctx.blend_func = (moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA)
+        self.p_bill["u_mvp"].write(mb(mvp))
+        self.p_bill["uUseTex"].value = 0
+        self.p_bill["u_size"].value = 1.0
+        self.p_bill["u_center"].value = tuple(float(v) for v in st["anchor"])
+        self.p_bill["u_right"].value = tuple(float(v) for v in st["right"])
+        self.p_bill["u_up"].value = tuple(float(v) for v in st["up"])
+        if st["anim"] > 0.01:
+            self.p_bill["uColor"].value = (0.0, 0.0, 0.0)
+            self.p_bill["uOpacity"].value = SPLASH_OPACITY * st["anim"]
+            self._splash_vao.render(moderngl.TRIANGLES, vertices=self._splash_count)
+        self.p_bill["uUseTex"].value = 1
+        self.p_bill["u_size"].value = BUTTON_SIZE
+        for name, pos in self._widget_worlds:
+            tex = self._widget_tex.get(name)
+            if tex is None:
+                continue
+            alpha = 1.0 if name == "settings" else st["anim"]
+            if alpha <= 0.01:
+                continue
+            col = (1.0, 1.0, 1.0)
+            if name == "light" and self._sel["obj"] is not None:
+                col = (0.2, 0.0, 0.0) if self._sel["obj"].get("light_off") else (1, 1, 1)
+            self.p_bill["u_center"].value = tuple(float(v) for v in pos)
+            self.p_bill["uColor"].value = col
+            self.p_bill["uOpacity"].value = alpha
+            tex.use(0)
+            self._bill_tex_vao.render(moderngl.TRIANGLES)
+        ctx.disable(moderngl.BLEND)
+        ctx.enable(moderngl.DEPTH_TEST)
+
+    def widget_toggle(self):
+        self.widget_open = not self.widget_open
+        a0 = self._widget_anim
+        tgt = 1.0 if self.widget_open else 0.0
+
+        def apply(v):
+            self._widget_anim = v[0]
+            self.update()
+        self.tweens.add(Tween((a0,), (tgt,), 350, apply, key="widget"))
+        return self.widget_open
+
+    def widget_click(self, o, d, eye):
+        name = pick_button(o, d, self._widget_worlds)
+        if name is None or (name != "settings" and not self.widget_open):
+            return False
+        if name == "settings":
+            self.on_status("widget menu " +
+                           ("open" if self.widget_toggle() else "closed"))
+        elif name == "light":
+            if self._sel["kind"] == "topic" and self._sel["obj"] is not None:
+                t = self._sel["obj"]
+                t["light_off"] = not t["light_off"]
+                self.on_status(f"topic light -> {'OFF' if t['light_off'] else 'ON'} (BTN_Light)")
+        elif name == "color":
+            if self.on_widget_action:
+                self.on_widget_action("color")
+        else:
+            self.on_status(f"BTN_{name.capitalize()}: stub (console-only in the web original)")
+        self.update()
+        return True
+
     # ------------------------------------------------------------------ picking
     def _ray(self, x, y):
         w, h = max(self.width(), 1), max(self.height(), 1)
@@ -933,6 +1120,11 @@ class Viewport(QOpenGLWidget):
                 return
         self._drag = (e.button(), x, y)
         if e.button() == Qt.LeftButton:
+            o, d = self._ray(x, y)
+            if self.select_mode and self._widget_worlds and \
+                    self.widget_click(o, d, np.array(self.camera.position())):
+                self._drag = None
+                return
             sel = self.pick(x, y)
             if e.modifiers() & Qt.ShiftModifier:
                 if sel:
