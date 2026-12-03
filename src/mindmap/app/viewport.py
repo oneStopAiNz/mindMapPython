@@ -12,6 +12,7 @@ gizmo, radial widget, fillers. Those follow per PLAN §7 Phases 1-9.
 from __future__ import annotations
 
 import math
+import uuid
 from pathlib import Path
 
 import moderngl
@@ -20,6 +21,7 @@ from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtGui import QSurfaceFormat
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
+from mindmap.io.scene_json import decode_scene, encode_scene
 from mindmap.render.camera import OrbitCamera
 from mindmap.render.gizmo import HOVER_COLOR, Gizmo
 from mindmap.render.matrix import look_at, mb, perspective, trs
@@ -1211,7 +1213,7 @@ class Viewport(QOpenGLWidget):
 
     def add_topic(self, message, color, add_light):
         self.next_topic_idx += 1
-        uid = f"new{self.next_topic_idx}"
+        uid = str(uuid.uuid4())
         pos = resolve_place(list(TOPIC.default_position), self.axis_marker)
         t = {"uid": uid, "pos": pos, "rot": [0.0, 0.0, 0.0], "_box_y": TOPIC.box_y_offset,
              "scale": list(TOPIC.default_scale),
@@ -1308,62 +1310,52 @@ class Viewport(QOpenGLWidget):
         return True
 
     def save_state(self) -> dict:
-        return {
-            "_preview_format": True,
-            "camera": {"position": list(self.camera.position())},
-            "target": {"position": list(self.camera.target)},
-            "topics": [{"uid": t["uid"], "posList": t["pos"], "rotation": t.get("rot", [0, 0, 0]),
-                        "colorList": t["color"],
-                        "scaleList": t["scale"], "message": t["message"],
-                        "addLight": not t["light_off"]} for t in self.topics],
-            "links": [{"parent": l["a"], "child": l["b"]} for l in self.links],
-            "fillers": fillers_to_json(self.fillers),
+        pos = np.array(self.camera.position(), "f8")
+        tgt = np.array(self.camera.target, "f8")
+        dvec = tgt - pos
+        dn = dvec / max(np.linalg.norm(dvec), 1e-9)
+        pitch = math.asin(max(-1.0, min(1.0, dn[1])))
+        yaw = math.atan2(-dn[0], -dn[2])
+        state = {
+            "camera": {"position": list(map(float, pos)), "rotation": [pitch, yaw, 0.0]},
+            "target": list(map(float, tgt)),
+            "topics": self.topics, "links": self.links,
+            "fillers": self.fillers,
+            "assets": getattr(self, "asset_manifest", []),
         }
-
-    @staticmethod
-    def _vec3(v, default=(0.0, 0.0, 0.0)):
-        """Accept web format (THREE.Vector3 JSON {x,y,z}) and preview format [x,y,z]."""
-        if v is None:
-            return list(default)
-        if isinstance(v, dict):
-            return [float(v.get(k, d)) for k, d in zip("xyz", default)]
-        return [float(x) for x in v]
+        return encode_scene(state)
 
     def load_state(self, d: dict) -> int:
-        topics = d.get("topics", [])
-        self.topics = [{
-            "uid": t.get("uid", f"t{n}"),
-            "pos": list(t["posList"]),
-            "rot": list(t.get("rotation", [0, 0, 0])),
-            "scale": list(t["scaleList"]),
-            "color": [float(x) for x in t["colorList"]], "message": t.get("message", ""),
-            "light_off": not t.get("addLight", True),
-        } for n, t in enumerate(topics)]
-        if d.get("links"):
-            self.links = [{"a": l.get("parent"), "b": l.get("child")}
-                          for l in d["links"] if l.get("parent") and l.get("child")]
-        else:
-            self.links = [{"a": t.get("uid"), "b": lk.get("child")}
-                          for t in topics for lk in t.get("links", [])]
-        cam = d.get("camera", {}).get("position")
-        tgt = d.get("target", {}).get("position")
-        if cam:
-            self.camera.set_state(self._vec3(cam), self._vec3(tgt))
-        fl = d.get("fillers")
-        if fl:
-            self.fillers = fillers_from_json(fl)
-            self._filler_dirty = "all"
+        st = decode_scene(d)
+        self.camera.set_state(st["camera"]["position"], st["target"])
+        for t in st["topics"]:
+            t["_box_y"] = TOPIC.box_y_offset
+            t.setdefault("glitch", False)
+        self.topics = st["topics"]
+        self.links = [{"a": l["parent"], "b": l["child"], "helper": l.get("helper")}
+                      for l in st["links"]]
+        for c in st["fillers"]:
+            for q in c["cubes"]:
+                q.setdefault("_box_y", 0.0)
+        self.fillers = st["fillers"]
+        self._filler_dirty = "all"
+        self.asset_manifest = st.get("assets", [])
+        self.pose_hist = PoseHistory()
+        self.tour_last = None
         self.selected_uid = self.topics[0]["uid"] if self.topics else None
         self._sel = {"kind": "topic" if self.topics else None,
                      "uid": self.selected_uid,
                      "obj": self.topics[0] if self.topics else None,
                      "filler": None}
-        for _m0, vb, nb in self._text_cache.values():
+        for _m0, vb, nb in list(self._text_cache.values()):
             if self.ctx:
                 vb.release(); nb.release()
         self._text_cache.clear()
         self._rebuild_dynamic()
-        self.gizmo.attach(self._topic(self.selected_uid))
-        self.gizmo.visible = self.select_mode and self.selected_uid is not None
+        if self.ctx:
+            self._rebuild_filler_gpu("all")
+            self._filler_dirty = None
+        self.gizmo.attach(self._sel["obj"])
+        self.gizmo.visible = self.select_mode and self._sel["obj"] is not None
         self.update()
         return len(self.topics)
