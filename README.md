@@ -29,7 +29,8 @@ MindMapApp/
 
 ## Status
 
-**§14 checklist COMPLETE · Phase 0 ✅ · UI shell ✅ · Phase 4 core (3D text) ✅ · Phase 5 ✅ · Phase 6 core (gizmo) ✅ · Phase 9 ✅ (2026-12-03).**
+**§14 checklist COMPLETE · Phase 0 ✅ · UI shell ✅ · Phase 3 ✅ · Phase 4 core (3D text) ✅ ·
+Phase 5 ✅ · Phase 6 core (gizmo) ✅ · Phase 9 ✅ (2026-12-03).**
 
 - Window boots natively: header (Shadow Toggle / Add Topic / Save / Load), FAB rail
   (home / link helpers / select mode / screen-space pan), sliding text & color popups,
@@ -57,14 +58,23 @@ MindMapApp/
   `m` animated glitch shader ported verbatim from the extracted mw-class source,
   per-topic point lights in the lambert pass (light button / `l` dims real lighting),
   ground double-click moves the insertion marker and Add-Topic places at it (§7.5 quirk).
-- Boot envs for CI captures: `MINDMAP_SAO=0|1`, `MINDMAP_GIZMO=…`, `MINDMAP_GLITCH=uid`.
+- **Filler skyline (Phase 3):** the 3×500 spec-exact towers (unclamped colors, seeded
+  ranges) render as baked world-space buffers — one draw per cluster; saved & restored
+  with the scene, so loading a web `scene.json` reproduces its exact 1500-cube layout
+  (verified vs `scene_boot.json`; diagnostic SSIM 0.463, framing-limited until Phase 13).
+- **Parity corrections D15/D16:** Delete and `d` behave like the web — filler cubes only
+  (base topics are undeletable there); fillers use baked buffers, not fragile
+  divisor-instancing. Topic-light strength recalibrated (k=0.08): 9.9% pixel response,
+  peak Δ130 — visible and web-plausible.
+- Boot envs for CI captures: `MINDMAP_SAO=0|1`, `MINDMAP_GIZMO=…`, `MINDMAP_GLITCH=uid`,
+  `MINDMAP_LIGHTOFF=all|uid,…`.
 - **85 tests green**: keymap contract, spec numerics, matrix convention, tween easing,
   orbit clamps, typeface/textgeom (cap orientation & winding), gizmo math (pick +
   axis/plane/circle/scale drag deltas), corpus schema, GLB budget.
 
-Known gaps (tracked in PLAN §7): radial 3D widget (Phase 10), fillers (3),
-byte-perfect scene.json (11), GLB assets (12), packaging (14), per-glyph text
-SSIM gate (13).
+Known gaps (tracked in PLAN §7): radial 3D widget (Phase 10),
+byte-perfect scene.json (11), GLB assets (12), packaging (14), per-glyph text +
+framing-matched SSIM harness (13).
 
 Run it:
 ```powershell

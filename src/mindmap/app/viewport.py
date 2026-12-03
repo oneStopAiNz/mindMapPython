@@ -25,8 +25,8 @@ from mindmap.render.gizmo import HOVER_COLOR, Gizmo
 from mindmap.render.matrix import look_at, mb, perspective, trs
 from mindmap.render.sao import (FRAG_BLUR, FRAG_COMPOSITE, FRAG_SAO, VERT_QUAD,
                                 blur_offsets, blur_weights)
-from mindmap.render.sceneops import (PoseHistory, ground_plane_hit, resolve_place,
-                                     tour_step)
+from mindmap.render.sceneops import (PoseHistory, fillers_from_json, fillers_to_json,
+                                     ground_plane_hit, resolve_place, tour_step)
 from mindmap.render.textgeom import build_text_mesh
 from mindmap.render.tween import Tween, TweenSystem
 from mindmap.render.typeface import TypeFace
@@ -44,12 +44,36 @@ def boot_topics() -> list[dict]:
     ]
     for t in p:
         t["light_off"] = False
+        t["_box_y"] = TOPIC.box_y_offset
     return p
 
 
 def boot_links() -> list[dict]:
     # createLine(): topics[0]-topics[3] and topics[0]-topics[2]
     return [{"a": "topic1", "b": "topic3"}, {"a": "topic1", "b": "topic2"}]
+
+
+# filler spec (docs/parity-spec.md §2): 3 clusters x 500 boxes,
+# x in [-800,800], z in [-800,800]+800*gridPoint, footprint 20x20,
+# height 10..90, colors NOT clamped, random every fresh boot (as the web).
+def boot_fillers(rng=None) -> list[dict]:
+    rng = rng or np.random.default_rng()
+    clusters = []
+    for spec in WORLD.filler_clusters:
+        gp = spec["gridPoint"]
+        colors = spec["colors"]
+        cubes = []
+        for _ in range(WORLD.filler_count_per_cluster):
+            h = rng.uniform(*WORLD.filler_height_range)
+            cubes.append({
+                "pos": [float(rng.uniform(-800, 800)), h / 2.0,
+                        float(rng.uniform(-800, 800) + 800.0 * gp)],
+                "rot": [0.0, 0.0, 0.0],
+                "scale": [WORLD.filler_footprint[0], float(h), WORLD.filler_footprint[1]],
+                "_box_y": 0.0,
+            })
+        clusters.append({"gridPoint": gp, "colors": tuple(colors), "cubes": cubes})
+    return clusters
 
 
 # -----------------------------------------------------------------------------
@@ -77,6 +101,7 @@ in vec3 v_world;
 in vec3 v_normal;
 uniform vec3 u_color;
 uniform vec3 u_camera_pos;
+uniform float uEm;
 uniform int uPlCount;
 uniform vec3 uPlPos[24];
 uniform vec3 uPlCol[24];
@@ -103,10 +128,10 @@ void main() {{
         // decay:0 semantics (web): near-constant strength inside the 200-unit
         // cutoff, fading only over the last 20 units
         float att = clamp(({TOPIC.light_distance} - dl) / 20.0, 0.0, 1.0);
-        col += uPlCol[i] * att * max(dot(N, Lv / max(dl, 1e-5)), 0.0) * 0.15;
+        col += uPlCol[i] * att * max(dot(N, Lv / max(dl, 1e-5)), 0.0) * 0.08;
     }}
     vec3 base = u_color * (0.55 + 0.45 * max(dot(N, vec3(0.2, 1.0, 0.4)), 0.0));
-    vec3 outc = base * col + u_color * 0.55;
+    vec3 outc = base * col + u_color * uEm;
     float depth = length(v_world - u_camera_pos);
     float fog = 1.0 - exp(-FOG_DENSITY * FOG_DENSITY * depth * depth);
     frag = vec4(mix(outc, FOG_COLOR, fog), 1.0);
@@ -278,6 +303,10 @@ class Viewport(QOpenGLWidget):
         self.tweens = TweenSystem()
         self.topics = boot_topics()
         self.links = boot_links()
+        self.fillers = boot_fillers()
+        self._filler_gpu = {}
+        self._filler_dirty = "all"
+        self._sel = {"kind": "topic", "uid": "topic1", "obj": self.topics[0], "filler": None}
         self.selected_uid: str | None = "topic1"
         self.nodes_selected: list[str] = []
         self.select_mode = True
@@ -344,11 +373,66 @@ class Viewport(QOpenGLWidget):
         self.face = TypeFace(_P(__file__).resolve().parent.parent / "data" / "fonts" /
                              "helvetiker_bold.typeface.json")
         self._rebuild_dynamic()
+        self._rebuild_filler_gpu()
+        self._filler_dirty = None
         self.gizmo.attach(self._topic(self.selected_uid))
         self.gizmo.visible = self.select_mode
 
+    # ------------------------------------------------------------------ fillers
+    def _filler_bake(self, ci: int):
+        """CPU-transform one cluster into a merged world-space vertex soup.
+
+        Pragmatic choice over GL instancing: 500 boxes x 36 verts is tiny, gives
+        one static buffer + one draw call per cluster, and sidesteps
+        moderngl-version-specific divisor attribute grammar entirely. Re-baked
+        on delete/duplicate (a few ms, interactive)."""
+        v, n = _cube_geometry()
+        rotm_identity = None
+        verts_out = np.empty((len(self.fillers[ci]["cubes"]), 36, 3), "f4")
+        norms_out = np.empty_like(verts_out)
+        for j, c in enumerate(self.fillers[ci]["cubes"]):
+            m = trs(position=c["pos"], rotation_euler=c.get("rot", (0, 0, 0)),
+                    scale=c["scale"])
+            r = m[:3, :3]
+            verts_out[j] = v @ r.T + m[:3, 3]
+            norms_out[j] = n @ r.T
+        return verts_out.reshape(-1, 3), norms_out.reshape(-1, 3)
+
+    def _rebuild_filler_gpu(self, ci=None):
+        if self.ctx is None:
+            return
+        cis = list(range(len(self.fillers))) if ci in (None, "all") else [ci]
+        for k in cis:
+            old = self._filler_gpu.pop(k, None)
+            if old:
+                old["vao"].release(); old["vbo"].release(); old["nbo"].release()
+            if not (0 <= k < len(self.fillers)) or not self.fillers[k]["cubes"]:
+                continue
+            verts, norms = self._filler_bake(k)
+            vbo = self.ctx.buffer(verts.tobytes())
+            nbo = self.ctx.buffer(norms.tobytes())
+            vao = self.ctx.vertex_array(self.p_lambert, [
+                (vbo, "3f", "in_position"), (nbo, "3f", "in_normal")])
+            self._filler_gpu[k] = {"vao": vao, "vbo": vbo, "nbo": nbo, "n": len(verts)}
+
+    # ------------------------------------------------------------------ selection
+    def _set_selection(self, kind, obj, uid=None, filler=None):
+        self._sel = {"kind": kind, "uid": uid, "obj": obj, "filler": filler}
+        self.selected_uid = uid
+        if obj is not None:
+            self._edges_scale = tuple(obj["scale"])
+            oy = obj.get("_box_y", -20.0)
+            self._edge_model_pos = (obj["pos"][0], obj["pos"][1] + oy, obj["pos"][2])
+        self.gizmo.attach(obj)
+        self.gizmo.visible = self.select_mode and obj is not None
+        self.update()
+
     def _rebuild_dynamic(self):
         ctx = self.ctx
+        if ctx is None:
+            self._links_dirty = True          # paint will call it once GL exists
+            return
+        self._links_dirty = False
         # drop old dynamic buffers
         for k in ("lines_vbo", "lines_vao", "arrows_vbo", "arrows_vao", "edges_vbo", "edges_vao"):
             if k in self._geo:
@@ -379,9 +463,6 @@ class Viewport(QOpenGLWidget):
         stacked = np.vstack(arrow_pts) if arrow_pts else np.zeros((0, 3), "f4")
         self._geo["arrows_vbo"] = ctx.buffer(stacked.tobytes())
         self._geo["arrows_vao"] = ctx.simple_vertex_array(self.p_basic, self._geo["arrows_vbo"], "in_position")
-        sel = self._topic(self.selected_uid)
-        self._edges_scale = tuple(sel["scale"]) if sel else None
-        self._edge_model_pos = (sel["pos"][0], sel["pos"][1] + TOPIC.box_y_offset, sel["pos"][2]) if sel else (0, 0, 0)
 
     def _topic(self, uid):
         return next((t for t in self.topics if t["uid"] == uid), None)
@@ -450,22 +531,41 @@ class Viewport(QOpenGLWidget):
         vao.render(moderngl.TRIANGLES)
         buf.release(); vao.release()
 
-        # topic boxes (+ per-topic point lights, spec §2 Topic light rows)
-        self.p_lambert["u_mvp"].write(mb(mvp))
-        self.p_lambert["u_camera_pos"].write(cam_np.tobytes())
+        # per-topic point lights (shared by lambert + inst programs)
         pl_pos, pl_col = [], []
         for t in self.topics:
             if t.get("light_off") or len(pl_pos) >= 24:
                 continue
-            pl_pos.append((t["pos"][0], t["pos"][1] + TOPIC.light_offset[0] * 0 + TOPIC.light_offset[1],
+            pl_pos.append((t["pos"][0], t["pos"][1] + TOPIC.light_offset[1],
                            t["pos"][2] + TOPIC.light_offset[2]))
             pl_col.append(tuple(float(c) * TOPIC.light_intensity for c in t["color"]))
+        n_pl = len(pl_pos)
         while len(pl_pos) < 24:
             pl_pos.append((0.0, -9999.0, 0.0))
             pl_col.append((0.0, 0.0, 0.0))
-        self.p_lambert["uPlCount"].value = min(len([t for t in self.topics if not t.get("light_off")]), 24)
-        self.p_lambert["uPlPos"].value = pl_pos
-        self.p_lambert["uPlCol"].value = pl_col
+        for prog in (self.p_lambert,):
+            prog["uPlCount"].value = n_pl
+            prog["uPlPos"].value = pl_pos
+            prog["uPlCol"].value = pl_col
+
+        # filler skyline (3 clusters, baked world-space geometry, 1 draw each)
+        if getattr(self, "_filler_dirty", None) is not None:
+            self._rebuild_filler_gpu(self._filler_dirty)
+            self._filler_dirty = None
+        self.p_lambert["u_mvp"].write(mb(mvp))
+        self.p_lambert["u_camera_pos"].write(cam_np.tobytes())
+        self.p_lambert["u_model"].write(mb(np.eye(4, dtype="f4")))
+        self.p_lambert["uEm"].value = 0.04
+        for ci in range(len(self.fillers)):
+            g = self._filler_gpu.get(ci)
+            if not g:
+                continue
+            self.p_lambert["u_color"].write(
+                np.array(self.fillers[ci]["colors"], "f4").tobytes())
+            g["vao"].render(moderngl.TRIANGLES)
+
+        # topic boxes
+        self.p_lambert["uEm"].value = 0.55
         self.p_glitch["u_mvp"].write(mb(mvp))
         self.p_glitch["u_time"].value = self._u_time
         for t in self.topics:
@@ -500,10 +600,13 @@ class Viewport(QOpenGLWidget):
             vao.render(moderngl.LINES, vertices=2)
             vao.release(); seg.release()
 
-        # selection wireframe (BoxHelper yellow)
-        if self.selected_uid and self.select_mode and self._edges_scale is not None:
+        # selection wireframe (BoxHelper yellow) — follows topic OR filler cube
+        sel_obj = self._sel.get("obj")
+        if sel_obj is not None and self.select_mode:
             self.p_basic["u_color"].write(np.array([1, 1, 0], "f4").tobytes())
-            e = _box_edges(self._edges_scale) + np.array(self._edge_model_pos, "f4")
+            oy = sel_obj.get("_box_y", TOPIC.box_y_offset)
+            e = _box_edges(sel_obj["scale"]) + np.array(
+                [sel_obj["pos"][0], sel_obj["pos"][1] + oy, sel_obj["pos"][2]], "f4")
             ebo = ctx.buffer(e.reshape(-1, 3).astype("f4").tobytes())
             vao = ctx.simple_vertex_array(self.p_basic, ebo, "in_position")
             vao.render(moderngl.LINES, vertices=24)
@@ -753,31 +856,67 @@ class Viewport(QOpenGLWidget):
         return o, (d / n if n > 1e-12 else d)
 
     @staticmethod
-    def _ray_aabb(o, d, mn, mx):
-        tmin, tmax = -1e18, 1e18
+    def _slabs(o, d, mn, mx):
+        """Vectorized ray-vs-AABB slab test. mn/mx (n,3) -> array of hit t (inf = miss)."""
+        o = np.asarray(o, "f8")
+        d = np.asarray(d, "f8")
+        tmin = np.full(len(mn), -np.inf)
+        tmax = np.full(len(mn), np.inf)
         for i in range(3):
-            if abs(d[i]) < 1e-12:
-                if o[i] < mn[i] or o[i] > mx[i]:
-                    return None
-                continue
-            ta = (mn[i] - o[i]) / d[i]
-            tb = (mx[i] - o[i]) / d[i]
-            tmin = max(tmin, min(ta, tb))
-            tmax = min(tmax, max(ta, tb))
-        if tmax >= max(tmin, 0.0):
-            return tmin if tmin > 0 else tmax
-        return None
+            di = d[i]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                ta = (mn[:, i] - o[i]) / di
+                tb = (mx[:, i] - o[i]) / di
+            small = np.minimum(ta, tb)
+            big = np.maximum(ta, tb)
+            degenerate = abs(di) < 1e-12
+            inside = (mn[:, i] <= o[i]) & (o[i] <= mx[:, i])
+            small = np.where(degenerate, np.where(inside, -np.inf, np.inf), small)
+            big = np.where(degenerate, np.where(inside, np.inf, -np.inf), big)
+            tmin = np.maximum(tmin, small)
+            tmax = np.minimum(tmax, big)
+        hit = tmax >= np.maximum(tmin, 0.0)
+        return np.where(hit, np.maximum(tmin, 0.0), np.inf)
 
     def pick(self, x, y):
+        """Nearest selectable — topics AND filler cubes (web raycasts scene children).
+        Returns ('topic', uid) / ('filler', (ci, idx)) / None."""
         o, d = self._ray(x, y)
         best, best_t = None, 1e18
         for t in self.topics:
-            ctr = np.array([t["pos"][0], t["pos"][1] + TOPIC.box_y_offset, t["pos"][2]])
-            half = np.array(t["scale"], "f8") * 0.5
-            tn = self._ray_aabb(o, d, ctr - half, ctr + half)
-            if tn is not None and tn < best_t:
-                best, best_t = t["uid"], tn
+            oy = t.get("_box_y", TOPIC.box_y_offset)
+            ctr = np.array([[t["pos"][0], t["pos"][1] + oy, t["pos"][2]]])
+            half = np.array(t["scale"], "f8")[None, :] * 0.5
+            tn = float(self._slabs(o, d, ctr - half, ctr + half)[0])
+            if tn < best_t:
+                best, best_t = ("topic", t["uid"]), tn
+        for ci, cl in enumerate(self.fillers):
+            cubes = cl["cubes"]
+            if not cubes:
+                continue
+            pos = np.array([c["pos"] for c in cubes], "f8")
+            scl = np.array([c["scale"] for c in cubes], "f8")
+            ts = self._slabs(o, d, pos - scl / 2, pos + scl / 2)
+            j = int(np.argmin(ts))
+            if ts[j] < best_t:
+                best, best_t = ("filler", (ci, j)), float(ts[j])
         return best
+
+    def _select_at(self, sel):
+        """Apply a pick result to selection state."""
+        if sel is None:
+            self.nodes_selected = []
+            self._set_selection(None, None, None, None)
+            return
+        kind, key = sel
+        if kind == "topic":
+            t = self._topic(key)
+            self._set_selection("topic", t, key, None)
+            return f"selected {key}"
+        ci, idx = key
+        obj = self.fillers[ci]["cubes"][idx]
+        self._set_selection("filler", obj, None, (ci, idx))
+        return f"selected filler cube c{ci}#{idx}"
 
     # ------------------------------------------------------------------ qt events
     def mousePressEvent(self, e):
@@ -794,21 +933,18 @@ class Viewport(QOpenGLWidget):
                 return
         self._drag = (e.button(), x, y)
         if e.button() == Qt.LeftButton:
-            uid = self.pick(x, y)
+            sel = self.pick(x, y)
             if e.modifiers() & Qt.ShiftModifier:
-                if uid:
-                    self.nodes_selected.append(uid)
+                if sel:
+                    self.nodes_selected.append(sel)
                     if len(self.nodes_selected) > 2:
                         self.nodes_selected = self.nodes_selected[-2:]
                 self.on_status(f"multi-select: {len(self.nodes_selected)}")
             else:
-                self.nodes_selected = [uid] if uid else []
-                if uid:
-                    self.selected_uid = uid
-                    self._rebuild_dynamic()
-                    self.gizmo.attach(self._topic(uid))
-                    self.gizmo.visible = self.select_mode
-                    self.on_status(f"selected {uid}")
+                self.nodes_selected = [sel] if sel else []
+                msg = self._select_at(sel)
+                if msg:
+                    self.on_status(msg)
             self.update()
 
     def mouseMoveEvent(self, e):
@@ -816,7 +952,10 @@ class Viewport(QOpenGLWidget):
         if self._gizmo_dragging:
             o, d = self._ray(x, y)
             if self.gizmo.drag(o, d, np.array(self.camera.position())):
-                self._rebuild_dynamic()
+                if self._sel["kind"] == "filler":
+                    self._filler_dirty = self._sel["filler"][0]
+                elif self._sel["kind"] == "topic":
+                    self._rebuild_dynamic()
             self.update()
             return
         if self.select_mode and self.gizmo.visible and self._drag is None:
@@ -840,19 +979,20 @@ class Viewport(QOpenGLWidget):
         if self._gizmo_dragging:
             self._gizmo_dragging = False
             self.gizmo.end_drag()
+            if self._sel["kind"] == "filler":
+                self._filler_dirty = self._sel["filler"][0]
             self.update()
         self._drag = None
 
     def mouseDoubleClickEvent(self, e):
-        uid = self.pick(e.position().x(), e.position().y())
-        if uid:
-            t = self._topic(uid)
-            self.selected_uid = uid
-            self._rebuild_dynamic()
-            self.gizmo.attach(t)
-            self.gizmo.visible = self.select_mode
-            self.fly_to((t["pos"][0], t["pos"][1], t["pos"][2]))
-            self.on_status(f"fly-to {uid}")
+        sel = self.pick(e.position().x(), e.position().y())
+        if sel:
+            self._select_at(sel)
+            kind, key = sel
+            obj = self._sel["obj"]
+            oy = obj.get("_box_y", TOPIC.box_y_offset if kind == "topic" else 0.0)
+            self.fly_to((obj["pos"][0], obj["pos"][1] + oy + obj["scale"][1] / 2, obj["pos"][2]))
+            self.on_status(f"fly-to {key}")
         else:
             o, d = self._ray(e.position().x(), e.position().y())
             if self.move_marker_to_ground(o, d):
@@ -877,31 +1017,16 @@ class Viewport(QOpenGLWidget):
         self.camera.screen_space_panning = not self.camera.screen_space_panning
         return self.camera.screen_space_panning
 
-    def light_toggle(self, uid=None):
-        t = self._topic(uid or self.selected_uid)
-        if t:
-            t["light_off"] = not t["light_off"]
-        return t
-
-    def link_pair(self) -> bool:
-        if len(self.nodes_selected) == 2 and all(self._topic(u) for u in self.nodes_selected):
-            self.links.append({"a": self.nodes_selected[0], "b": self.nodes_selected[1]})
-            self._rebuild_dynamic()
-            return True
-        return False
-
     def add_topic(self, message, color, add_light):
         self.next_topic_idx += 1
         uid = f"new{self.next_topic_idx}"
         pos = resolve_place(list(TOPIC.default_position), self.axis_marker)
-        t = {"uid": uid, "pos": pos, "rot": [0.0, 0.0, 0.0],
+        t = {"uid": uid, "pos": pos, "rot": [0.0, 0.0, 0.0], "_box_y": TOPIC.box_y_offset,
              "scale": list(TOPIC.default_scale),
              "color": [float(x) for x in color], "message": message, "light_off": not add_light}
         self.topics.append(t)
-        self.selected_uid = uid
         self._rebuild_dynamic()
-        self.gizmo.attach(t)
-        self.gizmo.visible = self.select_mode
+        self._set_selection("topic", t, uid, None)
         return t
 
     # ------------------------------------------------------------- gizmo api
@@ -918,38 +1043,64 @@ class Viewport(QOpenGLWidget):
         self.gizmo.space = "world" if self.gizmo.space == "local" else "local"
         return self.gizmo.space
 
-    def duplicate_selected(self) -> str | None:
-        src = self._topic(self.selected_uid)
-        if src is None:
+    def delete_selected(self):
+        """Web parity (decision D15): the original's deleteSelected() loops ONLY
+        filler.cubesObjs — topics are not deletable via Delete, ever."""
+        if self._sel["kind"] != "filler":
             return None
-        self.next_topic_idx += 1
-        dup = {"uid": f"dup{self.next_topic_idx}", "pos": list(src["pos"]),
-               "rot": list(src.get("rot", [0, 0, 0])), "scale": list(src["scale"]),
-               "color": list(src["color"]), "message": src.get("message", ""),
-               "light_off": src.get("light_off", False)}
-        self.topics.append(dup)
-        self.selected_uid = dup["uid"]
+        ci, idx = self._sel["filler"]
+        if idx >= len(self.fillers[ci]["cubes"]):
+            return None
+        self.fillers[ci]["cubes"].pop(idx)
+        self._filler_dirty = ci
+        self._set_selection(None, None, None, None)
+        self.nodes_selected = []
         self._rebuild_dynamic()
-        self.gizmo.attach(dup)
-        self.gizmo.visible = self.select_mode
-        return dup["uid"]
+        return (ci, idx)
 
-    def delete_selected(self) -> str | None:
-        uid = self.selected_uid
-        if uid is None:
+    def duplicate_selected(self):
+        """Web parity: 'd' duplicates ONLY cubes found in filler lists (topics are
+        not in cubesObjs, so d does nothing on a topic in the original)."""
+        if self._sel["kind"] != "filler":
             return None
-        self.topics = [t for t in self.topics if t["uid"] != uid]
-        self.links = [l for l in self.links if l["a"] != uid and l["b"] != uid]
-        entry = self._text_cache.pop(uid, None)
-        if entry and self.ctx:
-            _m0, vb, nb = entry
-            vb.release(); nb.release()
-        self.selected_uid = self.topics[0]["uid"] if self.topics else None
+        src = self._sel["obj"]
+        ci, _ = self._sel["filler"]
+        dup = {"pos": list(src["pos"]), "rot": list(src.get("rot", (0, 0, 0))),
+               "scale": list(src["scale"]), "_box_y": 0.0}
+        self.fillers[ci]["cubes"].append(dup)
+        self._filler_dirty = ci
+        idx = len(self.fillers[ci]["cubes"]) - 1
+        self._set_selection("filler", dup, None, (ci, idx))
         self._rebuild_dynamic()
-        self.gizmo.attach(self._topic(self.selected_uid))
-        self.gizmo.visible = self.select_mode and self.selected_uid is not None
-        self.update()
-        return uid
+        return (ci, idx)
+
+    def light_or_link(self) -> str:
+        """'l' arity rule (spec §4), web parity: needs topic(s) selected;
+        anything else silently does nothing."""
+        ns = self.nodes_selected
+        if len(ns) == 2 and ns[0][0] == "topic" and ns[1][0] == "topic":
+            a, b = ns[0][1], ns[1][1]
+            if self._topic(a) and self._topic(b):
+                self.links.append({"a": a, "b": b})
+                self._rebuild_dynamic()
+                self.nodes_selected = []
+                return f"link created {a} <-> {b}"
+            return "link failed: not both topics"
+        if len(ns) == 1 and ns[0][0] == "topic":
+            t = self._topic(ns[0][1])
+            t["light_off"] = not t["light_off"]
+            return f"topic light -> {'OFF' if t['light_off'] else 'ON'} on {t['uid']}"
+        return "l: selection is not a topic (no-op, web parity)"
+
+    def focus_selection(self):
+        """'f': fly to bbox center of whatever is selected, recording the pose."""
+        obj = self._sel["obj"]
+        if obj is None:
+            return None
+        oy = obj.get("_box_y", TOPIC.box_y_offset)
+        c = (obj["pos"][0], obj["pos"][1] + oy, obj["pos"][2])
+        self.fly_to(c, TWEEN.focus_duration_ms, record=True)
+        return self._sel["uid"] or self._sel["filler"]
 
     def set_message(self, uid, msg):
         t = self._topic(uid)
@@ -974,7 +1125,7 @@ class Viewport(QOpenGLWidget):
                         "scaleList": t["scale"], "message": t["message"],
                         "addLight": not t["light_off"]} for t in self.topics],
             "links": [{"parent": l["a"], "child": l["b"]} for l in self.links],
-            "fillers": [],
+            "fillers": fillers_to_json(self.fillers),
         }
 
     @staticmethod
@@ -1006,7 +1157,15 @@ class Viewport(QOpenGLWidget):
         tgt = d.get("target", {}).get("position")
         if cam:
             self.camera.set_state(self._vec3(cam), self._vec3(tgt))
+        fl = d.get("fillers")
+        if fl:
+            self.fillers = fillers_from_json(fl)
+            self._filler_dirty = "all"
         self.selected_uid = self.topics[0]["uid"] if self.topics else None
+        self._sel = {"kind": "topic" if self.topics else None,
+                     "uid": self.selected_uid,
+                     "obj": self.topics[0] if self.topics else None,
+                     "filler": None}
         for _m0, vb, nb in self._text_cache.values():
             if self.ctx:
                 vb.release(); nb.release()

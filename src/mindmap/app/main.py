@@ -70,6 +70,15 @@ def gui(scene: str | None = None, screenshot: str | None = None) -> int:
     win = MainWindow()
     win.show()
 
+    if scene:
+        import json
+        try:
+            d = json.loads(Path(scene).read_text(encoding="utf-8"))
+            n = win.viewport.load_state(d)
+            win.set_status(f"loaded {n} topics from {scene}")
+        except Exception as ex:  # non-fatal; stay open
+            win.set_status(f"scene load failed: {ex}")
+
     import os
     boot_gizmo = os.environ.get("MINDMAP_GIZMO")
     if boot_gizmo in ("translate", "rotate", "scale"):
@@ -83,19 +92,14 @@ def gui(scene: str | None = None, screenshot: str | None = None) -> int:
         win.viewport.apply_glitch(glitch_uid)
     lights_off = os.environ.get("MINDMAP_LIGHTOFF")
     if lights_off:
-        for uid in lights_off.split(","):
-            t = win.viewport._topic(uid.strip())
-            if t:
-                t["light_off"] = True
-
-    if scene:
-        import json
-        try:
-            d = json.loads(Path(scene).read_text(encoding="utf-8"))
-            n = win.viewport.load_state(d)
-            win.set_status(f"loaded {n} topics from {scene}")
-        except Exception as ex:  # non-fatal; stay open
-            win.set_status(f"scene load failed: {ex}")
+        vp = win.viewport
+        if lights_off.strip() == "all":
+            targets = vp.topics
+        else:
+            wanted = {u.strip() for u in lights_off.split(",")}
+            targets = [t for t in vp.topics if t["uid"] in wanted]
+        for t in targets:
+            t["light_off"] = True
 
     if screenshot:
         Path(screenshot).parent.mkdir(parents=True, exist_ok=True)

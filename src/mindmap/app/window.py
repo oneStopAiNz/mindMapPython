@@ -197,8 +197,9 @@ class MainWindow(QMainWindow):
         self.set_status(f"transform space: {space}")
 
     def act_duplicate(self):
-        uid = self.viewport.duplicate_selected()
-        self.set_status(f"duplicated -> {uid}" if uid else "nothing selected")
+        res = self.viewport.duplicate_selected()
+        self.set_status(f"duplicated filler cube -> c{res[0]}#{res[1]}" if res
+                        else "d duplicates filler cubes only (web parity)")
 
     def _future(self, what: str, key: str):
         self.set_status(f"'{key}' {what} — wired in later phase; shell active now")
@@ -276,28 +277,19 @@ class MainWindow(QMainWindow):
         self.set_status(f"screen-space panning {'ON' if on else 'OFF'}")
 
     def act_delete(self):
-        uid = self.viewport.delete_selected()
-        if uid:
-            self.set_status(f"deleted {uid}")
+        res = self.viewport.delete_selected()
+        if res:
+            self.set_status(f"deleted filler cube c{res[0]}#{res[1]}")
+        else:
+            self.set_status("Delete affects filler cubes only (web parity: topics persist)")
 
     def act_focus(self):
-        t = self.viewport._topic(self.viewport.selected_uid)
-        if t:
-            self.viewport.fly_to(tuple(t["pos"]))
-            self.set_status(f"focus {t['uid']} (pose recorded in Phase 5)")
+        target = self.viewport.focus_selection()
+        if target is not None:
+            self.set_status(f"focus {target} (pose recorded)")
 
     def act_light_or_link(self):
-        ns = self.viewport.nodes_selected
-        if len(ns) == 2:
-            if self.viewport.link_pair():
-                self.set_status(f"link {ns[0]} <-> {ns[1]}")
-            else:
-                self.set_status("link failed: not both topics")
-            self.viewport.nodes_selected = []
-        elif (t := self.viewport.light_toggle()):
-            self.set_status(f"topic light -> {'OFF' if t['light_off'] else 'ON'} on {t['uid']}")
-        else:
-            self.set_status("no topic selected")
+        self.set_status(self.viewport.light_or_link())
 
     # ---------------------------------------------------------------- popups
     def act_color(self):
@@ -330,24 +322,29 @@ class MainWindow(QMainWindow):
         if value is None:  # Esc dev-affordance: close without changes
             self._close_popups()
             return
-        uid = self.viewport.selected_uid
-        t = self.viewport._topic(uid)
-        if t:
-            self.viewport.set_message(uid, value)   # editText path (rebuilds 3D text)
-            self.set_status(f"text edited on {uid}: {value[:24]}")
-        else:
-            # addTopicByKeyboard quirk (spec §7.8): delete selection, create new topic
-            prev = self.viewport._topic(uid)
-            spawn_pos = list(prev["pos"]) if prev else list((0.0, 70.0, 0.0))
-            spawn_pos[1] += 20.0
-            self.viewport.delete_selected()
+        sel = self.viewport._sel
+        if sel["kind"] == "topic" and sel["obj"] is not None:
+            self.viewport.set_message(sel["uid"], value)   # editText path (rebuilds 3D text)
+            self.set_status(f"text edited on {sel['uid']}: {value[:24]}")
+        elif sel["obj"] is not None:
+            # addTopicByKeyboard (spec §7.8): deleteSelected() first — which in
+            # the web removes ONLY a selected filler cube — then spawn a topic
+            # with a random color at that cube's position + 20y.
+            prev = dict(sel["obj"])
+            self.viewport.delete_selected()               # no-op unless filler
             import random
             rgb = (random.random(), random.random(), random.random())
             nt = self.viewport.add_topic(value, rgb, True)
-            nt["pos"] = spawn_pos
+            oy = prev.get("_box_y", 0.0)
+            nt["pos"] = [prev["pos"][0], prev["pos"][1] + oy + 20.0, prev["pos"][2]]
             self.viewport._rebuild_dynamic()
             self.viewport.update()
-            self.set_status(f"created topic {nt['uid']} (delete-then-create quirk)")
+            self.set_status(f"created topic {nt['uid']} at removed cube (§7.8)")
+        else:
+            import random
+            rgb = (random.random(), random.random(), random.random())
+            nt = self.viewport.add_topic(value, rgb, True)
+            self.set_status(f"created topic {nt['uid']} (nothing was selected)")
         self._close_popups()
 
     def _close_popups(self):

@@ -94,7 +94,8 @@ class Gizmo:
 
     def center(self) -> np.ndarray:
         t = self.target
-        return np.array([t["pos"][0], t["pos"][1] - 20.0, t["pos"][2]], dtype="f8")
+        oy = t.get("_box_y", -20.0)
+        return np.array([t["pos"][0], t["pos"][1] + oy, t["pos"][2]], dtype="f8")
 
     def basis(self) -> dict:
         if self.space == "world":

@@ -95,3 +95,26 @@ def resolve_place(pos, marker) -> list:
     if out[2] == 0:
         out[2] = marker[1]
     return out
+
+
+# ---------------------------------------------------------------- filler codec
+def fillers_to_json(clusters) -> list:
+    """Serialize filler clusters into the web scene.json `fillers` shape."""
+    return [{"gridPoint": c["gridPoint"], "colors": list(c["colors"]),
+             "cubes": [{"position": list(q["pos"]), "rotation": list(q.get("rot", (0, 0, 0))),
+                        "scale": list(q["scale"])} for q in c["cubes"]]}
+            for c in clusters]
+
+
+def fillers_from_json(fl) -> list:
+    """Parse web-shaped fillers back into runtime cluster dicts."""
+    out = []
+    for c in fl or []:
+        cubes = [{"pos": [float(v) for v in q["position"]],
+                  "scale": [float(v) for v in q["scale"]],
+                  "rot": [float(v) for v in q.get("rotation", (0, 0, 0))],
+                  "_box_y": 0.0} for q in c.get("cubes", [])]
+        out.append({"gridPoint": float(c.get("gridPoint", 0.0)),
+                    "colors": tuple(float(x) for x in c.get("colors", (0.73, 0.73, 0.73))),
+                    "cubes": cubes})
+    return out
