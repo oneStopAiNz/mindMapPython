@@ -25,7 +25,8 @@ def test_pick_x_axis():
     g = make_gizmo()
     c = g.center()                     # (0,50,0)
     eye = np.array([300.0, 260.0, -300.0])
-    mid = c + np.array([60.0, 0.0, 0.0])   # halfway along X arrow (L>=120)
+    L = g.size(eye)                    # respects the (smallest) default factor
+    mid = c + np.array([L * 0.5, 0.0, 0.0])   # halfway along X arrow
     d = ray_between(eye, mid)
     hit = g.pick(eye, d, eye)
     assert hit == ("axis", "x")
@@ -35,7 +36,7 @@ def test_translate_axis_delta_along_x_only():
     g = make_gizmo()
     c = g.center()
     eye = np.array([300.0, 260.0, -300.0])
-    start_on_axis = c + np.array([70.0, 0.0, 0.0])
+    start_on_axis = c + np.array([g.size(eye) * 0.6, 0.0, 0.0])
     d0 = ray_between(eye, start_on_axis)
     hit = g.pick(eye, d0, eye)
     assert hit == ("axis", "x")
@@ -99,19 +100,26 @@ def test_local_space_basis_rotates_with_object():
 
 
 # ------------------------------------------------- gizmo size shortcut (D25)
+def test_default_size_is_smallest():
+    from mindmap.render.gizmo import SIZE_DEFAULT, SIZE_MIN
+    g = make_gizmo()
+    assert math.isclose(g.size_factor, SIZE_DEFAULT)
+    assert math.isclose(SIZE_DEFAULT, SIZE_MIN)
+
+
 def test_bump_size_scales_and_clamps():
-    from mindmap.render.gizmo import SIZE_MAX, SIZE_MIN, SIZE_STEP
+    from mindmap.render.gizmo import SIZE_DEFAULT, SIZE_MAX, SIZE_MIN, SIZE_STEP
     g = make_gizmo()
     eye = np.array([300.0, 260.0, -300.0])
     s0 = g.size(eye)
     f = g.bump_size(True)
-    assert math.isclose(f, SIZE_STEP)
+    assert math.isclose(f, SIZE_DEFAULT * SIZE_STEP)
     assert math.isclose(g.size(eye), s0 * SIZE_STEP)
     for _ in range(40):                       # grows clamp at SIZE_MAX
         assert g.bump_size(True) <= SIZE_MAX
     for _ in range(80):                       # shrinks clamp at SIZE_MIN
         assert g.bump_size(False) >= SIZE_MIN
-    assert math.isclose(g.reset_size(), 1.0)
+    assert math.isclose(g.reset_size(), SIZE_DEFAULT)
     assert math.isclose(g.size(eye), s0)
 
 
@@ -119,8 +127,8 @@ def test_size_factor_moves_the_pick_envelope():
     g = make_gizmo()
     c = g.center()
     eye = np.array([300.0, 260.0, -300.0])
-    base = max(g.LEN, 0.24 * float(np.linalg.norm(eye - c)))
-    # a point just beyond the default arrow tip does not pick at factor 1...
+    base = g.size(eye)                    # envelope at the current factor
+    # a point just beyond the default arrow tip does not pick at the default factor...
     far = c + np.array([base * 1.12, 0.0, 0.0])
     d = ray_between(eye, far)
     assert g.pick(eye, d, eye) is None

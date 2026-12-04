@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QKeyEvent
 from PySide6.QtWidgets import (
     QFileDialog, QHBoxLayout, QLabel, QMainWindow, QPushButton,
@@ -25,7 +25,10 @@ from PySide6.QtWidgets import (
 from mindmap.app.dialogs import AddTopicDialog, ColorPanel, TextPanel
 from mindmap.app.keymap import Keymap
 from mindmap.app.menubar import install_menus, show_controls_dialog
+from mindmap.app.slides import PanelSlider
 from mindmap.app.viewport import Viewport
+from mindmap.io.scene_json import (COLOR_KINDS, as_rgb01, component_colors,
+                                   rgb01_to_hex, set_component_color)
 
 HEADER_QSS = """
 QMainWindow, #root { background: #121212; }
@@ -84,13 +87,20 @@ class MainWindow(QMainWindow):
         vbox.addWidget(self.viewport, 1)
 
         # ---- overlay panels (sliding, like web popups) ------------------------
-        self.color_panel = ColorPanel(self.on_color_apply, self.on_color_cancel, parent=self.viewport)
+        self.color_panel = ColorPanel(self.on_color_apply, self.on_color_cancel,
+                                      self.on_color_change, parent=self.viewport)
         self.color_panel.resize(210, 330)
         self.color_panel.move(-240, 66)
+        self.color_panel.hide()
         self.text_panel = TextPanel(self.on_text_commit, parent=self.viewport)
         self.text_panel.resize(320, 220)
         self.text_panel.move(-360, 93)
+        self.text_panel.hide()
         self._popup_open = False
+        self._color_backup = None            # (base colour, overrides) for Cancel
+        self._slider = PanelSlider()
+        self._slide_timer = QTimer(self)
+        self._slide_timer.timeout.connect(self._slide_step)
 
         self.statusBar().showMessage("Ready — click a topic, then W/E/R to move it")
 
@@ -115,23 +125,13 @@ class MainWindow(QMainWindow):
             act.blockSignals(False)
 
     def _slide(self, widget: QWidget, to_x: int, y: int):
-        self._anim_target = (widget, to_x, y)
-        self._slide_timer = getattr(self, "_slide_timer", None)
-        if self._slide_timer is None:
-            from PySide6.QtCore import QTimer
-            self._slide_timer = QTimer(self)
-            self._slide_timer.timeout.connect(self._slide_step)
+        """Queue a slide (each panel keeps its own slot — see app/slides.py)."""
+        self._slider.go(widget, to_x, y)
         self._slide_timer.start(16)
 
     def _slide_step(self):
-        w, to_x, y = self._anim_target
-        x = w.x()
-        if x == to_x:
+        if not self._slider.step_once():
             self._slide_timer.stop()
-            return
-        step = 24 if to_x > x else -24
-        nx = min(x + step, to_x) if step > 0 else max(x + step, to_x)
-        w.move(nx, y)
 
     # ---------------------------------------------------------------- keymap wire
     def _wire_keymap(self):
@@ -184,8 +184,8 @@ class MainWindow(QMainWindow):
         self.set_status(f"gizmo size: x{f:.2f} (+/- to scale, Ctrl+0 resets)")
 
     def act_gizmo_size_reset(self):
-        self.viewport.gizmo_reset_size()
-        self.set_status("gizmo size: reset to x1.00")
+        f = self.viewport.gizmo_reset_size()
+        self.set_status(f"gizmo size: reset to x{f:.2f} (default = smallest)")
 
     def act_home(self):
         self.viewport.cam_to_home()
@@ -342,27 +342,54 @@ class MainWindow(QMainWindow):
         t = self.viewport._topic(self.viewport.selected_uid)
         if not t:
             return
-        self.color_panel.set_colors(QColor(*[int(max(0, min(1, c)) * 255) for c in t["color"]]))
+        # Cancel restores exactly this state (spec §3.5), so snapshot before the
+        # live previews start writing overrides.
+        self._color_backup = (list(as_rgb01(t["color"])),
+                              dict(t.get("overrides") or {}))
+        self.color_panel.set_colors(component_colors(t))
         self._popup_open = True
         self.keymap.state["show_text_popup"] = True
         self._slide(self.color_panel, 33, 66)
 
-    def on_color_apply(self, color: QColor):
+    def _apply_colors(self, t: dict, colors: dict):
+        for kind in COLOR_KINDS:
+            c = colors.get(kind)
+            if c is not None:
+                set_component_color(t, kind, c)      # QColor / rgb01 / '#rrggbb'
+
+    def on_color_change(self, kind, color):
+        """Live material preview while picking (web handleColor(hex, which))."""
+        t = self.viewport._topic(self.viewport.selected_uid)
+        if t is not None:
+            set_component_color(t, kind, color)
+            self.viewport.update()
+
+    def on_color_apply(self, colors: dict):
         t = self.viewport._topic(self.viewport.selected_uid)
         if t:
-            t["color"] = (color.redF(), color.greenF(), color.blueF())
-            self.viewport._rebuild_dynamic()
+            self._apply_colors(t, colors)
+            self.viewport.update()      # colours are per-frame uniforms: no
+                                        # geometry rebuild (see D24 guard there)
         self._close_popups()
-        self.set_status("colors applied (overrides recorded in save)")
+        if t:
+            self.set_status("colors applied " + " ".join(
+                f"{k}={rgb01_to_hex(as_rgb01(colors[k]))}" for k in COLOR_KINDS
+                if k in colors) + " (overrides recorded in save)")
+        else:
+            self.set_status("no topic selected — colors not applied")
 
     def on_color_cancel(self):
+        t = self.viewport._topic(self.viewport.selected_uid)
+        if t is not None and self._color_backup is not None:
+            t["color"], t["overrides"] = self._color_backup[0], self._color_backup[1]
         self._close_popups()
+        self.set_status("color changes reverted")
 
     def act_text(self):
         self._popup_open = True
         self.keymap.state["show_text_popup"] = True
-        self.text_panel.begin()
-        self._slide(self.text_panel, 336, 93)
+        self._slide(self.text_panel, 336, 93)   # show-then-focus: begin() on a
+        self.text_panel.begin()                 # hidden widget loses the caret
 
     def on_text_commit(self, value):
         if value is None:  # Esc dev-affordance: close without changes

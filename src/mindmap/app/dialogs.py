@@ -7,6 +7,10 @@ TextPanel        -> spec §3.4 (textarea, Ctrl+Enter commits; slides in from lef
 Deviations (logged): QColorDialog stands in for ngx-color's popover until the
 custom picker lands (PLAN D7); the intensity slider is collected but unused,
 matching the original (spec §3.3 quirk).
+
+ColorPanel quirk fix (2026-12-05): the rows used to share one `current` colour,
+so the last swatch picked won and all three components got painted with it.
+Each row now owns its colour and maps to its own *HexColorOverride.
 """
 
 from __future__ import annotations
@@ -17,6 +21,8 @@ from PySide6.QtWidgets import (
     QColorDialog, QCheckBox, QDialog, QDialogButtonBox, QGridLayout, QLabel,
     QPlainTextEdit, QPushButton, QSlider, QVBoxLayout, QWidget,
 )
+
+from mindmap.io.scene_json import COLOR_KINDS, as_rgb01
 
 PANEL_BG = "background: rgba(0,0,0,185); color:#eee; border:1px solid rgba(255,255,255,110);"
 BTN_QSS = ("QPushButton{background:#3d5a68;color:white;padding:6px 14px;border:1px solid "
@@ -87,40 +93,65 @@ def QHBoxLayout_row(a, b):
 
 
 class ColorPanel(QWidget):
-    """Sliding left panel: Light / Text / Box rows + Apply/Cancel (spec §3.5)."""
+    """Sliding left panel: Light / Text / Box rows + Apply/Cancel (spec §3.5).
 
-    def __init__(self, on_apply, on_cancel, parent=None):
+    The three rows are INDEPENDENT colours, mirroring the web's
+    handleColor(hex, which): each swatch opens the picker on its own current
+    colour, fires on_change(kind, color) for the live material preview, and
+    Apply hands the whole {light, text, box} dict over (spec §3.5: Apply writes
+    lightHexColorOverride / textHexColorOverride / boxHexColorOverride).
+    """
+
+    KINDS = COLOR_KINDS          # ("light", "text", "box")
+
+    def __init__(self, on_apply, on_cancel, on_change=None, parent=None):
         super().__init__(parent, Qt.Widget)
-        self.on_apply, self.on_cancel = on_apply, on_cancel
-        self.current = QColor("#000000")
+        self.on_apply, self.on_cancel, self.on_change = on_apply, on_cancel, on_change
+        self.colors = {kind: QColor("#ff0000") for kind in self.KINDS}
         self.swatches = {}
         self.setStyleSheet(PANEL_BG)
         lay = QVBoxLayout(self)
-        for kind in ("Light", "Text", "Box"):
-            lay.addWidget(QLabel(kind))
+        for kind in self.KINDS:
+            lay.addWidget(QLabel(kind.capitalize()))
             btn = QPushButton()
-            btn.setStyleSheet(SWATCH_QSS + "background:#ff0000;")
             btn.clicked.connect(lambda _=False, kk=kind: self._pick(kk))
-            self.swatches[kind.lower()] = btn
+            self.swatches[kind] = btn
             lay.addWidget(btn)
+            self._paint_swatch(kind)
         row = QHBoxLayout_row(QPushButton("Apply"), QPushButton("Cancel"))
-        row.itemAt(0).widget().setStyleSheet(BTN_QSS)
-        row.itemAt(1).widget().setStyleSheet(BTN_QSS)
-        row.itemAt(0).widget().clicked.connect(lambda: self.on_apply(self.current))
+        for name, btn in (("apply", row.itemAt(0).widget()),
+                          ("cancel", row.itemAt(1).widget())):
+            btn.setObjectName(name)          # stable hook for tests/QSS
+            btn.setStyleSheet(BTN_QSS)
+        row.itemAt(0).widget().clicked.connect(lambda: self.on_apply(self.snapshot()))
         row.itemAt(1).widget().clicked.connect(self.on_cancel)
         lay.addLayout(row)
 
-    def set_colors(self, color: QColor):
-        self.current = QColor(color)
-        for btn in self.swatches.values():
-            btn.setStyleSheet(SWATCH_QSS + f"background:{color.name()};")
+    # ------------------------------------------------------------------ state
+    def _paint_swatch(self, kind):
+        self.swatches[kind].setStyleSheet(
+            SWATCH_QSS + f"background:{self.colors[kind].name()};")
+
+    def set_colors(self, colors: dict):
+        """Load {kind: colour} — rgb01 triples (scene model), '#rrggbb' or
+        QColor all work; missing rows keep whatever they hold."""
+        for kind in self.KINDS:
+            c = colors.get(kind)
+            if c is not None:
+                self.colors[kind] = QColor.fromRgbF(*as_rgb01(c))
+                self._paint_swatch(kind)
+
+    def snapshot(self) -> dict:
+        return {kind: QColor(c) for kind, c in self.colors.items()}
 
     def _pick(self, kind):
-        c = QColorDialog.getColor(self.current, self)
-        if c.isValid():
-            self.current = c
-            btn = self.swatches[kind.lower()]
-            btn.setStyleSheet(SWATCH_QSS + f"background:{c.name()};")
+        c = QColorDialog.getColor(self.colors[kind], self)
+        if not c.isValid():
+            return
+        self.colors[kind] = c
+        self._paint_swatch(kind)
+        if self.on_change is not None:
+            self.on_change(kind, QColor(c))      # live preview, panel stays open
 
 
 class TextPanel(QWidget):

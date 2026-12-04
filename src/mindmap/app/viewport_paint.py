@@ -15,6 +15,7 @@ import math
 import moderngl
 import numpy as np
 
+from mindmap.io.scene_json import component_colors
 from mindmap.render.gizmo import HOVER_COLOR
 from mindmap.render.matrix import look_at, mb, perspective, trs
 from mindmap.render.procedural import arrow as _arrow, box_edges as _box_edges
@@ -49,6 +50,11 @@ class PaintMixin:
     def _rebuild_filler_gpu(self, ci=None):
         if self.ctx is None:
             return
+        if not getattr(self, "_gl_current", False):
+            # same D24 guard as _rebuild_dynamic: let paint do the churn
+            self._filler_dirty = ci if ci is not None else "all"
+            self.update()
+            return
         cis = list(range(len(self.fillers))) if ci in (None, "all") else [ci]
         for k in cis:
             old = self._filler_gpu.pop(k, None)
@@ -65,8 +71,16 @@ class PaintMixin:
 
     def _rebuild_dynamic(self):
         ctx = self.ctx
-        if ctx is None:
-            self._links_dirty = True          # paint will call it once GL exists
+        if ctx is None or not getattr(self, "_gl_current", False):
+            # D24 discipline: buffer/VAO churn needs the widget context CURRENT.
+            # From a Qt event/key/button handler the context exists but is not
+            # current, so release()/create calls run against stale handles and
+            # can delete unrelated objects — that is what silently killed the
+            # SAO fullscreen quad (shadows off, toggle dead) after a
+            # color-apply followed by a scene load. Defer to paintGL instead.
+            self._links_dirty = True
+            if ctx is not None:
+                self.update()
             return
         self._links_dirty = False
         # drop old dynamic buffers
@@ -111,6 +125,15 @@ class PaintMixin:
         ctx = self.ctx
         if ctx is None:
             return
+        # The whole body runs with the context current, so anything it calls
+        # (directly or later from an event handler) can key off this flag. (D24)
+        self._gl_current = True
+        try:
+            self._paint_frame(ctx)
+        finally:
+            self._gl_current = False
+
+    def _paint_frame(self, ctx):
         import time as _t
         _p0 = _t.perf_counter()
         # remember Qt's framebuffer for the present-blit (BEFORE we rebind to our RT)
@@ -163,7 +186,8 @@ class PaintMixin:
                 continue
             pl_pos.append((t["pos"][0], t["pos"][1] + TOPIC.light_offset[1],
                            t["pos"][2] + TOPIC.light_offset[2]))
-            pl_col.append(tuple(float(c) * TOPIC.light_intensity for c in t["color"]))
+            pl_col.append(tuple(float(c) * TOPIC.light_intensity
+                                for c in component_colors(t)["light"]))
         n_pl = len(pl_pos)
         while len(pl_pos) < 24:
             pl_pos.append((0.0, -9999.0, 0.0))
@@ -199,7 +223,7 @@ class PaintMixin:
                 self._cube_vao_glitch.render(moderngl.TRIANGLES)
                 continue
             self.p_lambert["u_model"].write(mb(model))
-            col = np.array(t["color"], "f4")
+            col = np.array(component_colors(t)["box"], "f4")
             self.p_lambert["u_color"].write(col.tobytes())
             self._cube_vao.render(moderngl.TRIANGLES)
 
@@ -244,11 +268,25 @@ class PaintMixin:
                 vao.render(moderngl.LINES, vertices=24)
                 vao.release(); ebo.release()
 
+    def _text_gc_drain(self):
+        """Release text buffers queued by set_message()/load_state(). Needs the
+        context current — from a Qt handler the handles are stale (D24)."""
+        if not (getattr(self, "_text_gc", None) and self.ctx
+                and getattr(self, "_gl_current", False)):
+            return
+        for vb, nb in self._text_gc:
+            try:
+                vb.release(); nb.release()
+            except Exception:
+                pass
+        self._text_gc = []
+
     def _paint_text_labels(self, ctx, mvp, cam_np):
         # ---- 3D text labels (Phase 4) -------------------------------------
         for k in [k for k in self._text_cache if self._topic(k) is None]:
             _m0, vb, nb = self._text_cache.pop(k)
             vb.release(); nb.release()
+        self._text_gc_drain()
         self.p_lambert["u_mvp"].write(mb(mvp))
         self.p_lambert["u_camera_pos"].write(cam_np.tobytes())
         self.p_text["u_mvp"].write(mb(mvp))
@@ -284,7 +322,8 @@ class PaintMixin:
                 tvao = ctx.vertex_array(self.p_glitch, [(vb, "3f", "in_position")])
             else:
                 self.p_text["u_model"].write(mb(m_txt))
-                self.p_text["u_color"].write(np.array(t["color"], "f4").tobytes())
+                self.p_text["u_color"].write(
+                    np.array(component_colors(t)["text"], "f4").tobytes())
                 tvao = ctx.vertex_array(self.p_text, [(vb, "3f", "in_position"),
                                                       (nb, "3f", "in_normal")])
             tvao.render(moderngl.TRIANGLES)

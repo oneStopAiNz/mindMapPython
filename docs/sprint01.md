@@ -40,7 +40,8 @@ harvested from it; re-verify anything doubtful there before it disappears.
 app/       main.py (CLI+env hooks) · window.py (Qt shell, drag-drop, keymap wire)
            viewport.py (THE engine integration hub: GL passes, picking, selection,
            assets, widget, popups plumbing) · keymap.py (17-binding contract) ·
-           dialogs.py (AddTopic modal, ColorPanel, TextPanel)
+           dialogs.py (AddTopic modal, ColorPanel, TextPanel) ·
+           slides.py (PanelSlider: popup open/close slide queue, Qt-free)
 render/    matrix.py (mathematical matrices; ALWAYS upload via mb()) ·
            camera.py (OrbitControls clone: left=pan/right=orbit/wheel=dolly,
            clamps 100-800, polar<=90) · tween.py (Exponential.InOut only) ·
@@ -53,7 +54,9 @@ assets/    glb.py (trimesh payload, sha dedupe, quarantine kinds) ·
            gpu_cache.py (budget/LRU/cooldown, GL-free via injected alloc/free) ·
            manifest.py (layout/normalize)
 io/        scene_json.py (web-shape codec — key order, isEuler Euler, inverted
-           light.enabled semantics mirrored RAW, additive "assets" key)
+           light.enabled semantics mirrored RAW, additive "assets" key) ·
+           also the topic colour model: component_colors / set_component_color /
+           as_rgb01 over the three *HexColorOverride rows (spec §3.5)
 data/      bundled web assets (helvetiker json, grid.jpg, icons + _alpha PNGs)
 docs/      parity-spec.md (IMMUTABLE contract) · captures/ (14 web goldens +
            app_* milestones + manifest.json) · sprint01.md (this file)
@@ -70,6 +73,11 @@ scripts/   repro_user_flow.py · check_seat_drift.py · diag_standalone.py (Qt-f
    `makeCurrent()/doneCurrent()` block** (D24 — silent no-op on Windows;
    `QOpenGLWidget`'s internal FBO is ALSO not reliably readable in-paint:
    we render to our own RT FBO, blit to present, screenshot reads the RT — D11).
+   Enforced in code since D29: `Viewport._gl_current` is True only inside those
+   callbacks, and `_rebuild_dynamic` / `_rebuild_filler_gpu` / `_text_gc_drain`
+   DEFER (dirty-flag + `update()`) when it is False — calling them from a
+   button/key handler released stale handles and killed unrelated objects
+   (the SAO quad: shadows off forever, `scripts/check_sao_mask.py`).
 2. **Matrices**: numpy = mathematical (clip = M @ p). GLSL upload ONLY via
    `mb(M)` (= M.T bytes). Attributes need `M.T.reshape(16)`. moderngl 5.13 has
    NO sane mat4-attribute divisor grammar — that's why fillers use baked
@@ -133,8 +141,18 @@ double-click ground moves insertion marker; double-click object flies to it.
    repro_user_flow.py now guards it) → legacy files auto-healed (D23).
 4. "Loaded smaller cubes transparent" → GL context not current during load
    rebuild = silently dropped buffers (D24 makeCurrent discipline).
+5. "Colors of light/text/box don't map to the components + Apply leaves the
+   popup open" (D28) → two single-slot shortcuts: `ColorPanel.current` shared by
+   three rows (last pick won, box colour shown everywhere), and one `_anim_target`
+   shared by both panels (`_close_popups()` slides color *then* text, so the first
+   slide was overwritten).
+6. "After loading a scene the shadow is off and won't come back" (D29) → the
+   color popup's Apply ran `_rebuild_dynamic()` from a button handler: context
+   existed but was **not current**, so the stale-handle releases deleted an
+   unrelated VAO (the post-chain quad). Guarded by `Viewport._gl_current`.
 Pattern: **data correct + GPU records exist + nothing drawn ⇒ check context
-currency, then draw-state, then geometry.**
+currency, then draw-state, then geometry.** And: **one field cannot hold N
+peers' state** — a UI with three rows or two panels needs three/two slots.
 
 ## 8. Sprint 02 backlog (prioritized)
 

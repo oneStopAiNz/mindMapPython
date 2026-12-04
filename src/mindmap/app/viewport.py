@@ -90,6 +90,7 @@ class Viewport(AssetMixin, PostFxMixin, PaintMixin, PickMixin,
         self.gizmo = Gizmo()
         self._gizmo_dragging = False
         self._text_cache = {}
+        self._text_gc = []          # buffers awaiting release inside a GL callback
         self.face = None
         self.pose_hist = PoseHistory()
         self.tour_last = None
@@ -116,6 +117,10 @@ class Viewport(AssetMixin, PostFxMixin, PaintMixin, PickMixin,
         self.on_perf = None
         self._drag = None  # (button, x, y)
         self._geo = {}
+        # D24: True only while the widget's GL context is CURRENT (inside
+        # initializeGL/paintGL or an explicit makeCurrent block). Anything that
+        # creates or releases GL objects checks this and defers to paint if False.
+        self._gl_current = False
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
         self._last_ms = 0
@@ -123,6 +128,7 @@ class Viewport(AssetMixin, PostFxMixin, PaintMixin, PickMixin,
 
     # ------------------------------------------------------------------ GL setup
     def initializeGL(self):
+        self._gl_current = True
         try:
             self._init_gl_inner()
         except Exception:
@@ -130,6 +136,8 @@ class Viewport(AssetMixin, PostFxMixin, PaintMixin, PickMixin,
             from pathlib import Path as _P0
             _P0.home.joinpath("mm_initgl_error.txt").write_text(traceback.format_exc())
             raise
+        finally:
+            self._gl_current = False
 
     def _init_gl_inner(self):
         self.ctx = moderngl.create_context()

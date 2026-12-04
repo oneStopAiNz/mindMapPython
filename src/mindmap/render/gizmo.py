@@ -5,7 +5,8 @@ Behaviours follow the original web app (docs/parity-spec.md §4, §4.1 last row)
   handles are constant-screen-size, picked analytically (capsule/plane/sphere),
   orbit disabled while dragging (handled by viewport).
 App extension (parity constraint lifted, PLAN §12 D25): the whole gizmo can be
-scaled via size_factor — shortcut keys +/- (gizmo_grow / gizmo_shrink).
+scaled via size_factor — shortcut keys +/- (gizmo_grow / gizmo_shrink). Default
+size is the smallest allowed (SIZE_DEFAULT = SIZE_MIN); + grows, reset returns.
 
 This module is pure math + vertex soup; rendering happens in the viewport's
 basic program (fog-defeated by passing the gizmo center as camera position,
@@ -24,6 +25,9 @@ AXES = {"x": 0, "y": 1, "z": 2}
 SIZE_STEP = 1.25
 SIZE_MIN = 0.4
 SIZE_MAX = 3.0
+# default = smallest usable gizmo (all geometry/tolerances scale with it);
+# +/- grow from there, Ctrl+0/reset returns to this default
+SIZE_DEFAULT = SIZE_MIN
 
 
 class TransformAdapter:
@@ -129,7 +133,7 @@ class Gizmo:
         self.space = "local"
         self.visible = False
         self.enabled = True
-        self.size_factor = 1.0       # shortcut-scaled gizmo size (+/-)
+        self.size_factor = SIZE_DEFAULT  # shortcut-scaled gizmo size (+/-), starts at minimum
         self.target = None
         self.hover = None            # (kind, axis) or None
         self._drag = None
@@ -166,7 +170,7 @@ class Gizmo:
         return self.size_factor
 
     def reset_size(self) -> float:
-        self.size_factor = 1.0
+        self.size_factor = SIZE_DEFAULT
         return self.size_factor
 
     # ------------------------------------------------------------------ geometry

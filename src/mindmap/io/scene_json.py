@@ -62,6 +62,63 @@ def hex_to_rgb01(h) -> list | None:
     return [int(h[i:i + 2], 16) / 255.0 for i in (1, 3, 5)]
 
 
+def as_rgb01(c) -> tuple:
+    """Normalise any colour representation the app moves around into rgb01:
+    an rgb01 triple, a '#rrggbb' string, or a Qt colour with redF/greenF/blueF.
+
+    Colour values cross the Qt boundary (QColorDialog / panels) and the codec
+    boundary (hex overrides), and a mismatch used to silently collapse the
+    three topic components onto one colour — so the conversion lives here.
+    """
+    if isinstance(c, str):
+        rgb = hex_to_rgb01(c)
+        if rgb is None:
+            raise ValueError(f"not a colour hex string: {c!r}")
+        return tuple(rgb)
+    if isinstance(c, (tuple, list)):
+        if len(c) < 3:
+            raise ValueError(f"colour needs 3 components, got {c!r}")
+        return tuple(max(0.0, min(1.0, float(v))) for v in c[:3])
+    if all(hasattr(c, a) for a in ("redF", "greenF", "blueF")):
+        return tuple(max(0.0, min(1.0, float(getattr(c, a)())))
+                     for a in ("redF", "greenF", "blueF"))
+    raise TypeError(f"unsupported colour type {type(c).__name__}: {c!r}")
+
+
+# ------------------------------------------------- per-component topic colours
+# spec §3.5: the color popup has THREE independent rows (Light / Text / Box);
+# each component follows its own *HexColorOverride and the topic's base colour
+# otherwise. `color` stays the box/base colour so the codec's
+# "boxHexColorOverride wins over colorList" rule keeps holding.
+COLOR_KINDS = ("light", "text", "box")
+OVERRIDE_KEY = {"light": "lightHexColorOverride",
+                "text": "textHexColorOverride",
+                "box": "boxHexColorOverride"}
+
+
+def component_colors(t: dict) -> dict:
+    """Effective {light, text, box} rgb01 tuples for a runtime topic dict."""
+    base = as_rgb01(t.get("color", (1.0, 1.0, 1.0)))
+    ovr = t.get("overrides") or {}
+    out = {}
+    for kind in COLOR_KINDS:
+        rgb = hex_to_rgb01(ovr.get(OVERRIDE_KEY[kind]))
+        out[kind] = tuple(rgb) if rgb is not None else base
+    return out
+
+
+def set_component_color(t: dict, kind: str, rgb) -> None:
+    """Record one component's colour as its hex override. `rgb` may be an rgb01
+    triple, a '#rrggbb' string, or a Qt colour exposing redF/greenF/blueF."""
+    if kind not in COLOR_KINDS:
+        raise ValueError(f"unknown colour component {kind!r} "
+                         f"(expected one of {COLOR_KINDS})")
+    rgb = as_rgb01(rgb)
+    t.setdefault("overrides", {})[OVERRIDE_KEY[kind]] = rgb01_to_hex(rgb)
+    if kind == "box":
+        t["color"] = list(rgb)
+
+
 # --------------------------------------------------------------------- decode
 def decode_scene(d: dict) -> dict:
     """Normalizes a web-shaped scene.json into a runtime-friendly dict."""

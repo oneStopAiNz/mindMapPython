@@ -138,10 +138,12 @@ class ActionsMixin:
         self.select_mode = not self.select_mode
         self.gizmo.visible = self.select_mode and self.selected_uid is not None
         self._rebuild_dynamic()
+        self.update()
         return self.select_mode
 
     def toggle_link_helpers(self) -> bool:
         self.show_link_helpers = not self.show_link_helpers
+        self.update()
         return self.show_link_helpers
 
     def toggle_screen_panning(self) -> bool:
@@ -171,10 +173,12 @@ class ActionsMixin:
             self.selected_uid = self.topics[0]["uid"]
             self.gizmo.attach(self._topic(self.selected_uid))
         self.gizmo.visible = self.select_mode and self.gizmo.target is not None
+        self.update()
         return self.gizmo.mode
 
     def gizmo_toggle_space(self) -> str:
         self.gizmo.space = "world" if self.gizmo.space == "local" else "local"
+        self.update()
         return self.gizmo.space
 
     def gizmo_bump_size(self, up: bool) -> float:
@@ -214,6 +218,7 @@ class ActionsMixin:
         self._set_selection(None, None, None, None)
         self.nodes_selected = []
         self._rebuild_dynamic()
+        self.update()
         return (ci, idx)
 
     def duplicate_selected(self):
@@ -250,6 +255,7 @@ class ActionsMixin:
         idx = len(self.fillers[ci]["cubes"]) - 1
         self._set_selection("filler", dup, None, (ci, idx))
         self._rebuild_dynamic()
+        self.update()
         return (ci, idx)
 
     def light_or_link(self) -> str:
@@ -262,11 +268,13 @@ class ActionsMixin:
                 self.links.append({"a": a, "b": b})
                 self._rebuild_dynamic()
                 self.nodes_selected = []
+                self.update()
                 return f"link created {a} <-> {b}"
             return "link failed: not both topics"
         if len(ns) == 1 and ns[0][0] == "topic":
             t = self._topic(ns[0][1])
             t["light_off"] = not t["light_off"]
+            self.update()
             return f"topic light -> {'OFF' if t['light_off'] else 'ON'} on {t['uid']}"
         return "l: selection is not a topic (no-op)"
 
@@ -289,9 +297,10 @@ class ActionsMixin:
         t["message"] = msg
         entry = self._text_cache.pop(uid, None)
         if entry:
-            _m, vb, nb = entry
-            if self.ctx:
-                vb.release(); nb.release()
+            # Queued, NOT released here: the text popup calls this from a Qt
+            # event handler where the context is not current, and deleting
+            # buffers against stale handles kills unrelated objects (D24).
+            self._text_gc.append((entry[1], entry[2]))
         self.update()
         return True
 
@@ -345,12 +354,15 @@ class ActionsMixin:
         self._text_cache.clear()
         if self.ctx:
             self.makeCurrent()
+            self._gl_current = True
             try:
                 for _m0, vb, nb in old_texts:
                     vb.release(); nb.release()
+                self._text_gc_drain()
                 self._rebuild_dynamic()
                 self._rebuild_filler_gpu("all")
             finally:
+                self._gl_current = False
                 self.doneCurrent()
             self._filler_dirty = None
             self._links_dirty = False
