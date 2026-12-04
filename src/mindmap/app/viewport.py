@@ -39,6 +39,7 @@ from mindmap.app.shaders import (FRAG_BASIC, FRAG_GLITCH, FRAG_GROUND,
                                  FRAG_LAMBERT, FRAG_TEXT, FRAG_TEX, VERT_BASIC,
                                  VERT_GLITCH, VERT_GROUND, VERT_LAMBERT,
                                  VERT_TEX)
+from mindmap.app.history import HistoryMixin
 from mindmap.app.viewport_actions import ActionsMixin
 from mindmap.app.viewport_assets import AssetMixin
 from mindmap.app.viewport_paint import PaintMixin
@@ -66,7 +67,7 @@ __all__ = [
 
 
 class Viewport(AssetMixin, PostFxMixin, PaintMixin, PickMixin,
-               ActionsMixin, QOpenGLWidget):
+               ActionsMixin, HistoryMixin, QOpenGLWidget):
     def __init__(self, on_status=None, parent=None):
         super().__init__(parent)
         fmt = QSurfaceFormat()
@@ -118,6 +119,7 @@ class Viewport(AssetMixin, PostFxMixin, PaintMixin, PickMixin,
         self.on_perf = None
         self._drag = None  # (button, x, y)
         self._geo = {}
+        self.hist_init()          # undo/redo stacks (app/history.py)
         # D24: True only while the widget's GL context is CURRENT (inside
         # initializeGL/paintGL or an explicit makeCurrent block). Anything that
         # creates or releases GL objects checks this and defers to paint if False.
@@ -208,6 +210,7 @@ class Viewport(AssetMixin, PostFxMixin, PaintMixin, PickMixin,
             h = self.gizmo.pick(o, d, np.array(self.camera.position()))
             if h is not None:
                 self._gizmo_dragging = True
+                self.begin_edit()     # one undo step per drag gesture
                 self.gizmo.begin_drag(h, o, d, np.array(self.camera.position()))
                 self.update()
                 return
@@ -266,7 +269,8 @@ class Viewport(AssetMixin, PostFxMixin, PaintMixin, PickMixin,
             self.gizmo.end_drag()
             if self._sel["kind"] == "filler":
                 self._filler_dirty = self._sel["filler"][0]
-            self.update()
+            self.end_edit()       # pushes only if the drag actually changed
+            self.update()         # the scene (handle click = no entry)
         self._drag = None
 
     def mouseDoubleClickEvent(self, e):

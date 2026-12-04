@@ -100,6 +100,7 @@ class MainWindow(QMainWindow, TextPopupMixin):
         self.text_panel.move(-360, 93)
         self.text_panel.hide()
         self._popup_open = False
+        self._edit_open = False              # viewport undo scope held by a popup
         self._color_backup = None            # (base colour, overrides) for Cancel
         self._text_backup = None             # absolute label transform for Esc-revert
         self._slider = PanelSlider()
@@ -110,6 +111,8 @@ class MainWindow(QMainWindow, TextPopupMixin):
 
         # ---- menu bar (D25: hosts the former blue-rail functions) -------------
         self.menu_actions = install_menus(self)
+        self.viewport.on_history = self._sync_history_actions
+        self._sync_history_actions()
 
         # ---- keymap ------------------------------------------------------------
         self.keymap = Keymap()
@@ -136,6 +139,51 @@ class MainWindow(QMainWindow, TextPopupMixin):
     def _slide_step(self):
         if not self._slider.step_once():
             self._slide_timer.stop()
+
+    # ------------------------------------------------------------- undo scoping
+    def _open_edit(self):
+        """Start a viewport undo scope for a popup lifetime (idempotent, so a
+        re-opened popup never double-opens the scope)."""
+        if not self._edit_open:
+            self.viewport.begin_edit()
+            self._edit_open = True
+
+    def _close_edit(self, commit: bool):
+        """End the popup's undo scope. ``commit=False`` (Cancel/Esc) discards:
+        the popup's own revert already restored the pre-open values."""
+        if self._edit_open:
+            self.viewport.end_edit(commit=commit)
+            self._edit_open = False
+
+    def _rebase_edit(self):
+        """Popup Apply: push the recorded step, then re-open the scope at the
+        newly baked state so each Apply is its own undo step."""
+        if self._edit_open:
+            self.viewport.end_edit(commit=True)
+            self.viewport.begin_edit()
+
+    def act_undo(self):
+        if self.viewport.undo():
+            self.set_status("undo — last edit reverted")
+        elif self._edit_open:
+            self.set_status("undo blocked while a popup edit is open")
+        else:
+            self.set_status("nothing to undo")
+
+    def act_redo(self):
+        if self.viewport.redo():
+            self.set_status("redo — edit reapplied")
+        elif self._edit_open:
+            self.set_status("redo blocked while a popup edit is open")
+        else:
+            self.set_status("nothing to redo")
+
+    def _sync_history_actions(self):
+        for name, ok in (("undo", self.viewport.can_undo()),
+                         ("redo", self.viewport.can_redo())):
+            act = self.menu_actions.get(name)
+            if act is not None:
+                act.setEnabled(bool(ok))
 
     # ---------------------------------------------------------------- keymap wire
     def _wire_keymap(self):
@@ -267,6 +315,11 @@ class MainWindow(QMainWindow, TextPopupMixin):
         except Exception as ex:
             self.set_status(f"load failed: {ex}")
             return
+        # a load rewrites the whole scene: any open popup edit loses its
+        # meaning, so drop its undo scope (and the panels) before restoring.
+        self._close_edit(False)
+        if self._popup_open:
+            self._close_popups()      # slides panels out + clears keymap state
         n = self.viewport.load_state(d)
         healed = len(self.viewport.asset_stats.get("healed", []))
         msg = f"loaded {n} topics from {Path(path).name}"
@@ -325,14 +378,18 @@ class MainWindow(QMainWindow, TextPopupMixin):
         node at its defaults (no light, no text), so import never blocks."""
         vp = self.viewport
         before = len(vp.asset_nodes)
-        total = vp.add_asset_paths(files)
-        for node, f in zip(vp.asset_nodes[before:], files):
-            dlg = AssetImportDialog(self, name=Path(f).stem)
-            if dlg.exec() == AssetImportDialog.Accepted:
-                v = dlg.values()
-                vp.annotate_asset(node, message=v["message"],
-                                  has_light=v["has_light"],
-                                  brightness=v["brightness"])
+        vp.begin_edit()          # import + all annotation prompts = one undo step
+        try:
+            total = vp.add_asset_paths(files)
+            for node, f in zip(vp.asset_nodes[before:], files):
+                dlg = AssetImportDialog(self, name=Path(f).stem)
+                if dlg.exec() == AssetImportDialog.Accepted:
+                    v = dlg.values()
+                    vp.annotate_asset(node, message=v["message"],
+                                      has_light=v["has_light"],
+                                      brightness=v["brightness"])
+        finally:
+            vp.end_edit(commit=True)
         return total
 
     def _post_asset_status(self, prefix: str):
@@ -382,7 +439,9 @@ class MainWindow(QMainWindow, TextPopupMixin):
         if not t:
             return
         # Cancel restores exactly this state (spec §3.5), so snapshot before the
-        # live previews start writing overrides.
+        # live previews start writing overrides. Same snapshot moment opens the
+        # undo scope, so previews+Apply form one step and Cancel records nothing.
+        self._open_edit()
         self._color_backup = (list(as_rgb01(t["color"])),
                               dict(t.get("overrides") or {}))
         self.color_panel.set_colors(component_colors(t))
@@ -418,12 +477,14 @@ class MainWindow(QMainWindow, TextPopupMixin):
                 if k in colors) + " (overrides recorded in save)")
         else:
             self.set_status("nothing selected — colors not applied")
+        self._close_edit(True)
 
     def on_color_cancel(self):
         t = self._color_target()
         if t is not None and self._color_backup is not None:
             t["color"], t["overrides"] = self._color_backup[0], self._color_backup[1]
         self._close_popups()
+        self._close_edit(False)
         self.set_status("color changes reverted")
 
     def _close_popups(self):

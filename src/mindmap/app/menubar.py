@@ -74,7 +74,8 @@ def controls_html() -> str:
 
 
 def install_menus(window) -> dict:
-    """Build the window menu bar; returns {name: QAction} for the checkables."""
+    """Build the window menu bar; returns {name: QAction} for the toggles and
+    for the undo/redo entries (window.py keeps their enabled state in sync)."""
     vp = window.viewport
     bar = window.menuBar()
     toggles: dict[str, QAction] = {}
@@ -102,6 +103,11 @@ def install_menus(window) -> dict:
 
     # ---- Edit ------------------------------------------------------------------
     m = bar.addMenu("&Edit")
+    # undo/redo ride Ctrl chords through Qt (window.keyPressEvent forwards
+    # Ctrl-combos to super()), so they live here, not in app/keymap.py.
+    toggles["undo"] = add(m, "&Undo", window.act_undo, shortcut="Ctrl+Z")
+    toggles["redo"] = add(m, "&Redo", window.act_redo, shortcut="Ctrl+Shift+Z")
+    m.addSeparator()
     add(m, "&Add Topic…", window.act_add_topic, shortcut="Ctrl+T")
     add(m, "&Duplicate\t d", window.act_duplicate, shortcut="Ctrl+D")
     add(m, "&Delete\t Del", window.act_delete)
@@ -152,5 +158,8 @@ def show_controls_dialog(parent) -> None:
     box.setTextFormat(Qt.RichText)
     box.setText("<h3>Mouse</h3><p>Left-drag pans, <b>middle-drag pans up/down</b>, "
                 "right-drag orbits, wheel zooms, double-click flies.</p>"
+                "<h3>Undo / Redo</h3><p><b>Ctrl+Z</b> / <b>Ctrl+Shift+Z</b> — every "
+                "scene edit (moves, rotations, scales, deletes, text, colours, "
+                "links, imports) is one step.</p>"
                 "<h3>Keyboard</h3>" + controls_html())
     box.exec()

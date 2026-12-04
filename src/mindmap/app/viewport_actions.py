@@ -14,6 +14,7 @@ import uuid
 import numpy as np
 
 from mindmap.app.bootscene import boot_fillers
+from mindmap.app.history import record_edit
 from mindmap.entities import AssetEntity, TopicEntity
 from mindmap.io.scene_json import decode_scene, encode_scene
 from mindmap.render.gizmo import TransformAdapter
@@ -114,6 +115,7 @@ class ActionsMixin:
         self.fly_to(center, TWEEN.tour_duration_ms, record=False)
         return n["uid"]
 
+    @record_edit
     def apply_glitch(self, uid=None):
         t = self._topic(uid or self.selected_uid)
         if t is not None:
@@ -151,6 +153,7 @@ class ActionsMixin:
         self.camera.screen_space_panning = not self.camera.screen_space_panning
         return self.camera.screen_space_panning
 
+    @record_edit
     def add_topic(self, message, color, add_light):
         self.next_topic_idx += 1
         uid = str(uuid.uuid4())
@@ -195,6 +198,7 @@ class ActionsMixin:
         self.update()
         return f
 
+    @record_edit
     def delete_selected(self):
         """Delete the current selection. Topics (added on top of the original web
         design, decision D15 which made topics non-deletable), GLB assets (D20)
@@ -240,6 +244,7 @@ class ActionsMixin:
         self.update()
         return (ci, idx)
 
+    @record_edit
     def duplicate_selected(self):
         """'d' duplicates ONLY cubes found in filler lists (original design D15:
         topics are not in cubesObjs, so d does nothing on a topic).
@@ -275,6 +280,7 @@ class ActionsMixin:
         self.update()
         return (ci, idx)
 
+    @record_edit
     def light_or_link(self) -> str:
         """'l' arity rule (spec §4) extended in Phase 13: two topics link; one
         topic OR one asset toggles its point light (SceneEntity.toggle_light)."""
@@ -316,6 +322,7 @@ class ActionsMixin:
                 else self._sel["filler"] if kind == "filler"
                 else self._sel["obj"].get("name"))
 
+    @record_edit
     def set_message(self, uid, msg):
         t = self._topic(uid)
         if t is None:
@@ -368,6 +375,7 @@ class ActionsMixin:
         self.set_assets(st.get("assets", []))
         self.pose_hist = PoseHistory()
         self.tour_last = None
+        self.clear_history()      # a loaded scene starts its own undo timeline
         self.selected_uid = self.topics[0]["uid"] if self.topics else None
         self._sel = {"kind": "topic" if self.topics else None,
                      "uid": self.selected_uid,

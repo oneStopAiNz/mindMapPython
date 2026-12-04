@@ -17,6 +17,7 @@ import numpy as np
 from mindmap.assets.culler import aabb_visible, bounds_from_parts, frustum_planes
 from mindmap.assets.glb import AssetError, load_payload
 from mindmap.assets.manifest import normalize as normalize_assets
+from mindmap.app.history import record_edit
 from mindmap.entities import AssetEntity
 from mindmap.render.matrix import mb, trs
 
@@ -61,6 +62,7 @@ class AssetMixin:
         return {"nodes": len(self.asset_nodes), "ready": ready,
                 "pending": self.asset_stats["pending"], "quarantined": err}
 
+    @record_edit
     def add_asset_paths(self, files, origin=None, spacing=160.0, scale=100.0):
         """User-facing import (ADD GLB button / drag-drop). Returns node count.
 
@@ -216,6 +218,7 @@ class AssetMixin:
         return out
 
     # ------------------------------------------------- Phase 13 text / light / tint
+    @record_edit
     def annotate_asset(self, node, *, message=None, has_light=None, light=None,
                        color=None, brightness=None, text_size=None, text_offset=None,
                        text_rotation=None):

@@ -132,9 +132,9 @@
     "semantic_hash": ""
   },
   "src/mindmap/app/viewport_paint.py": {
-    "mtime": 1796388971.5509772,
-    "seen": 1796389006.5991158,
-    "ast_hash": "2d77e651f8daac46f03fe53006652370",
+    "mtime": 1796398664.9527771,
+    "seen": 1796398772.589092,
+    "ast_hash": "8ec7b6f7f9fb7061bc366269b73dae2f",
     "semantic_hash": ""
   },
   "src/mindmap/app/viewport_pick.py": {
@@ -694,9 +694,9 @@
     "semantic_hash": ""
   },
   "tests/unit/test_gl_context_discipline.py": {
-    "mtime": 1796386717.084868,
-    "seen": 1796386764.5742676,
-    "ast_hash": "7a5d012aaef0336d43da32e0c47a06ee",
+    "mtime": 1796398724.0790894,
+    "seen": 1796398772.589092,
+    "ast_hash": "6aaaef6d6e9d17a2fc9e03ea89dc85c0",
     "semantic_hash": ""
   },
   "src/mindmap/entities.py": {

@@ -44,6 +44,7 @@ class TextPopupMixin:
     def act_text(self):
         self._popup_open = True
         self.keymap.state["show_text_popup"] = True
+        self._open_edit()              # undo baseline = state at popup open
         self._slide(self.text_panel, 336, 93)   # show-then-focus: begin() on a
         t = self._color_target()                 # edit current label + transform
         base = self._read_text_state(t) if t is not None else {
@@ -75,16 +76,19 @@ class TextPopupMixin:
             self._apply_text_state(t, state)
             self._text_backup = self._read_text_state(t)
             self._persist_asset_text()
+        self._rebase_edit()            # this Apply = one undo step; re-base scope
         self.viewport.update()
 
     def on_text_commit(self, value, state=None):
         if value is None:  # Esc: close and revert any un-applied live preview
             self._revert_text_preview()
             self._close_popups()
+            self._close_edit(False)    # preview reverted -> nothing to record
             return
         state = state or {}
         self._close_popups()
         self._commit_text_and_transform(value, state)
+        self._close_edit(True)         # whole gesture (incl. §7.8 delete+add) = 1 step
 
     def _revert_text_preview(self):
         t = self._color_target()
