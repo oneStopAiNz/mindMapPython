@@ -1,8 +1,10 @@
-"""Global keyboard shortcut registry — spec §4.
+"""Global keyboard shortcut registry.
 
-Transcribes the web app's document 'keydown' handler 1:1. Actions are referenced
-by name; handlers are wired in the app layer. 'when' predicates encode the
-original guards (popup suppression via show_text, gizmo-enabled requirements).
+Base table transcribed from the web app's document 'keydown' handler; since the
+parity constraint was lifted (PLAN.md §12 D25) the app adds its own keys freely
+(gizmo size +/- below). Actions are referenced by name; handlers are wired in
+the app layer. 'when' predicates encode the guards (popup suppression via
+show_text, gizmo-enabled requirements).
 
 The keydown guard in the original: while the text popup is open (showText), the
 GLOBAL handler ignores everything (only textAreaEvent on the textarea runs,
@@ -25,12 +27,20 @@ class Binding:
     note: str = ""
 
 
-# --- the exact 17-row table from docs/parity-spec.md §4 ------------------------
+# --- the web-app table (docs/parity-spec.md §4) plus app-added keys -----------
 SPEC_BINDINGS: tuple[Binding, ...] = (
     Binding("w", "gizmo_translate", note="enables gizmo + visible"),
     Binding("e", "gizmo_rotate", note="enables gizmo + visible"),
     Binding("r", "gizmo_scale", note="enables gizmo + visible"),
     Binding("q", "gizmo_toggle_space", note="local<->world; enables gizmo + visible"),
+    Binding("=", "gizmo_grow", when=("gizmo_enabled",),
+            note="app addition (D25): scale transform gizmo up ('+' alias)"),
+    Binding("+", "gizmo_grow", when=("gizmo_enabled",),
+            note="shifted '=' — same action as the row above"),
+    Binding("-", "gizmo_shrink", when=("gizmo_enabled",),
+            note="app addition (D25): scale transform gizmo down"),
+    Binding("_", "gizmo_shrink", when=("gizmo_enabled",),
+            note="shifted '-' — same action as the row above"),
     Binding("d", "duplicate_selected", when=("gizmo_enabled", "selection_not_text_mesh")),
     Binding("Delete", "delete_selected"),
     Binding("s", "toggle_select_mode"),

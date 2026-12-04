@@ -179,7 +179,7 @@ class TypeFace:
         return not g or not g.get("o", "").strip()
 
 
-def _signed_area(ring):
+def signed_area(ring):
     s = 0.0
     for i in range(len(ring)):
         x0, y0 = ring[i]
@@ -191,7 +191,7 @@ def _signed_area(ring):
 def classify_rings(contours) -> tuple[list, list]:
     """(outers, holes) via winding + containment (even-odd style nesting)."""
     polys = [c for c in contours if len(c) >= 3]
-    areas = [_signed_area(p) for p in polys]
+    areas = [signed_area(p) for p in polys]
     outers, holes = [], []
     # outer candidates: positive area (CCW) OR uncontained opposite-wound rings
     contained_by = [[] for _ in polys]
@@ -199,7 +199,7 @@ def classify_rings(contours) -> tuple[list, list]:
         for j, q in enumerate(polys):
             if i == j:
                 continue
-            if _point_in_poly(p[0], q):
+            if point_in_poly(p[0], q):
                 contained_by[i].append(j)
     for i, p in enumerate(polys):
         depth = len(contained_by[i])
@@ -210,7 +210,7 @@ def classify_rings(contours) -> tuple[list, list]:
     return outers, holes
 
 
-def _point_in_poly(pt, poly):
+def point_in_poly(pt, poly):
     x, y = pt
     inside = False
     j = len(poly) - 1
@@ -221,3 +221,9 @@ def _point_in_poly(pt, poly):
             inside = True
         j = i
     return inside
+
+
+# Back-compat aliases (shared geometry is public API now; see the private
+# cross-module import rule in tests/test_architecture.py).
+_signed_area = signed_area
+_point_in_poly = point_in_poly

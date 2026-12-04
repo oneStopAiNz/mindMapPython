@@ -1,9 +1,11 @@
 """TransformControls-equivalent gizmo: translate / rotate / scale.
 
-Behaviours replicated from the web app (docs/parity-spec.md §4, §4.1 last row):
+Behaviours follow the original web app (docs/parity-spec.md §4, §4.1 last row):
   w/e/r -> mode, q -> local/world space, drag mutates the attached topic,
   handles are constant-screen-size, picked analytically (capsule/plane/sphere),
   orbit disabled while dragging (handled by viewport).
+App extension (parity constraint lifted, PLAN §12 D25): the whole gizmo can be
+scaled via size_factor — shortcut keys +/- (gizmo_grow / gizmo_shrink).
 
 This module is pure math + vertex soup; rendering happens in the viewport's
 basic program (fog-defeated by passing the gizmo center as camera position,
@@ -17,6 +19,11 @@ import math
 import numpy as np
 
 AXES = {"x": 0, "y": 1, "z": 2}
+
+# shortcut-step scaling of the gizmo (Gizmo.bump_size)
+SIZE_STEP = 1.25
+SIZE_MIN = 0.4
+SIZE_MAX = 3.0
 
 
 class TransformAdapter:
@@ -122,6 +129,7 @@ class Gizmo:
         self.space = "local"
         self.visible = False
         self.enabled = True
+        self.size_factor = 1.0       # shortcut-scaled gizmo size (+/-)
         self.target = None
         self.hover = None            # (kind, axis) or None
         self._drag = None
@@ -148,7 +156,18 @@ class Gizmo:
 
     def size(self, cam_eye) -> float:
         dist = float(np.linalg.norm(cam_eye - self.center()))
-        return max(self.LEN, 0.24 * dist)
+        return max(self.LEN, 0.24 * dist) * self.size_factor
+
+    def bump_size(self, up: bool) -> float:
+        """Scale the whole gizmo (geometry AND pick tolerances, since everything
+        derives from size()). Returns the clamped new factor."""
+        f = self.size_factor * (SIZE_STEP if up else 1.0 / SIZE_STEP)
+        self.size_factor = max(SIZE_MIN, min(SIZE_MAX, f))
+        return self.size_factor
+
+    def reset_size(self) -> float:
+        self.size_factor = 1.0
+        return self.size_factor
 
     # ------------------------------------------------------------------ geometry
     def primitives(self, cam_eye):

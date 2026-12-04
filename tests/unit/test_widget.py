@@ -1,18 +1,18 @@
-"""Phase 10 radial widget tests: layout math, picking, and dispatch semantics."""
+"""Core utility tests for mindmap.render.widget (spec §3.6 layout maths).
+
+The radial menu UI component was retired whole on 2026-12-04 (decision D26);
+these Qt-free helpers stay — they back whatever replaces the widget. The
+former Viewport-level tests (frame build, fan visibility, click dispatch on
+the billboarded buttons) left with the UI.
+"""
 
 import math
-import os
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
-import pytest
 
 from mindmap.render.widget import (ARC_CENTER, ARC_RADIUS, CLOSED_GEAR, FAN_BUTTONS,
                                    OPEN_GEAR, billboard_basis, fan_positions,
                                    pick_button, splash_mesh)
-
-pytest.importorskip("PySide6")
 
 
 def test_fan_layout_matches_spec_arc():
@@ -57,61 +57,7 @@ def test_splash_mesh_half_disc():
     assert m[:, 1].min() >= -1e-4                 # y >= 0 => half disc
 
 
-@pytest.fixture(scope="module")
-def vp(qapp):
-    from mindmap.app.viewport import Viewport
-    return Viewport()
-
-
-def test_widget_gear_present_when_selected(vp):
-    eye = np.array(vp.camera.position())
-    vp.select_mode = True
-    t = vp._topic("topic1")
-    vp._set_selection("topic", t, "topic1", None)
-    st = vp._widget_frame(eye)
-    assert st is not None
-    names = [n for n, _ in vp._widget_worlds]
-    assert "settings" in names            # gear always visible w/ selection
-    assert "color" not in names           # fan hidden while closed
-
-
-def test_widget_open_shows_fan(vp):
-    eye = np.array(vp.camera.position())
-    vp.widget_open = True
-    vp._widget_anim = 1.0
-    vp._widget_frame(eye)
-    names = [n for n, _ in vp._widget_worlds]
-    assert set(FAN_BUTTONS) <= set(names)
-
-
-def test_widget_light_toggle_and_stub(vp):
-    vp.widget_open = True
-    vp._widget_anim = 1.0
-    eye = np.array(vp.camera.position())
-    st = vp._widget_frame(eye)
-    anchor, right, up = st["anchor"], st["right"], st["up"]
-    idx = list(FAN_BUTTONS).index("light")
-    a = idx * math.pi / 4
-    lx = ARC_CENTER[0] + ARC_RADIUS * math.cos(a)
-    ly = ARC_CENTER[1] + ARC_RADIUS * math.sin(a)
-    pos = anchor + right * lx + up * ly
-    origin = eye.copy()
-    d = pos - origin
-    d /= np.linalg.norm(d)
-    t = vp._topic("topic1")
-    vp._sel = {"kind": "topic", "uid": "topic1", "obj": t, "filler": None}
-    before = t["light_off"]
-    assert vp.widget_click(origin, d, eye)
-    assert t["light_off"] != before
-
-
-def test_widget_stub_buttons_report(vp):
-    vp.widget_open = True
-    vp._widget_anim = 1.0
-    vp._widget_worlds = [("typography", np.array([0.0, 0.0, 0.0]))]
-    msgs = []
-    vp.on_status = msgs.append
-    o = np.array([0.0, 0.0, -100.0])
-    d = np.array([0.0, 0.0, 1.0])
-    assert vp.widget_click(o, d, np.array([0.0, 0.0, -100.0]))
-    assert "stub" in msgs[-1]
+def test_gear_anchor_points_defined():
+    # kept for the replacement UI: gear parks corner vs upper-right
+    assert CLOSED_GEAR == (42.0, 34.0) and OPEN_GEAR == (-30.0, -2.0)
+    assert ARC_CENTER == (0.0, 9.0, 0.0)

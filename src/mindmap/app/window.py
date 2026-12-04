@@ -1,11 +1,13 @@
-"""MainWindow — the MindMapApp shell (web header/FAB/popups, spec §3).
+"""MainWindow — the MindMapApp shell.
 
-Layout: header toolbar (Shadow Toggle / Add Topic / Save / Load) over the GL
-viewport with a right FAB rail (home / link-helpers / select-mode / screen-pan)
-and sliding ColorPanel + TextPanel overlays, mirroring the web page's structure.
+Layout: native Qt menu bar (app/menubar.py) over a header quick-action strip,
+the GL viewport, and sliding ColorPanel + TextPanel overlays. The web page's
+blue right-side FAB rail (home / link-helpers / select-mode / screen-pan) was
+transferred into the menu bar when the webApp-parity constraint was lifted
+(PLAN.md §12 D25); the rail is gone.
 
-Global single-letter shortcuts route through the contract Keymap (app/keymap.py),
-which tests/unit/test_keymap_contract.py pins to spec §4.
+Bare single-letter shortcuts route through the Keymap (app/keymap.py);
+Ctrl-chords fall through to Qt so the menu shortcuts work.
 """
 
 from __future__ import annotations
@@ -16,29 +18,29 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QKeyEvent
 from PySide6.QtWidgets import (
-    QFileDialog, QHBoxLayout, QLabel, QMainWindow, QPushButton, QSizePolicy,
+    QFileDialog, QHBoxLayout, QLabel, QMainWindow, QPushButton,
     QVBoxLayout, QWidget,
 )
 
 from mindmap.app.dialogs import AddTopicDialog, ColorPanel, TextPanel
 from mindmap.app.keymap import Keymap
+from mindmap.app.menubar import install_menus, show_controls_dialog
 from mindmap.app.viewport import Viewport
 
 HEADER_QSS = """
 QMainWindow, #root { background: #121212; }
+QMenuBar { background: #1e1e1e; color: #f0f0f0; }
+QMenuBar::item { background: transparent; padding: 6px 12px; }
+QMenuBar::item:selected { background: #2f7bff; }
+QMenu { background: #1e1e1e; color: #f0f0f0; border: 1px solid #444; }
+QMenu::item:selected { background: #2f7bff; }
 #header { background: #1e1e1e; }
 #header QPushButton { background: transparent; color: #f0f0f0; border: none;
                       padding: 10px 14px; font-weight: 600; letter-spacing: 1px; }
 #header QPushButton:hover { color: #7fc4ff; }
 #title { color: white; font-size: 21px; font-weight: 600; padding-left: 18px; }
 QStatusBar { background: #1e1e1e; color: #9ab; }
-.fab { border-radius: 21px; background: #2f7bff; color: white; border: none;
-       font-size: 17px; }
-.fab:hover { background: #5590ff; }
-.fab[grey="1"] { background: #555; }
 """
-
-FAB_GLYPHS = {"home": "⌂", "cube": "◈", "cursor": "➤", "person": "⇊"}
 
 
 class MainWindow(QMainWindow):
@@ -77,42 +79,9 @@ class MainWindow(QMainWindow):
             hb.addWidget(b)
         vbox.addWidget(header)
 
-        # ---- viewport + FAB rail ---------------------------------------------
-        mid = QWidget()
-        mid_lay = QHBoxLayout(mid)
-        mid_lay.setContentsMargins(0, 0, 0, 0)
-        mid_lay.setSpacing(0)
+        # ---- viewport (menu bar carries what the web FAB rail used to) --------
         self.viewport = Viewport(on_status=self.set_status)
-        mid_lay.addWidget(self.viewport, 1)
-
-        rail = QVBoxLayout()
-        rail.setContentsMargins(6, 90, 12, 6)
-        rail.setSpacing(14)
-        self.fabs = {}
-        for key, tip, slot in (
-            ("home", "Camera home", self.viewport.cam_to_home),
-            ("cube", "Show/hide link helpers", self.act_link_helpers),
-            ("cursor", "Toggle select mode", self.act_select_mode),
-            ("person", "Toggle screen-space panning", self.act_screen_pan),
-        ):
-            f = QPushButton(FAB_GLYPHS[key])
-            f.setProperty("grey", "0")
-            f.setToolTip(tip)
-            f.setFixedSize(42, 42)
-            f.setCursor(Qt.PointingHandCursor)
-            f.clicked.connect(slot)
-            rail.addWidget(f)
-            self.fabs[key] = f
-        rail.addStretch(1)
-        rail_w = QWidget()
-        rail_w.setLayout(rail)
-        rail_w.setStyleSheet(".QPushButton{border-radius:21px;background:#2f7bff;color:white;"
-                             "border:none;font-size:17px;font-weight:700;}"
-                             ".QPushButton:hover{background:#5590ff;}"
-                             ".QPushButton[grey='1']{background:#555555;}")
-        rail_w.setFixedWidth(66)
-        mid_lay.addWidget(rail_w)
-        vbox.addWidget(mid, 1)
+        vbox.addWidget(self.viewport, 1)
 
         # ---- overlay panels (sliding, like web popups) ------------------------
         self.color_panel = ColorPanel(self.on_color_apply, self.on_color_cancel, parent=self.viewport)
@@ -125,9 +94,8 @@ class MainWindow(QMainWindow):
 
         self.statusBar().showMessage("Ready — click a topic, then W/E/R to move it")
 
-        # widget 'color' button opens the same popup as the 'c' key
-        self.viewport.on_widget_action = lambda kind: (
-            self.act_color() if kind == "color" else None)
+        # ---- menu bar (D25: hosts the former blue-rail functions) -------------
+        self.menu_actions = install_menus(self)
 
         # ---- keymap ------------------------------------------------------------
         self.keymap = Keymap()
@@ -137,10 +105,14 @@ class MainWindow(QMainWindow):
     def set_status(self, msg: str):
         self.statusBar().showMessage(msg, 4000)
 
-    def _grey(self, fab: str, on: bool):
-        f = self.fabs[fab]
-        f.setProperty("grey", "1" if on else "0")
-        f.style().polish(f)
+    def _sync_menu(self, name: str, on: bool):
+        """Keep a checkable View-menu action aligned with viewport state —
+        used whichever way the state flipped (menu or key)."""
+        act = self.menu_actions.get(name)
+        if act is not None:
+            act.blockSignals(True)
+            act.setChecked(bool(on))
+            act.blockSignals(False)
 
     def _slide(self, widget: QWidget, to_x: int, y: int):
         self._anim_target = (widget, to_x, y)
@@ -169,6 +141,8 @@ class MainWindow(QMainWindow):
             "gizmo_rotate": lambda: self._gizmo("rotate"),
             "gizmo_scale": lambda: self._gizmo("scale"),
             "gizmo_toggle_space": self.act_gizmo_space,
+            "gizmo_grow": lambda: self.act_gizmo_size(True),
+            "gizmo_shrink": lambda: self.act_gizmo_size(False),
             "duplicate_selected": self.act_duplicate,
             "delete_selected": self.act_delete,
             "toggle_select_mode": self.act_select_mode,
@@ -194,13 +168,31 @@ class MainWindow(QMainWindow):
     def _gizmo(self, mode: str):
         self.viewport.gizmo_set_mode(mode)
         self.keymap.state["gizmo_enabled"] = True
-        self._grey("cursor", not self.viewport.select_mode)
-        self.set_status(f"gizmo mode: {mode} ({self.viewport.gizmo.space} space)")
+        self._sync_menu("select_mode", self.viewport.select_mode)
+        self.set_status(f"gizmo mode: {mode} ({self.viewport.gizmo.space} space, "
+                        f"size x{self.viewport.gizmo.size_factor:.2f})")
 
     def act_gizmo_space(self):
         space = self.viewport.gizmo_toggle_space()
         self.keymap.state["gizmo_enabled"] = True
         self.set_status(f"transform space: {space}")
+
+    def act_gizmo_size(self, up: bool):
+        """Shortcut +/- (or View->Transform menu): scale the transform gizmo."""
+        f = self.viewport.gizmo_bump_size(up)
+        self.keymap.state["gizmo_enabled"] = True
+        self.set_status(f"gizmo size: x{f:.2f} (+/- to scale, Ctrl+0 resets)")
+
+    def act_gizmo_size_reset(self):
+        self.viewport.gizmo_reset_size()
+        self.set_status("gizmo size: reset to x1.00")
+
+    def act_home(self):
+        self.viewport.cam_to_home()
+        self.set_status("camera tween -> home")
+
+    def show_controls_help(self):
+        show_controls_dialog(self)
 
     def act_duplicate(self):
         res = self.viewport.duplicate_selected()
@@ -209,10 +201,7 @@ class MainWindow(QMainWindow):
         elif res:
             self.set_status(f"duplicated filler cube -> c{res[0]}#{res[1]}")
         else:
-            self.set_status("d duplicates filler cubes/assets only (web parity)")
-
-    def _future(self, what: str, key: str):
-        self.set_status(f"'{key}' {what} — wired in later phase; shell active now")
+            self.set_status("d duplicates filler cubes/assets only")
 
     def keyPressEvent(self, e: QKeyEvent):
         key = e.text()
@@ -226,9 +215,14 @@ class MainWindow(QMainWindow):
             key = "[" if e.key() == Qt.Key_BracketLeft else "]"
         if not key:
             return super().keyPressEvent(e)
+        ctrl = bool(e.modifiers() & Qt.ControlModifier)
+        if ctrl and key != "Enter":
+            # D25: Ctrl-chords belong to the menu bar's QActions now; the
+            # legacy keymap keeps handling unmodified keys only.
+            return super().keyPressEvent(e)
         self.keymap.state["show_text_popup"] = self._popup_open
         action = self.keymap.dispatch(key.lower() if len(key) == 1 else key,
-                                      ctrl=bool(e.modifiers() & Qt.ControlModifier))
+                                      ctrl=ctrl)
         if action:
             e.accept()
             return
@@ -241,6 +235,7 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------------- actions
     def act_shadow_toggle(self):
         on = self.viewport.set_sao(not self.viewport.sao_enabled)
+        self._sync_menu("shadow", on)
         self.set_status(f"SAO ambient occlusion {'ON' if on else 'OFF'} (composer pass 1)")
 
     def act_add_topic(self):
@@ -277,17 +272,18 @@ class MainWindow(QMainWindow):
 
     def act_link_helpers(self):
         on = self.viewport.toggle_link_helpers()
+        self._sync_menu("link_helpers", on)
         self.set_status(f"link arrow helpers {'shown' if on else 'hidden'}")
 
     def act_select_mode(self):
         on = self.viewport.toggle_select_mode()
-        self._grey("cursor", not on)
+        self._sync_menu("select_mode", on)
         self.keymap.state["gizmo_enabled"] = on
         self.set_status(f"select/edit mode {'ON' if on else 'OFF'}")
 
     def act_screen_pan(self):
         on = self.viewport.toggle_screen_panning()
-        self._grey("person", on)
+        self._sync_menu("screen_pan", on)
         self.set_status(f"screen-space panning {'ON' if on else 'OFF'}")
 
     def act_delete(self):
@@ -297,7 +293,7 @@ class MainWindow(QMainWindow):
         elif res:
             self.set_status(f"deleted filler cube c{res[0]}#{res[1]}")
         else:
-            self.set_status("Delete affects filler cubes/assets only (web parity: topics persist)")
+            self.set_status("Delete affects filler cubes/assets only (topics persist)")
 
     def act_focus(self):
         target = self.viewport.focus_selection()

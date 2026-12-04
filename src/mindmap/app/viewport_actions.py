@@ -1,0 +1,362 @@
+"""Viewport action layer: ticking, camera tweens, map edits, scene state.
+
+Split out of app/viewport.py; composed into Viewport. Everything the keymap
+(window.py) and the tests drive — fly/tour/pose, add/delete/duplicate, links,
+messages, save_state/load_state — lives here. GL churn stays context-current
+(D24) because load_state needs the widget's makeCurrent().
+"""
+
+from __future__ import annotations
+
+import math
+import uuid
+
+import numpy as np
+
+from mindmap.app.bootscene import boot_fillers
+from mindmap.io.scene_json import decode_scene, encode_scene
+from mindmap.render.gizmo import TransformAdapter
+from mindmap.render.sceneops import (PoseHistory, ground_plane_hit, resolve_place,
+                                     tour_step)
+from mindmap.render.tween import Tween
+from mindmap.spec_constants import CAMERA, TOPIC, TWEEN
+
+
+class ActionsMixin:
+    """Viewport user actions; needs self.camera/tweens/topics/fillers/_sel."""
+
+    # ------------------------------------------------------------------ ticking
+    def _tick(self):
+        import time
+        now = time.perf_counter() * 1000
+        dt = now - self._last_ms if self._last_ms else 16.0
+        self._last_ms = now
+        anim = bool(self.tweens.active) or getattr(self, "_grab", None) is not None
+        if any(t.get("glitch") for t in self.topics):
+            self._u_time += TOPIC.animated_shader_u_time_step   # web: u_time += .01/frame
+            anim = True
+        if self._asset_queue or self.perf_frames:
+            anim = True            # keep the pump / perf loop running
+        if anim:
+            self.tweens.tick(dt)
+            self.update()
+
+    # ------------------------------------------------------------------ camera api
+    def tween_camera(self, target=None, position=None, duration=TWEEN.home_duration_ms):
+        c = self.camera
+        from_ = (c.azimuth, c.elevation, c.distance, *c.target)
+        if position is not None:  # set spherical to look at `target` from `position`
+            tx, ty, tz = target
+            px, py, pz = position
+            dx, dy, dz = px - tx, py - ty, pz - tz
+            d = math.sqrt(dx * dx + dy * dy + dz * dz)
+            to_ = (math.atan2(dx, -dz), math.asin(max(-1, min(1, dy / d))), d, tx, ty, tz)
+        else:
+            to_ = from_[:3] + tuple(target)
+
+        def apply(v):
+            c.azimuth, c.elevation, c.distance = v[0], v[1], v[2]
+            c.target[:] = [v[3], v[4], v[5]]
+            self.update()
+
+        self.tweens.add(Tween(from_, to_, duration, apply, key="camera"))
+        return True
+
+    def cam_to_home(self):
+        pos, tgt = CAMERA.start_position, CAMERA.start_target
+        return self.tween_camera(target=tgt, position=pos, duration=TWEEN.home_duration_ms)
+
+    def fly_to(self, center, duration=TWEEN.dblclick_duration_ms, record=True):
+        if record:
+            self.pose_hist.push(tuple(center))
+        pos = tuple(np.array(center) + np.array(TWEEN.settle_offset))
+        return self.tween_camera(target=tuple(center), position=pos, duration=duration)
+
+    # ---------------------------------------------------------- Phase 5 actions
+    def pose_prev(self):
+        p = self.pose_hist.prev()
+        if p is None:
+            self.on_status("no saved poses")     # D4 guard (web crashed here)
+            return None
+        self.fly_to(p, TWEEN.focus_duration_ms, record=False)
+        return p
+
+    def pose_next(self):
+        p = self.pose_hist.next()
+        if p is None:
+            self.on_status("no saved poses")
+            return None
+        self.fly_to(p, TWEEN.focus_duration_ms, record=False)
+        return p
+
+    def neighbours(self, uid):
+        out = []
+        for l in self.links:
+            if l["a"] == uid:
+                out.append(l["b"])
+            elif l["b"] == uid:
+                out.append(l["a"])
+        return out
+
+    def tour(self, direction: str):
+        """PageDown/PageUp child tour with the spec §7.2 double-advance quirk."""
+        t = self._topic(self.selected_uid)
+        if t is None:
+            return None
+        nbrs = self.neighbours(t["uid"])
+        fly_idx, t["childViewIndex"], self.tour_last = tour_step(
+            t.get("childViewIndex", 0), self.tour_last, direction, len(nbrs))
+        if fly_idx is None:
+            return None
+        n = self._topic(nbrs[fly_idx])
+        center = (n["pos"][0], n["pos"][1] + TOPIC.box_y_offset, n["pos"][2])
+        self.fly_to(center, TWEEN.tour_duration_ms, record=False)
+        return n["uid"]
+
+    def apply_glitch(self, uid=None):
+        t = self._topic(uid or self.selected_uid)
+        if t is not None:
+            t["glitch"] = True
+        return t
+
+    def set_sao(self, enabled: bool):
+        self.sao_enabled = bool(enabled)
+        self.update()
+        return self.sao_enabled
+
+    def move_marker_to_ground(self, o, d):
+        hit = ground_plane_hit(o, d, 0.5)
+        if hit is None:
+            return None
+        self.axis_marker = [hit[0], hit[2]]
+        self.fly_to((hit[0], hit[1] + 100.0, hit[2]), TWEEN.dblclick_duration_ms, record=True)
+        self.update()
+        return hit
+
+    # ------------------------------------------------------------------ public actions
+    def toggle_select_mode(self) -> bool:
+        self.select_mode = not self.select_mode
+        self.gizmo.visible = self.select_mode and self.selected_uid is not None
+        self._rebuild_dynamic()
+        return self.select_mode
+
+    def toggle_link_helpers(self) -> bool:
+        self.show_link_helpers = not self.show_link_helpers
+        return self.show_link_helpers
+
+    def toggle_screen_panning(self) -> bool:
+        self.camera.screen_space_panning = not self.camera.screen_space_panning
+        return self.camera.screen_space_panning
+
+    def add_topic(self, message, color, add_light):
+        self.next_topic_idx += 1
+        uid = str(uuid.uuid4())
+        pos = resolve_place(list(TOPIC.default_position), self.axis_marker)
+        t = {"uid": uid, "pos": pos, "rot": [0.0, 0.0, 0.0], "_box_y": TOPIC.box_y_offset,
+             "scale": list(TOPIC.default_scale),
+             "color": [float(x) for x in color], "message": message, "light_off": not add_light}
+        self.topics.append(t)
+        self._rebuild_dynamic()
+        self._set_selection("topic", t, uid, None)
+        return t
+
+    # ------------------------------------------------------------- gizmo api
+    def gizmo_set_mode(self, mode: str):
+        self.gizmo.enabled = True
+        self.gizmo.set_mode(mode)
+        if self._sel.get("obj") is not None:
+            target = self._sel.get("adapter") or self._sel["obj"]
+            self.gizmo.attach(target)
+        elif self.selected_uid is None and self.topics:
+            self.selected_uid = self.topics[0]["uid"]
+            self.gizmo.attach(self._topic(self.selected_uid))
+        self.gizmo.visible = self.select_mode and self.gizmo.target is not None
+        return self.gizmo.mode
+
+    def gizmo_toggle_space(self) -> str:
+        self.gizmo.space = "world" if self.gizmo.space == "local" else "local"
+        return self.gizmo.space
+
+    def gizmo_bump_size(self, up: bool) -> float:
+        """Shortcut +/- (keymap gizmo_grow / gizmo_shrink, View->Transform menu):
+        scale the whole transform gizmo. Returns the new size factor."""
+        f = self.gizmo.bump_size(up)
+        self.update()
+        return f
+
+    def gizmo_reset_size(self) -> float:
+        f = self.gizmo.reset_size()
+        self.update()
+        return f
+
+    def delete_selected(self):
+        """Original design (decision D15): deleteSelected() loops ONLY
+        filler.cubesObjs — base topics are not deletable via Delete.
+        Assets (D20, new capability) are removable too. Parity with the
+        webApp is no longer an enforced contract (D25); this behaviour is
+        simply what the app currently does."""
+        kind = self._sel["kind"]
+        if kind == "asset":
+            node = self._sel["obj"]
+            self.asset_nodes = [x for x in self.asset_nodes if x is not node]
+            self.asset_manifest = self.nodes_to_manifest()
+            self._set_selection(None, None, None, None)
+            self.nodes_selected = []
+            self.update()
+            return ("asset", node["name"])
+        if kind != "filler":
+            return None
+        ci, idx = self._sel["filler"]
+        if idx >= len(self.fillers[ci]["cubes"]):
+            return None
+        self.fillers[ci]["cubes"].pop(idx)
+        self._filler_dirty = ci
+        self._set_selection(None, None, None, None)
+        self.nodes_selected = []
+        self._rebuild_dynamic()
+        return (ci, idx)
+
+    def duplicate_selected(self):
+        """'d' duplicates ONLY cubes found in filler lists (original design D15:
+        topics are not in cubesObjs, so d does nothing on a topic).
+        Assets duplicate as a D20 extension, offset +160 x so both are visible."""
+        import copy as _copy
+        kind = self._sel["kind"]
+        if kind == "asset":
+            src = self._sel["obj"]
+            dup = _copy.deepcopy(src)
+            dup["state"] = "pending"
+            dup["sha"] = None
+            dup["center"] = None
+            dup["half"] = None
+            dup["transform"]["position"][0] += 160.0
+            self.asset_nodes.append(dup)
+            if src["file"] in self._asset_files:
+                self._asset_mark_ready(dup, self._asset_files[src["file"]])
+            else:
+                self._asset_queue.append(src["file"])
+            self.asset_manifest = self.nodes_to_manifest()
+            self._set_selection("asset", dup, None, None, adapter=TransformAdapter(dup))
+            self.update()
+            return ("asset", dup["name"])
+        if kind != "filler":
+            return None
+        src = self._sel["obj"]
+        ci, _ = self._sel["filler"]
+        dup = {"pos": list(src["pos"]), "rot": list(src.get("rot", (0, 0, 0))),
+               "scale": list(src["scale"]), "_box_y": 0.0}
+        self.fillers[ci]["cubes"].append(dup)
+        self._filler_dirty = ci
+        idx = len(self.fillers[ci]["cubes"]) - 1
+        self._set_selection("filler", dup, None, (ci, idx))
+        self._rebuild_dynamic()
+        return (ci, idx)
+
+    def light_or_link(self) -> str:
+        """'l' arity rule (spec §4): needs topic(s) selected;
+        anything else silently does nothing."""
+        ns = self.nodes_selected
+        if len(ns) == 2 and ns[0][0] == "topic" and ns[1][0] == "topic":
+            a, b = ns[0][1], ns[1][1]
+            if self._topic(a) and self._topic(b):
+                self.links.append({"a": a, "b": b})
+                self._rebuild_dynamic()
+                self.nodes_selected = []
+                return f"link created {a} <-> {b}"
+            return "link failed: not both topics"
+        if len(ns) == 1 and ns[0][0] == "topic":
+            t = self._topic(ns[0][1])
+            t["light_off"] = not t["light_off"]
+            return f"topic light -> {'OFF' if t['light_off'] else 'ON'} on {t['uid']}"
+        return "l: selection is not a topic (no-op)"
+
+    def focus_selection(self):
+        """'f': fly to bbox center of whatever is selected (topic/filler/asset),
+        recording the pose."""
+        c = self.sel_center()
+        if c is None:
+            return None
+        self.fly_to(c, TWEEN.focus_duration_ms, record=True)
+        kind = self._sel["kind"]
+        return (self._sel["uid"] if kind == "topic"
+                else self._sel["filler"] if kind == "filler"
+                else self._sel["obj"].get("name"))
+
+    def set_message(self, uid, msg):
+        t = self._topic(uid)
+        if t is None:
+            return False
+        t["message"] = msg
+        entry = self._text_cache.pop(uid, None)
+        if entry:
+            _m, vb, nb = entry
+            if self.ctx:
+                vb.release(); nb.release()
+        self.update()
+        return True
+
+    def save_state(self) -> dict:
+        pos = np.array(self.camera.position(), "f8")
+        tgt = np.array(self.camera.target, "f8")
+        dvec = tgt - pos
+        dn = dvec / max(np.linalg.norm(dvec), 1e-9)
+        pitch = math.asin(max(-1.0, min(1.0, dn[1])))
+        yaw = math.atan2(-dn[0], -dn[2])
+        state = {
+            "camera": {"position": list(map(float, pos)), "rotation": [pitch, yaw, 0.0]},
+            "target": list(map(float, tgt)),
+            "topics": self.topics, "links": self.links,
+            "fillers": self.fillers,
+            "assets": self.nodes_to_manifest() if self.asset_nodes
+                      else getattr(self, "asset_manifest", []),
+        }
+        return encode_scene(state)
+
+    def load_state(self, d: dict) -> int:
+        st = decode_scene(d)
+        self.camera.set_state(st["camera"]["position"], st["target"])
+        for t in st["topics"]:
+            t["_box_y"] = TOPIC.box_y_offset
+            t.setdefault("glitch", False)
+        self.topics = st["topics"]
+        self.links = [{"a": l["parent"], "b": l["child"], "helper": l.get("helper")}
+                      for l in st["links"]]
+        for c in st["fillers"]:
+            for q in c["cubes"]:
+                q.setdefault("_box_y", 0.0)
+        self.fillers = st["fillers"]
+        if not self.fillers or sum(len(c.get("cubes") or []) for c in self.fillers) == 0:
+            # D21/D22: legacy saves with absent/empty fillers (incl. clusters
+            # with zero cubes) must still show a skyline.
+            self.fillers = boot_fillers()
+        self._filler_dirty = "all"
+        self.set_assets(st.get("assets", []))
+        self.pose_hist = PoseHistory()
+        self.tour_last = None
+        self.selected_uid = self.topics[0]["uid"] if self.topics else None
+        self._sel = {"kind": "topic" if self.topics else None,
+                     "uid": self.selected_uid,
+                     "obj": self.topics[0] if self.topics else None,
+                     "filler": None, "adapter": None}
+        # GL object churn (release + rebuild) must run with the widget context
+        # current — Qt only guarantees it inside GL callbacks (D24: outside,
+        # filler/link rebuilds silently produced nothing).
+        old_texts = list(self._text_cache.values())
+        self._text_cache.clear()
+        if self.ctx:
+            self.makeCurrent()
+            try:
+                for _m0, vb, nb in old_texts:
+                    vb.release(); nb.release()
+                self._rebuild_dynamic()
+                self._rebuild_filler_gpu("all")
+            finally:
+                self.doneCurrent()
+            self._filler_dirty = None
+            self._links_dirty = False
+        else:
+            self._links_dirty = True          # paint will rebuild once GL exists
+        self.gizmo.attach(self._sel["obj"])
+        self.gizmo.visible = self.select_mode and self._sel["obj"] is not None
+        self.update()
+        return len(self.topics)

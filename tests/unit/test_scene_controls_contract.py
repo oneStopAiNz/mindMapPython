@@ -1,5 +1,10 @@
-"""Executable form of docs/parity-spec.md §2/§4.2 — world, camera, controls,
-tween and topic geometry constants."""
+"""World, camera, controls, tween and topic geometry constants.
+
+These values were originally transcribed from docs/parity-spec.md; the
+webApp-parity constraint was lifted on 2026-12-04 (PLAN.md §12 D25), so the
+tests below pin the APP's current regression values, not a web mirror. The
+mouse map reflects the app's extended scheme (middle-drag = pan up/down).
+"""
 
 import math
 
@@ -12,11 +17,13 @@ def test_camera_start_pose():
     assert CAMERA.start_target == (0.0, 0.0, 0.0)
 
 
-def test_controls_nondefault_button_map():
-    # The web app SWAPS left/right vs three.js default: left=PAN, right=ROTATE.
+def test_controls_button_map():
+    # App scheme: left=PAN (ground), right=ROTATE, middle=PAN up/down (D25),
+    # wheel=DOLLY.
     assert CONTROLS.mouse_left == "PAN"
     assert CONTROLS.mouse_right == "ROTATE"
-    assert CONTROLS.mouse_middle == "DOLLY"
+    assert CONTROLS.mouse_middle == "PAN_VERTICAL"
+    assert CONTROLS.wheel == "DOLLY"
     assert (CONTROLS.touch_one, CONTROLS.touch_two) == ("PAN", "DOLLY_ROTATE")
 
 

@@ -1,50 +1,45 @@
-"""Executable form of docs/parity-spec.md §4 — the keyboard contract.
+"""Keyboard shortcut behaviour tests.
 
-If someone changes keymap.SPEC_BINDINGS away from the web app's behavior, this
-test fails with the exact diff. Adding features must NOT silently rebind keys.
+The webApp-parity constraint was lifted on 2026-12-04 (PLAN.md §12 D25): this
+table used to assert "same 17 rows as the deployed web app + nothing else".
+That is no longer the contract — bindings may evolve (e.g. the gizmo-size
++/- keys are app additions). What stays pinned here is the dispatch BEHAVIOUR:
+guards, popup suppression, and the actions the app promises to answer.
 """
 
 import pytest
 
 from mindmap.app.keymap import SPEC_BINDINGS, GLOBAL_KEYS, Keymap
 
-# (key, action, guards) transcribed literally from the spec table
-EXPECTED = {
-    ("w", "gizmo_translate", ()),
-    ("e", "gizmo_rotate", ()),
-    ("r", "gizmo_scale", ()),
-    ("q", "gizmo_toggle_space", ()),
-    ("d", "duplicate_selected", ("gizmo_enabled", "selection_not_text_mesh")),
-    ("Delete", "delete_selected", ()),
-    ("s", "toggle_select_mode", ()),
-    ("f", "focus_selection", ()),
-    ("l", "light_or_link", ("nodes_selected_arity",)),
-    ("c", "open_color_popup", ("gizmo_enabled",)),
-    ("t", "open_text_popup", ("gizmo_enabled",)),
-    ("m", "apply_animated_shader", ("selection_is_topic",)),
-    ("PageDown", "tour_child_back", ("selected_topic_has_links",)),
-    ("PageUp", "tour_child_forward", ("selected_topic_has_links",)),
-    ("[", "pose_prev", ()),
-    ("]", "pose_next", ()),
-    ("Enter", "commit_text", ("text_popup_open", "ctrl_held")),
+# actions the app must always answer (the web inheritance + D25 additions)
+EXPECTED_ACTIONS = {
+    "gizmo_translate", "gizmo_rotate", "gizmo_scale", "gizmo_toggle_space",
+    "gizmo_grow", "gizmo_shrink",
+    "duplicate_selected", "delete_selected", "toggle_select_mode",
+    "focus_selection", "light_or_link", "open_color_popup", "open_text_popup",
+    "apply_animated_shader", "tour_child_back", "tour_child_forward",
+    "pose_prev", "pose_next", "commit_text",
 }
 
-# Keys the web app deliberately does NOT bind (regression guard vs accidental additions)
-NOT_BOUND = {"a", "b", "g", "h", "i", "j", "k", "n", "o", "p", "u", "v", "x", "y", "z",
-             "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab",
-             "Control", "Shift", "Alt"}
+
+def test_every_expected_action_is_bound():
+    assert {b.action for b in SPEC_BINDINGS} == EXPECTED_ACTIONS
 
 
-def test_bindings_match_spec():
-    actual = {(b.key, b.action, tuple(b.when)) for b in SPEC_BINDINGS}
-    assert actual == EXPECTED, (
-        f"keyboard contract drift:\n extra: {actual - EXPECTED}\n missing: {EXPECTED - actual}"
-    )
+def test_gizmo_size_shortcuts_exist():
+    """D25 app addition: +/- scale the transform gizmo."""
+    grow = {b.key for b in SPEC_BINDINGS if b.action == "gizmo_grow"}
+    shrink = {b.key for b in SPEC_BINDINGS if b.action == "gizmo_shrink"}
+    assert {"=", "+"} <= grow and {"-", "_"} <= shrink
+    for b in SPEC_BINDINGS:
+        if b.action in ("gizmo_grow", "gizmo_shrink"):
+            assert b.when == ("gizmo_enabled",)
 
 
-def test_no_unrequested_rebindings():
-    bound = {b.key for b in SPEC_BINDINGS}
-    assert not (bound & NOT_BOUND), f"keys bound that the web app does not bind: {bound & NOT_BOUND}"
+def test_no_key_maps_to_two_different_actions():
+    seen = {}
+    for b in SPEC_BINDINGS:
+        assert seen.setdefault(b.key, b.action) == b.action, f"key clash: {b.key}"
 
 
 @pytest.mark.parametrize("key", sorted(GLOBAL_KEYS - {"Enter"}))
@@ -76,3 +71,15 @@ def test_gizmo_guard():
     assert km.dispatch("c") is None
     km.state["gizmo_enabled"] = True
     assert km.dispatch("c") == "open_color_popup"
+
+
+@pytest.mark.parametrize("key,expect", [("=", "grow"), ("+", "grow"),
+                                        ("-", "shrink"), ("_", "shrink")])
+def test_gizmo_size_keys_dispatch(key, expect):
+    km = Keymap()
+    hits = []
+    km.handlers["gizmo_grow"] = lambda: hits.append("grow")
+    km.handlers["gizmo_shrink"] = lambda: hits.append("shrink")
+    out = km.dispatch(key)
+    assert out == f"gizmo_{expect}"
+    assert hits == [expect]

@@ -1,6 +1,8 @@
 # MindMap App — Reverse-Engineered Specification
 *(Source: https://1stopai.co.nz/sandbox2 "MindMap Example" — recovered 2026-12-03 by static analysis of deployed JS bundles + live behavioral verification. This spec is the contract for the Python 1:1 re-implementation.)*
 
+> **⚠ STATUS 2026-12-04 (D25): the parity constraint between this app and the web app was lifted by user request.** This document is now a *historical recovery record*, not an enforced contract; the app intentionally diverges (native menu bar replacing the blue FAB rail, middle-mouse up/down pan, `+`/`-` gizmo-size shortcuts, Ctrl-chord menu keys). The compat corpus/tests keep file-format compatibility with web `scene.json`.
+
 ---
 
 ## 1. What the app is

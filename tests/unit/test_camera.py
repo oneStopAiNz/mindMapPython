@@ -45,3 +45,36 @@ def test_orbit_right_drag_convention():
     az0 = c.azimuth
     c.orbit(100, 0, 600)       # right-drag left->right rotates
     assert c.azimuth != az0
+
+
+def test_middle_drag_pans_up_down():
+    c = OrbitCamera()
+    y0 = c.target[1]
+    c.pan_vertical(60, 600)    # drag down -> content follows -> pivot rises
+    assert c.target[1] > y0
+    c.pan_vertical(-60, 600)   # drag back up -> returns
+    assert approx(c.target, (0.0, y0, 0.0))
+
+
+def test_pan_vertical_clamped():
+    c = OrbitCamera()
+    from mindmap.render.camera import MAX_TARGET_Y, MIN_TARGET_Y
+    for _ in range(200):
+        c.pan_vertical(300, 600)
+    assert c.target[1] <= MAX_TARGET_Y
+    for _ in range(400):
+        c.pan_vertical(-300, 600)
+    assert c.target[1] >= MIN_TARGET_Y
+
+
+def test_ground_pan_keeps_height():
+    c = OrbitCamera()          # screen_space_panning default OFF
+    c.pan(40, 80, 600)
+    assert c.target[1] == 0.0  # pure ground slide, no vertical creep
+
+
+def test_screen_space_pan_reaches_the_camera_up_axis():
+    c = OrbitCamera()
+    c.screen_space_panning = True
+    c.pan(0, 80, 600)          # vertical drag with the toggle ON pans in the
+    assert c.target[1] > 0.0   # camera plane -> a real up/down component

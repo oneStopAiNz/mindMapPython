@@ -1,14 +1,13 @@
 """Orbit camera for the preview viewport.
 
-Implements the CONTROLS contract of docs/parity-spec.md §4.2 in its geometric
-essence (button semantics + clamps). Damping (0.05) and screen-space pan math
-are formalized in Phase 2 against the controller unit tests; this class is the
-same behavior without inertial smoothing.
+Button semantics follow the original web app's OrbitControls subclass, but the
+strict web-parity constraint was lifted (PLAN.md §12 D25): the app now extends
+the scheme with a dedicated up/down mouse pan.
 
-Button mapping (web app subclass of three's OrbitControls):
-    LEFT   = PAN
-    MIDDLE = DOLLY
-    RIGHT  = ROTATE
+Button mapping:
+    LEFT   = PAN (ground-plane; camera screen-plane when screen_space_panning)
+    MIDDLE = PAN UP/DOWN along world Y
+    RIGHT  = ROTATE (orbit)
     WHEEL  = DOLLY
 Clamps: distance 100..800, polar <= 90 deg, home pose = (0,200,-400)@origin.
 """
@@ -18,6 +17,10 @@ from __future__ import annotations
 import math
 
 from mindmap.spec_constants import CAMERA, CONTROLS
+
+# keep the pivot in a sane band around the skyline/topics
+MIN_TARGET_Y = -100.0
+MAX_TARGET_Y = 600.0
 
 
 class OrbitCamera:
@@ -45,6 +48,10 @@ class OrbitCamera:
     def _clamp_dist(self, d: float) -> float:
         return max(CONTROLS.min_distance, min(CONTROLS.max_distance, d))
 
+    @staticmethod
+    def _clamp_y(y: float) -> float:
+        return max(MIN_TARGET_Y, min(MAX_TARGET_Y, y))
+
     # ---- interactions --------------------------------------------------------
     def orbit(self, dx_px: float, dy_px: float, view_h: int = 600) -> None:
         self.azimuth -= 2 * math.pi * dx_px / view_h
@@ -62,20 +69,27 @@ class OrbitCamera:
         self.dolly(1.0 + delta_y * 0.0015)
 
     def pan(self, dx_px: float, dy_px: float, view_h: int = 600) -> None:
-        """Left-drag pan. screen_space_panning=False (web default): pan along
-        world XZ ground; True: pan along camera up plane."""
+        """Left-drag pan. screen_space_panning=False (default): pan along the
+        world XZ ground; True: pan along the camera's screen plane, which gives
+        a vertical component as soon as the camera looks down."""
         k = self.distance / max(view_h, 1) * 1.6
+        ca, sa = math.cos(self.azimuth), math.sin(self.azimuth)
+        right = (ca, 0.0, sa)
         if self.screen_space_panning:
-            ca, sa = math.cos(self.azimuth), math.sin(self.azimuth)
-            right = (ca, 0.0, sa)
-            fwd = (sa, 0.0, -ca)
+            se, ce = math.sin(self.elevation), math.cos(self.elevation)
+            glide = (-sa * se, ce, ca * se)      # camera up projected for screen pan
         else:
-            ca, sa = math.cos(self.azimuth), math.sin(self.azimuth)
-            right = (ca, 0.0, sa)
-            fwd = (sa, 0.0, -ca)
-        # vertical drag moves along ground depth regardless (matches ground-pan look)
-        self.target[0] += (-dx_px * right[0] + dy_px * fwd[0]) * k
-        self.target[2] += (-dx_px * right[2] + dy_px * fwd[2]) * k
+            glide = (sa, 0.0, -ca)               # ground-forward
+        self.target[0] += (-dx_px * right[0] + dy_px * glide[0]) * k
+        self.target[1] = self._clamp_y(self.target[1] + dy_px * glide[1] * k)
+        self.target[2] += (-dx_px * right[2] + dy_px * glide[2]) * k
+
+    def pan_vertical(self, dy_px: float, view_h: int = 600) -> None:
+        """Middle-drag: raise/lower the pivot along world Y (up/down pan).
+        Dragging down moves the content down = pivot rises, matching the
+        content-follows-cursor convention of pan()."""
+        k = self.distance / max(view_h, 1) * 1.6
+        self.target[1] = self._clamp_y(self.target[1] + dy_px * k)
 
     def set_state(self, position, target) -> None:
         """Restore camera from scene.json camera.position + controls.target."""

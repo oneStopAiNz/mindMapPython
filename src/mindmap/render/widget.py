@@ -1,8 +1,13 @@
-"""Radial floating widget layout math — spec §3.6 (recovered constants).
+"""Radial widget layout/pick helpers — Qt-free utilities (spec §3.6 constants).
 
 Half-disc splash: CircleGeometry(50, 25, 0, pi), black @0.95 opacity,
 billboarded; buttons fanned at radius 30, arc step pi/4, center (0, 9, 0)
 in splash-local space.
+
+STATUS (decision D26, 2026-12-04): the radial menu UI component
+(app/viewport_widget.py + its GL/texture/paint wiring) has been RETIRED —
+the user plans a different interaction. These pure helpers are kept and
+unit-tested for that future implementation.
 
 NOTE (decision D17): the web app ships no capture of the OPENED fan, so the
 angular ORDER of the buttons on the arc is reconstructed from the bundle code

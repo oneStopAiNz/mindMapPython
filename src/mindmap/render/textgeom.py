@@ -35,8 +35,8 @@ import math
 import numpy as np
 from mapbox_earcut import triangulate_float32
 
-from mindmap.render.typeface import (TypeFace, classify_rings, _point_in_poly,
-                                     _signed_area)
+from mindmap.render.typeface import (TypeFace, classify_rings, point_in_poly,
+                                     signed_area)
 
 SIZE = 100.0           # three TextGeometry default size (web app never overrode it)
 HEIGHT = 50.0          # default depth
@@ -96,7 +96,7 @@ def _offset_ring(ring, movements, amount):
 
 def _ensure_winding(ring, want_cw: bool):
     """Normalize ring direction (three's canonical: outer CW, hole CCW, y-up)."""
-    cw = _signed_area(ring) < 0
+    cw = signed_area(ring) < 0
     return list(reversed(ring)) if cw != want_cw else list(ring)
 
 
@@ -160,7 +160,7 @@ def _glyph_regions(face: TypeFace, line: str, size: float, y0: float) -> list[_G
             for h in hs:
                 owner = None
                 for i, r in enumerate(rs):
-                    if _point_in_poly(h[0], r):
+                    if point_in_poly(h[0], r):
                         owner = i
                         break
                 if owner is None and rs:

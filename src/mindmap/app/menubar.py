@@ -1,0 +1,156 @@
+"""Qt menu bar — the shell's primary command surface since decision D25.
+
+The web app's blue floating-button rail (camera home / link helpers /
+select mode / screen-space panning) was transferred here when the
+webApp-parity constraint was lifted; standard menus now carry those
+functions plus the header quick actions and the new gizmo-size shortcuts.
+
+Conventions:
+  * Bare single-letter keys (w/e/r/q/s/f/...) stay owned by app/keymap.py, so
+    menu items use Ctrl chords for their real shortcuts and show the legacy
+    key only as a "\\t"-text hint.
+  * The checkable toggles are returned to window.py as a dict so every state
+    flip (menu or keyboard shortcut) keeps the QAction in sync.
+"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtWidgets import QMessageBox
+
+MOUSE_ROWS = (
+    ("Left-drag", "pan across the ground plane"),
+    ("Middle-drag", "pan up / down (world Y)"),
+    ("Right-drag", "orbit"),
+    ("Wheel", "dolly in / out"),
+    ("Double-click node", "fly to it"),
+    ("Double-click ground", "move insertion marker"),
+    ("Shift+click", "multi-select (2 topics -> 'l' links them)"),
+)
+
+
+def _action_labels() -> dict:
+    from mindmap.app.keymap import SPEC_BINDINGS  # late import: keeps this testable
+    labels = {
+        "gizmo_translate": "transform gizmo: translate mode",
+        "gizmo_rotate": "transform gizmo: rotate mode",
+        "gizmo_scale": "transform gizmo: scale mode",
+        "gizmo_toggle_space": "transform space local/world",
+        "gizmo_grow": "scale transform gizmo UP",
+        "gizmo_shrink": "scale transform gizmo DOWN",
+        "duplicate_selected": "duplicate selected cube/asset",
+        "delete_selected": "delete selected filler cube/asset",
+        "toggle_select_mode": "select/edit mode",
+        "focus_selection": "fly to selection (record pose)",
+        "light_or_link": "1 topic: toggle light / 2 topics: link",
+        "open_color_popup": "color popup",
+        "open_text_popup": "text popup",
+        "apply_animated_shader": "glitch shader on selected topic",
+        "tour_child_back": "child tour back",
+        "tour_child_forward": "child tour forward",
+        "pose_prev": "previous recorded pose",
+        "pose_next": "next recorded pose",
+        "commit_text": "commit text (inside popup, Ctrl)",
+    }
+    return labels
+
+
+def controls_html() -> str:
+    """Rich-text controls sheet, generated from the live keymap so the Help
+    dialog can never drift from the actual bindings."""
+    from mindmap.app.keymap import SPEC_BINDINGS
+    labels = _action_labels()
+    seen, rows = set(), []
+    for b in SPEC_BINDINGS:
+        if b.action in seen:
+            continue
+        seen.add(b.action)
+        key = "Shift++" if b.key == "+" else ("Shift+-" if b.key == "_" else b.key)
+        rows.append(f"<tr><td><b>{key}</b></td><td>{labels.get(b.action, b.action)}</td></tr>")
+    mouse = "".join(f"<tr><td><b>{k}</b></td><td>{v}</td></tr>" for k, v in MOUSE_ROWS)
+    return (f"<table cellspacing='4'>{mouse}"
+            f"<tr><td colspan='2'><hr></td></tr>{''.join(rows)}</table>")
+
+
+def install_menus(window) -> dict:
+    """Build the window menu bar; returns {name: QAction} for the checkables."""
+    vp = window.viewport
+    bar = window.menuBar()
+    toggles: dict[str, QAction] = {}
+
+    def add(menu, text, slot=None, *, checkable=False, shortcut=None, checked=False):
+        act = QAction(text, window)
+        if checkable:
+            act.setCheckable(True)
+            act.setChecked(bool(checked))
+        if shortcut is not None:
+            act.setShortcut(QKeySequence(shortcut))
+        if slot is not None:
+            act.triggered.connect(slot)
+        menu.addAction(act)
+        return act
+
+    # ---- File: scene persistence (same actions as the header strip) ----------
+    m = bar.addMenu("&File")
+    add(m, "&Save Scene…", window.act_save, shortcut="Ctrl+S")
+    add(m, "&Load Scene…", window.act_load, shortcut="Ctrl+O")
+    m.addSeparator()
+    add(m, "Add &GLB Assets…", window.act_add_glb, shortcut="Ctrl+I")
+    m.addSeparator()
+    add(m, "E&xit", window.close, shortcut="Ctrl+Q")
+
+    # ---- Edit ------------------------------------------------------------------
+    m = bar.addMenu("&Edit")
+    add(m, "&Add Topic…", window.act_add_topic, shortcut="Ctrl+T")
+    add(m, "&Duplicate\t d", window.act_duplicate, shortcut="Ctrl+D")
+    add(m, "&Delete\t Del", window.act_delete)
+    add(m, "&Focus Selection\t f", window.act_focus, shortcut="Ctrl+F")
+    m.addSeparator()
+    add(m, "Edit &Text\t t", window.act_text)
+    add(m, "Topic &Color\t c", window.act_color)
+
+    # ---- Transform: gizmo modes + the new size shortcuts (D25) ---------------
+    m = bar.addMenu("&Transform")
+    add(m, "&Translate Gizmo\t w", lambda: window._gizmo("translate"))
+    add(m, "&Rotate Gizmo\t e", lambda: window._gizmo("rotate"))
+    add(m, "&Scale Gizmo Mode\t r", lambda: window._gizmo("scale"))
+    add(m, "Toggle Local/World Space\t q", window.act_gizmo_space)
+    m.addSeparator()
+    add(m, "Gizmo &Bigger\t +", lambda: window.act_gizmo_size(True),
+        shortcut="Ctrl++")
+    add(m, "Gizmo &Smaller\t -", lambda: window.act_gizmo_size(False),
+        shortcut="Ctrl+-")
+    add(m, "Gizmo Size &Reset", window.act_gizmo_size_reset, shortcut="Ctrl+0")
+
+    # ---- View: the transferred blue FAB-rail functions -------------------------
+    m = bar.addMenu("&View")
+    add(m, "Camera &Home", window.act_home, shortcut="Ctrl+H")
+    m.addSeparator()
+    toggles["link_helpers"] = add(m, "Show Link &Helpers", window.act_link_helpers,
+                                  checkable=True, shortcut="Ctrl+L",
+                                  checked=vp.show_link_helpers)
+    toggles["select_mode"] = add(m, "&Select / Edit Mode\t s", window.act_select_mode,
+                                 checkable=True, shortcut="Ctrl+E",
+                                 checked=vp.select_mode)
+    toggles["screen_pan"] = add(m, "&Screen-Space Panning", window.act_screen_pan,
+                                checkable=True, shortcut="Ctrl+Shift+S",
+                                checked=vp.camera.screen_space_panning)
+    toggles["shadow"] = add(m, "Shadow Toggle (&SAO)", window.act_shadow_toggle,
+                            checkable=True, shortcut="Ctrl+A",
+                            checked=vp.sao_enabled)
+
+    # ---- Help -------------------------------------------------------------------
+    m = bar.addMenu("&Help")
+    add(m, "Mouse && Shortcuts…", window.show_controls_help)
+    return toggles
+
+
+def show_controls_dialog(parent) -> None:
+    box = QMessageBox(parent)
+    box.setWindowTitle("MindMap — mouse & keyboard")
+    box.setTextFormat(Qt.RichText)
+    box.setText("<h3>Mouse</h3><p>Left-drag pans, <b>middle-drag pans up/down</b>, "
+                "right-drag orbits, wheel zooms, double-click flies.</p>"
+                "<h3>Keyboard</h3>" + controls_html())
+    box.exec()

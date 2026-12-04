@@ -1,8 +1,11 @@
-"""Parity contract constants — transcribed from docs/parity-spec.md.
+"""Scene/control tuning constants — originally transcribed from
+docs/parity-spec.md (the web-app recovery record).
 
-Every value here must match the spec. tests/unit/test_scene_controls_contract.py
-asserts them and is the executable form of the contract; do not "fix" a value
-without updating the spec + decision log (PLAN.md §12).
+HISTORY: these values used to be a hard parity contract asserted by
+tests/unit/test_scene_controls_contract.py. On 2026-12-04 the parity
+constraint between this app and the web app was lifted (PLAN.md §12 D25):
+the numbers below are the app's own defaults, free to diverge, and the test
+pins them only as regression values.
 """
 
 from __future__ import annotations
@@ -21,16 +24,17 @@ class CameraSpec:
 
 @dataclass(frozen=True)
 class ControlsSpec:
-    """OrbitControls clone — spec §4.2. Button codes: 0=ROTATE 1=DOLLY 2=PAN."""
+    """OrbitControls defaults — spec §4.2. Button codes: 0=ROTATE 1=DOLLY 2=PAN."""
     enable_damping: bool = True
     damping_factor: float = 0.05
-    screen_space_panning: bool = False          # default OFF (FAB toggles)
+    screen_space_panning: bool = False          # default OFF (View menu toggles)
     min_distance: float = 100.0
     max_distance: float = 800.0
     max_polar_angle_deg: float = 90.0
-    mouse_left: str = "PAN"                     # swapped vs three.js default — quirk
-    mouse_middle: str = "DOLLY"
+    mouse_left: str = "PAN"
+    mouse_middle: str = "PAN_VERTICAL"          # app change (D25): mid-drag pans up/down
     mouse_right: str = "ROTATE"
+    wheel: str = "DOLLY"
     touch_one: str = "PAN"
     touch_two: str = "DOLLY_ROTATE"
 
