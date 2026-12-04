@@ -58,9 +58,39 @@ def test_dynamic_rebuild_defers_when_context_not_current():
 
 def test_dynamic_rebuild_runs_in_a_current_context():
     s = _Stub(current=True)
+    # give it one real link so there IS geometry to upload
+    s.links = [{"a": "x", "b": "y"}]
+    s._topic = lambda uid: {"pos": [0.0, 70.0, 0.0]}
     s._rebuild_dynamic()
     assert any(c.startswith("ctx.buffer") for c in s.log)
+    assert s._line_count and s._arrow_tris
     assert s._links_dirty is False
+
+
+def test_dynamic_rebuild_never_creates_empty_buffers():
+    """Regression (user report): deleting a linked topic pruned every link, so
+    _rebuild_dynamic hit `ctx.buffer(b"")` — moderngl rejects a zero-byte buffer
+    and it crashed paintGL. With no links there is no geometry, so NOTHING may be
+    uploaded and the counts must be 0 (render then skips via _paint_link_overlay)."""
+    class _StrictCtx:
+        def __init__(self):
+            self.buffers = []
+        def buffer(self, data, *a, **k):
+            if not data:
+                raise ValueError("the buffer cannot be empty")   # moderngl rule
+            self.buffers.append(bytes(data))
+            return _Rec([], "buffer")
+        def simple_vertex_array(self, *a, **k):
+            return _Rec([], "vao")
+
+    s = _Stub(current=True)
+    s.ctx = _StrictCtx()
+    s.links = []                          # zero links (all pruned)
+    s._topic = lambda uid: None
+    s._rebuild_dynamic()                  # must NOT raise
+    assert s.ctx.buffers == []            # no empty buffer requested
+    assert s._line_count == 0 and s._arrow_tris == 0
+    assert "lines_vao" not in s._geo and "arrows_vao" not in s._geo
 
 
 def test_filler_rebuild_defers_too():

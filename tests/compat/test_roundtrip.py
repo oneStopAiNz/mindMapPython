@@ -89,6 +89,29 @@ def test_hex_roundtrip():
                [0.2, 0.4, 0.6], tol=1 / 255 + 1e-9)
 
 
+def test_topic_text_transform_is_additive_and_lossless():
+    """The T-popup baked absolute (size/offset/rotation) rides inside textMesh:
+    web top-level topic keys stay exact, our decode/encode round-trips it, and the
+    web loader ignores the extra fields."""
+    d = json.loads(corpus_files()[0].read_text(encoding="utf-8"))
+    st = decode_scene(d)
+    st["topics"][0]["text_size"] = 2.5
+    st["topics"][0]["text_offset"] = [10.0, -20.0, 5.0]
+    st["topics"][0]["text_rotation"] = [0.0, 0.7, 0.0]
+    enc = encode_scene(st)
+    t0 = enc["topics"][0]
+    # top-level topic key order is the frozen web contract:
+    assert list(t0) == ["posList", "colorList", "scaleList", "message", "addLight",
+                        "textMesh", "light", "topicBox", "links", "uid"]
+    assert t0["textMesh"]["size"] == 2.5               # additive inner fields only
+    assert t0["textMesh"]["offset"] == {"x": 10.0, "y": -20.0, "z": 5.0}
+    assert t0["textMesh"]["rotation"] == {"x": 0.0, "y": 0.7, "z": 0.0}
+    back = decode_scene(enc)["topics"][0]
+    assert back["text_size"] == pytest.approx(2.5)
+    assert back["text_offset"] == pytest.approx([10.0, -20.0, 5.0])
+    assert back["text_rotation"] == pytest.approx([0.0, 0.7, 0.0])
+
+
 def test_assets_key_additive_only():
     d = json.loads(corpus_files()[0].read_text(encoding="utf-8"))
     st = decode_scene(d)

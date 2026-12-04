@@ -8,6 +8,7 @@ there; keeping the subsystem here respects the 500-line module limit.
 
 from __future__ import annotations
 
+import uuid
 from pathlib import Path
 
 import moderngl
@@ -16,6 +17,7 @@ import numpy as np
 from mindmap.assets.culler import aabb_visible, bounds_from_parts, frustum_planes
 from mindmap.assets.glb import AssetError, load_payload
 from mindmap.assets.manifest import normalize as normalize_assets
+from mindmap.entities import AssetEntity
 from mindmap.render.matrix import mb, trs
 
 
@@ -23,21 +25,28 @@ class AssetMixin:
     """Viewport asset pipeline; needs self.asset_* attrs + self.p_tex/_asset_gpu."""
 
     # ------------------------------------------------------------------ GLB assets
+    def _new_asset_node(self, entry) -> AssetEntity:
+        """Build a live asset node from a normalized manifest entry. Text /
+        light / colour annotations ride along (normalize() supplied defaults)."""
+        import copy
+        node = AssetEntity(entry)
+        node["transform"] = copy.deepcopy(entry["transform"])  # pump lifts seat y;
+        node["state"] = "pending"                              # keep manifest pristine
+        node["sha"] = None
+        node["center"] = None
+        node["half"] = None
+        node["uid"] = str(uuid.uuid4())    # text-mesh cache key (runtime-only)
+        return node
+
     def set_assets(self, entries):
         """Replace the asset manifest (normalized); queues payload loads."""
-        import copy
         self.asset_manifest = normalize_assets(entries)
         self.asset_nodes = []
         self._asset_queue = []
         self.asset_stats["healed"] = []
         seen_files = set()
         for e in self.asset_manifest:
-            node = dict(e)
-            node["transform"] = copy.deepcopy(e["transform"])  # pump lifts seat y;
-            node["state"] = "pending"                          # keep manifest pristine
-            node["sha"] = None
-            node["center"] = None
-            node["half"] = None
+            node = self._new_asset_node(e)
             self.asset_nodes.append(node)
             if e["file"] not in seen_files:
                 seen_files.add(e["file"])
@@ -56,19 +65,43 @@ class AssetMixin:
         """User-facing import (ADD GLB button / drag-drop). Returns node count.
 
         Placed in a row starting at the insertion marker (x,z), seated on the
-        ground by the loader pump; manifest-friendly absolute paths."""
+        ground by the loader pump; manifest-friendly absolute paths.
+
+        Appends to the live scene instead of rebuilding from the manifest: a
+        previously added asset the user moved with the gizmo keeps its current
+        transform, and already-ready nodes are neither re-queued nor re-seated.
+        (The old full-rebuild path read a stale manifest and silently reverted
+        those edits, and re-seating the existing nodes made them jump.)"""
         ox, oz = origin if origin is not None else (self.axis_marker[0], self.axis_marker[1])
-        base = list(self.asset_manifest)
-        new = []
+        if self.asset_nodes:
+            # fold any gizmo edits into the manifest (its only in-memory readers
+            # are here and the CLI --assets path, which run before any drag)
+            self.asset_manifest = self.nodes_to_manifest()
+        queued = set(self._asset_queue)
         for i, f in enumerate(files):
-            new.append({
+            entry = normalize_assets([{
                 "file": str(f).replace("\\", "/"),
                 "name": Path(f).stem,
                 "transform": {"position": [float(ox) + i * spacing, 0.0, float(oz)],
                               "rotation": [0.0, 0.0, 0.0], "scale": [scale] * 3},
                 "visible": True, "cullable": True,
-            })
-        return self.set_assets(base + new)
+            }])[0]
+            node = self._new_asset_node(entry)
+            self.asset_nodes.append(node)
+            self.asset_manifest.append(entry)
+            if entry["file"] in self._asset_files:
+                # payload already parsed this session (a re-add, or a file the
+                # boot scene / --assets preloaded): reuse the cached sha and mark
+                # THIS node ready now. Skipping this strands it in "pending" —
+                # never queued, never pumped, so the asset never draws (the bug
+                # where a freshly added GLB is invisible).
+                self._asset_mark_ready(node, self._asset_files[entry["file"]])
+            elif entry["file"] not in queued:
+                self._asset_queue.append(entry["file"])
+                queued.add(entry["file"])
+        self.asset_stats["pending"] = len(self._asset_queue)
+        self.update()
+        return len(self.asset_nodes)
 
     def _asset_pump(self, budget=2):
         """Drain up to `budget` file loads per frame (keeps UI interactive)."""
@@ -168,8 +201,54 @@ class AssetMixin:
                         "transform": {"position": [float(v) for v in tr["position"]],
                                       "rotation": [float(v) for v in tr["rotation"]],
                                       "scale": [float(v) for v in tr["scale"]]},
-                        "visible": bool(x["visible"]), "cullable": bool(x["cullable"])})
+                        "visible": bool(x["visible"]), "cullable": bool(x["cullable"]),
+                        # Phase 13: text + light + colour ride along (web ignores
+                        # the whole assets list, so this stays additive-only)
+                        "message": x.get("message", ""),
+                        "has_light": bool(x.get("has_light", False)),
+                        "light_off": bool(x.get("light_off", False)),
+                        "brightness": float(x.get("brightness", 1.0)),
+                        "text_size": float(x.get("text_size", 1.0)),
+                        "text_offset": [float(v) for v in (x.get("text_offset") or (0.0, 0.0, 0.0))],
+                        "text_rotation": [float(v) for v in (x.get("text_rotation") or (0.0, 0.0, 0.0))],
+                        "color": [float(v) for v in x.get("color", (1.0, 1.0, 1.0))],
+                        "overrides": dict(x.get("overrides") or {})})
         return out
+
+    # ------------------------------------------------- Phase 13 text / light / tint
+    def annotate_asset(self, node, *, message=None, has_light=None, light=None,
+                       color=None, brightness=None, text_size=None, text_offset=None,
+                       text_rotation=None):
+        """Apply the import-dialog / popup edits to one asset entity. Only the
+        supplied keys change, so callers pass what the dialog collected. Light /
+        text colour edits are expressed through ``color`` (base) + the caller's
+        own overrides via set_color. ``text_size`` / ``text_offset`` / ``text_rotation``
+        are the T-popup label transform (baked absolute), shared with topics through
+        ``SceneEntity``."""
+        ent = AssetEntity.of(node)
+        if message is not None:
+            ent.set_message(message)
+        if has_light is not None:
+            ent["has_light"] = bool(has_light)
+            ent["light_off"] = False if has_light else ent.get("light_off", False)
+        if light is not None:
+            ent.set_light(light)
+        if color is not None:
+            ent.set_color("box", color)
+        if brightness is not None:
+            ent.set_brightness(brightness)
+        if text_size is not None:
+            ent.set_text_size(text_size)
+        if text_offset is not None:
+            ent.set_text_offset(text_offset)
+        if text_rotation is not None:
+            ent.set_text_rotation(text_rotation)
+        self.asset_manifest = self.nodes_to_manifest()
+        self.update()
+        return ent
+
+    def _asset_effective_tint(self, node) -> tuple:
+        return AssetEntity.of(node).part_tint()
 
     def _asset_alloc(self, key, part):
         ctx = self.ctx
@@ -222,11 +301,14 @@ class AssetMixin:
                     rotation_euler=node["transform"]["rotation"],
                     scale=node["transform"]["scale"])
             self.p_tex["u_model"].write(mb(M))
+            tint = self._asset_effective_tint(node)     # Box colour x brightness
             for pi, part in enumerate(payload["parts"]):
                 rec = self._asset_gpu.touch(f"{node['sha']}:{pi}", part, self._frame_no)
                 if rec is None:
                     continue
-                self.p_tex["u_color"].value = tuple(float(c) for c in part["color"][:3])
+                pc = part["color"]
+                self.p_tex["u_color"].value = tuple(
+                    float(pc[i]) * tint[i] for i in range(3))
                 if rec["tex"] is not None:
                     self.p_tex["uUseTex"].value = 1
                     rec["tex"].use(0)

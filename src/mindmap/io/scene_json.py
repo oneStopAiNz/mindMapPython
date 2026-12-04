@@ -14,6 +14,10 @@ Verified against the real corpus (tests/compat/corpus):
   * *HexColorOverride always present; override wins over colorList on load.
   * links serialized only on the START topic: {parent, child, helperPosition}.
   * Additive-only extension: "assets": [...] (ignored by the web loader).
+  * Additive-only extension: textMesh.size / textMesh.offset / textMesh.rotation
+    carry the app's T-popup baked absolute label transform (1.0 / [0,0,0] /
+    [0,0,0] = auto). The web reads only textMesh.position and ignores the rest;
+    every kind (topic + asset) shares them through SceneEntity.
 """
 
 from __future__ import annotations
@@ -153,6 +157,12 @@ def decode_scene(d: dict) -> dict:
                           ("boxHexColorOverride", "textHexColorOverride",
                            "lightHexColorOverride")},
             "text_position": _uv3((t.get("textMesh") or {}).get("position")),
+            # additive: the app's T-popup font-size factor (web ignores it)
+            "text_size": float((t.get("textMesh") or {}).get("size", 1.0)),
+            # additive: the app's T-popup world nudge (x, y, z), web ignores it
+            "text_offset": _uv3((t.get("textMesh") or {}).get("offset")),
+            # additive: the app's T-popup local spin (euler x, y, z radians)
+            "text_rotation": _uv3((t.get("textMesh") or {}).get("rotation")),
         })
         for l in t.get("links", []) or []:
             out["links"].append({"parent": l.get("parent"), "child": l.get("child"),
@@ -208,7 +218,10 @@ def encode_scene(state: dict) -> dict:
             "scaleList": [float(v) for v in t["scale"]],
             "message": t.get("message", ""),
             "addLight": not t.get("light_off", False),
-            "textMesh": {"position": _v(tpos)},
+            "textMesh": {"position": _v(tpos),
+                         "size": float(t.get("text_size", 1.0)),
+                         "offset": _v(t.get("text_offset") or (0.0, 0.0, 0.0)),
+                         "rotation": _v(t.get("text_rotation") or (0.0, 0.0, 0.0))},
             "light": {"intensity": float(t.get("light_intensity", 10.0)),
                       "enabled": bool(t.get("light_off", False))},  # raw inverted
             "topicBox": {

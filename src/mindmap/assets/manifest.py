@@ -33,6 +33,25 @@ def _xyz(v, default=(0.0, 0.0, 0.0)):
     return [float(x) for x in (v if v is not None else default)]
 
 
+def _annotation(e: dict) -> dict:
+    """Text / light / colour phase-13 fields an asset may carry. Missing keys
+    fall back to 'off' defaults so old saves and foreign manifests stay valid."""
+    color = e.get("color")
+    if color is None:
+        color = [1.0, 1.0, 1.0]
+    return {
+        "message": str(e.get("message") or ""),
+        "has_light": bool(e.get("has_light", False)),
+        "light_off": bool(e.get("light_off", False)),
+        "brightness": float(e.get("brightness", 1.0)),
+        "text_size": float(e.get("text_size", 1.0)),
+        "text_offset": [float(v) for v in _xyz(e.get("text_offset"), (0.0, 0.0, 0.0))],
+        "text_rotation": [float(v) for v in _xyz(e.get("text_rotation"), (0.0, 0.0, 0.0))],
+        "color": [float(v) for v in _xyz(color, (1.0, 1.0, 1.0))],
+        "overrides": dict(e.get("overrides") or {}),
+    }
+
+
 def normalize(entries) -> list:
     """Tolerant read of (possibly web/foreign) manifest entries."""
     out = []
@@ -51,5 +70,6 @@ def normalize(entries) -> list:
                           "scale": [float(s) for s in scale]},
             "visible": bool(e.get("visible", True)),
             "cullable": bool(e.get("cullable", True)),
+            **_annotation(e),
         })
     return out

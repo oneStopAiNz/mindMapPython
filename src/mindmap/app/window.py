@@ -22,10 +22,12 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from mindmap.app.dialogs import AddTopicDialog, ColorPanel, TextPanel
+from mindmap.app.dialogs import (AddTopicDialog, AssetImportDialog, ColorPanel,
+                                 TextPanel)
 from mindmap.app.keymap import Keymap
 from mindmap.app.menubar import install_menus, show_controls_dialog
 from mindmap.app.slides import PanelSlider
+from mindmap.app.text_popup import TextPopupMixin
 from mindmap.app.viewport import Viewport
 from mindmap.io.scene_json import (COLOR_KINDS, as_rgb01, component_colors,
                                    rgb01_to_hex, set_component_color)
@@ -46,7 +48,7 @@ QStatusBar { background: #1e1e1e; color: #9ab; }
 """
 
 
-class MainWindow(QMainWindow):
+class MainWindow(QMainWindow, TextPopupMixin):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("MindMap Example")
@@ -92,12 +94,14 @@ class MainWindow(QMainWindow):
         self.color_panel.resize(210, 330)
         self.color_panel.move(-240, 66)
         self.color_panel.hide()
-        self.text_panel = TextPanel(self.on_text_commit, parent=self.viewport)
-        self.text_panel.resize(320, 220)
+        self.text_panel = TextPanel(self.on_text_commit, self.on_text_change,
+                                     self.on_text_apply, parent=self.viewport)
+        self.text_panel.resize(320, 620)
         self.text_panel.move(-360, 93)
         self.text_panel.hide()
         self._popup_open = False
         self._color_backup = None            # (base colour, overrides) for Cancel
+        self._text_backup = None             # absolute label transform for Esc-revert
         self._slider = PanelSlider()
         self._slide_timer = QTimer(self)
         self._slide_timer.timeout.connect(self._slide_step)
@@ -290,10 +294,12 @@ class MainWindow(QMainWindow):
         res = self.viewport.delete_selected()
         if res and res[0] == "asset":
             self.set_status(f"removed asset '{res[1]}'")
+        elif res and res[0] == "topic":
+            self.set_status(f"deleted topic {res[1]}")
         elif res:
             self.set_status(f"deleted filler cube c{res[0]}#{res[1]}")
         else:
-            self.set_status("Delete affects filler cubes/assets only (topics persist)")
+            self.set_status("nothing selected to delete")
 
     def act_focus(self):
         target = self.viewport.focus_selection()
@@ -310,8 +316,24 @@ class MainWindow(QMainWindow):
         if not files:
             return
         self._last_asset_dir = str(Path(files[0]).parent)
-        n = self.viewport.add_asset_paths(files)
+        n = self._prompt_asset_import(files)
         self._post_asset_status(f"{n} asset nodes queued")
+
+    def _prompt_asset_import(self, files):
+        """Add each dropped/picked GLB, then ask per file whether to attach a
+        light + text label + brightness (Phase 13). Cancelling a prompt keeps the
+        node at its defaults (no light, no text), so import never blocks."""
+        vp = self.viewport
+        before = len(vp.asset_nodes)
+        total = vp.add_asset_paths(files)
+        for node, f in zip(vp.asset_nodes[before:], files):
+            dlg = AssetImportDialog(self, name=Path(f).stem)
+            if dlg.exec() == AssetImportDialog.Accepted:
+                v = dlg.values()
+                vp.annotate_asset(node, message=v["message"],
+                                  has_light=v["has_light"],
+                                  brightness=v["brightness"])
+        return total
 
     def _post_asset_status(self, prefix: str):
         r = self.viewport.asset_report()
@@ -334,12 +356,29 @@ class MainWindow(QMainWindow):
         if not files:
             return
         e.acceptProposedAction()
-        n = self.viewport.add_asset_paths(files)
+        n = self._prompt_asset_import(files)
         self._post_asset_status(f"{n} asset nodes queued via drop")
 
     # ---------------------------------------------------------------- popups
+    def _color_target(self):
+        """The dict whose Light/Text/Box colours the popup edits — a topic OR, in
+        Phase 13, a GLB asset. Returns the STORED object (never a copy) so edits
+        persist into save_state()."""
+        vp = self.viewport
+        sel = vp._sel
+        if sel.get("kind") == "asset" and sel.get("obj") is not None:
+            return sel["obj"]
+        return vp._topic(vp.selected_uid)
+
+    def _color_target_message(self):
+        sel = self.viewport._sel
+        obj = sel.get("obj")
+        if sel.get("kind") in ("topic", "asset") and obj is not None:
+            return obj.get("message", "") or ""
+        return ""
+
     def act_color(self):
-        t = self.viewport._topic(self.viewport.selected_uid)
+        t = self._color_target()
         if not t:
             return
         # Cancel restores exactly this state (spec §3.5), so snapshot before the
@@ -359,15 +398,17 @@ class MainWindow(QMainWindow):
 
     def on_color_change(self, kind, color):
         """Live material preview while picking (web handleColor(hex, which))."""
-        t = self.viewport._topic(self.viewport.selected_uid)
+        t = self._color_target()
         if t is not None:
             set_component_color(t, kind, color)
             self.viewport.update()
 
     def on_color_apply(self, colors: dict):
-        t = self.viewport._topic(self.viewport.selected_uid)
+        t = self._color_target()
         if t:
             self._apply_colors(t, colors)
+            self.viewport.asset_manifest = self.viewport.nodes_to_manifest() \
+                if self.viewport._sel.get("kind") == "asset" else self.viewport.asset_manifest
             self.viewport.update()      # colours are per-frame uniforms: no
                                         # geometry rebuild (see D24 guard there)
         self._close_popups()
@@ -376,49 +417,14 @@ class MainWindow(QMainWindow):
                 f"{k}={rgb01_to_hex(as_rgb01(colors[k]))}" for k in COLOR_KINDS
                 if k in colors) + " (overrides recorded in save)")
         else:
-            self.set_status("no topic selected — colors not applied")
+            self.set_status("nothing selected — colors not applied")
 
     def on_color_cancel(self):
-        t = self.viewport._topic(self.viewport.selected_uid)
+        t = self._color_target()
         if t is not None and self._color_backup is not None:
             t["color"], t["overrides"] = self._color_backup[0], self._color_backup[1]
         self._close_popups()
         self.set_status("color changes reverted")
-
-    def act_text(self):
-        self._popup_open = True
-        self.keymap.state["show_text_popup"] = True
-        self._slide(self.text_panel, 336, 93)   # show-then-focus: begin() on a
-        self.text_panel.begin()                 # hidden widget loses the caret
-
-    def on_text_commit(self, value):
-        if value is None:  # Esc dev-affordance: close without changes
-            self._close_popups()
-            return
-        sel = self.viewport._sel
-        if sel["kind"] == "topic" and sel["obj"] is not None:
-            self.viewport.set_message(sel["uid"], value)   # editText path (rebuilds 3D text)
-            self.set_status(f"text edited on {sel['uid']}: {value[:24]}")
-        elif sel["obj"] is not None:
-            # addTopicByKeyboard (spec §7.8): deleteSelected() first — which in
-            # the web removes ONLY a selected filler cube — then spawn a topic
-            # with a random color at that cube's position + 20y.
-            prev = dict(sel["obj"])
-            self.viewport.delete_selected()               # no-op unless filler
-            import random
-            rgb = (random.random(), random.random(), random.random())
-            nt = self.viewport.add_topic(value, rgb, True)
-            oy = prev.get("_box_y", 0.0)
-            nt["pos"] = [prev["pos"][0], prev["pos"][1] + oy + 20.0, prev["pos"][2]]
-            self.viewport._rebuild_dynamic()
-            self.viewport.update()
-            self.set_status(f"created topic {nt['uid']} at removed cube (§7.8)")
-        else:
-            import random
-            rgb = (random.random(), random.random(), random.random())
-            nt = self.viewport.add_topic(value, rgb, True)
-            self.set_status(f"created topic {nt['uid']} (nothing was selected)")
-        self._close_popups()
 
     def _close_popups(self):
         self._popup_open = False

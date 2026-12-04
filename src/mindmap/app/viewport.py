@@ -45,6 +45,7 @@ from mindmap.app.viewport_paint import PaintMixin
 from mindmap.app.viewport_pick import PickMixin
 from mindmap.app.viewport_postfx import PostFxMixin
 from mindmap.assets.gpu_cache import GpuCache
+from mindmap.entities import TopicEntity
 from mindmap.render.camera import OrbitCamera
 from mindmap.render.gizmo import Gizmo
 from mindmap.render.procedural import arrow as _arrow, box_edges as _box_edges
@@ -76,7 +77,7 @@ class Viewport(AssetMixin, PostFxMixin, PaintMixin, PickMixin,
         self.ctx: moderngl.Context | None = None
         self.camera = OrbitCamera()
         self.tweens = TweenSystem()
-        self.topics = boot_topics()
+        self.topics = [TopicEntity(t) for t in boot_topics()]
         self.links = boot_links()
         self.fillers = boot_fillers()
         self._filler_gpu = {}

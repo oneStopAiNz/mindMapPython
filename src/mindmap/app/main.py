@@ -121,6 +121,11 @@ def gui(scene: str | None = None, screenshot: str | None = None,
     addglb = os.environ.get("MINDMAP_ADDGLB")      # ';'-separated paths (CI for the ADD GLB button)
     if addglb:
         win.viewport.add_asset_paths([f for f in addglb.split(";") if f.strip()])
+    label = os.environ.get("MINDMAP_ASSET_LABEL")   # Phase 13 CI: attach text + light
+    if label:                                       #   to the most recently added asset
+        vp = win.viewport
+        if vp.asset_nodes:
+            vp.annotate_asset(vp.asset_nodes[-1], message=label, has_light=True)
     sel_asset = os.environ.get("MINDMAP_SELECTASSET")
     if sel_asset:                                   # deterministic asset selection for CI
         from PySide6.QtCore import QTimer as _QTT

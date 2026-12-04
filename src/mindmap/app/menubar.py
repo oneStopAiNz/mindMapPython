@@ -40,7 +40,7 @@ def _action_labels() -> dict:
         "gizmo_grow": "scale transform gizmo UP",
         "gizmo_shrink": "scale transform gizmo DOWN",
         "duplicate_selected": "duplicate selected cube/asset",
-        "delete_selected": "delete selected filler cube/asset",
+        "delete_selected": "delete selected topic / asset / filler cube",
         "toggle_select_mode": "select/edit mode",
         "focus_selection": "fly to selection (record pose)",
         "light_or_link": "1 topic: toggle light / 2 topics: link",

@@ -171,6 +171,65 @@ def test_add_asset_paths_row_and_pristine_manifest(qapp):
     assert abs(vp.asset_nodes[0]["transform"]["position"][1] - lifted) < 1e-6
 
 
+@pytest.mark.skipif(len(ASSETS) < 2, reason="need two sample glbs")
+def test_add_asset_paths_preserves_moved_asset(qapp):
+    """Regression: dropping a 2nd GLB must NOT revert a previously added asset
+    that the user had moved with the gizmo (the old rebuild-from-stale-manifest
+    path reset it to its original transform and re-seated every node)."""
+    from mindmap.app.viewport import Viewport
+    vp = Viewport()
+    vp.axis_marker = [0.0, 0.0]
+    vp.add_asset_paths([str(ASSETS[0])])
+    vp._asset_pump(budget=100)
+    assert vp.asset_nodes[0]["state"] == "ready"
+    # simulate a gizmo translate/rotate/scale drag (TransformAdapter writes the
+    # node's transform, then mouseMoveEvent calls _asset_recompute)
+    moved = vp.asset_nodes[0]
+    moved["transform"]["position"] = [1234.0, 56.0, -78.0]
+    moved["transform"]["rotation"] = [0.0, 1.5, 0.0]
+    vp._asset_recompute(moved)
+    # now drop a second, different asset
+    n = vp.add_asset_paths([str(ASSETS[1])])
+    assert n == 2
+    # the moved asset keeps its edited transform (no revert) and stays ready
+    assert vp.asset_nodes[0] is moved
+    assert vp.asset_nodes[0]["transform"]["position"] == [1234.0, 56.0, -78.0]
+    assert vp.asset_nodes[0]["transform"]["rotation"] == [0.0, 1.5, 0.0]
+    assert vp.asset_nodes[0]["state"] == "ready"
+    # it is not re-queued (no reload flicker) and the manifest reflects the move
+    assert str(ASSETS[0]).replace("\\", "/") not in vp._asset_queue
+    assert vp.asset_manifest[0]["transform"]["position"] == [1234.0, 56.0, -78.0]
+    vp._asset_pump(budget=100)
+    assert vp.asset_nodes[0]["transform"]["position"] == [1234.0, 56.0, -78.0]
+
+
+@pytest.mark.skipif(not ASSETS, reason="no sample glbs")
+def test_readd_of_loaded_asset_becomes_ready(qapp):
+    """Regression (invisible asset): adding a GLB whose file was already parsed
+    this session (a re-add, or one preloaded by the boot scene / --assets) must
+    mark the NEW node ready from the cached payload. The old guard skipped both
+    the queue AND the ready step, leaving the node stuck in 'pending' — so it
+    never entered _paint_assets and the user could not see the model at all."""
+    from mindmap.app.viewport import Viewport
+    vp = Viewport()
+    vp.axis_marker = [0.0, 0.0]
+    vp.add_asset_paths([str(ASSETS[0])])
+    vp._asset_pump(budget=100)
+    assert vp.asset_nodes[0]["state"] == "ready"
+    fkey = str(ASSETS[0]).replace("\\", "/")
+    assert fkey in vp._asset_files                       # payload now cached
+    # add the SAME file again -> second node must NOT stay pending
+    n = vp.add_asset_paths([str(ASSETS[0])])
+    assert n == 2
+    new = vp.asset_nodes[-1]
+    assert new["state"] == "ready"                       # the actual bug fix
+    assert new["sha"] == vp._asset_files[fkey]
+    assert new["center"] is not None and new["half"] is not None
+    # every ready+visible node is now a candidate for the draw pass
+    assert len([x for x in vp.asset_nodes
+                if x["state"] == "ready" and x["visible"]]) == 2
+
+
 @pytest.mark.skipif(not ASSETS, reason="no sample glbs")
 def test_asset_report_headless(qapp):
     from mindmap.app.viewport import Viewport

@@ -14,6 +14,7 @@ import uuid
 import numpy as np
 
 from mindmap.app.bootscene import boot_fillers
+from mindmap.entities import AssetEntity, TopicEntity
 from mindmap.io.scene_json import decode_scene, encode_scene
 from mindmap.render.gizmo import TransformAdapter
 from mindmap.render.sceneops import (PoseHistory, ground_plane_hit, resolve_place,
@@ -154,9 +155,10 @@ class ActionsMixin:
         self.next_topic_idx += 1
         uid = str(uuid.uuid4())
         pos = resolve_place(list(TOPIC.default_position), self.axis_marker)
-        t = {"uid": uid, "pos": pos, "rot": [0.0, 0.0, 0.0], "_box_y": TOPIC.box_y_offset,
-             "scale": list(TOPIC.default_scale),
-             "color": [float(x) for x in color], "message": message, "light_off": not add_light}
+        t = TopicEntity(
+            uid=uid, pos=pos, rot=[0.0, 0.0, 0.0], _box_y=TOPIC.box_y_offset,
+            scale=list(TOPIC.default_scale),
+            color=[float(x) for x in color], message=message, light_off=not add_light)
         self.topics.append(t)
         self._rebuild_dynamic()
         self._set_selection("topic", t, uid, None)
@@ -194,11 +196,10 @@ class ActionsMixin:
         return f
 
     def delete_selected(self):
-        """Original design (decision D15): deleteSelected() loops ONLY
-        filler.cubesObjs — base topics are not deletable via Delete.
-        Assets (D20, new capability) are removable too. Parity with the
-        webApp is no longer an enforced contract (D25); this behaviour is
-        simply what the app currently does."""
+        """Delete the current selection. Topics (added on top of the original web
+        design, decision D15 which made topics non-deletable), GLB assets (D20)
+        and skyline filler cubes are all removable — parity with the webApp is no
+        longer an enforced contract (D25), so 'Delete' does what users expect."""
         kind = self._sel["kind"]
         if kind == "asset":
             node = self._sel["obj"]
@@ -208,6 +209,24 @@ class ActionsMixin:
             self.nodes_selected = []
             self.update()
             return ("asset", node["name"])
+        if kind == "topic":
+            uid = self._sel["uid"]
+            if uid is None:
+                return None
+            before = len(self.topics)
+            self.topics = [t for t in self.topics if t.get("uid") != uid]
+            if len(self.topics) == before:            # stale selection, nothing there
+                return None
+            # drop any links that touched this topic so arrows/edges stay valid;
+            # the label mesh is keyed off the live topic list and is freed by the
+            # next _paint_text_labels pass (no inline GL release — D24 discipline).
+            self.links = [lk for lk in self.links
+                          if lk.get("a") != uid and lk.get("b") != uid]
+            self._set_selection(None, None, None, None)
+            self.nodes_selected = []
+            self._rebuild_dynamic()
+            self.update()
+            return ("topic", uid)
         if kind != "filler":
             return None
         ci, idx = self._sel["filler"]
@@ -225,15 +244,13 @@ class ActionsMixin:
         """'d' duplicates ONLY cubes found in filler lists (original design D15:
         topics are not in cubesObjs, so d does nothing on a topic).
         Assets duplicate as a D20 extension, offset +160 x so both are visible."""
-        import copy as _copy
         kind = self._sel["kind"]
         if kind == "asset":
-            src = self._sel["obj"]
-            dup = _copy.deepcopy(src)
-            dup["state"] = "pending"
-            dup["sha"] = None
-            dup["center"] = None
-            dup["half"] = None
+            src = AssetEntity.of(self._sel["obj"])
+            # build a fresh typed node from the source's manifest entry so the
+            # duplicate gets its own uid + annotation defaults, then shift it
+            entry = self.nodes_to_manifest()[self.asset_nodes.index(self._sel["obj"])]
+            dup = self._new_asset_node(entry)
             dup["transform"]["position"][0] += 160.0
             self.asset_nodes.append(dup)
             if src["file"] in self._asset_files:
@@ -259,8 +276,8 @@ class ActionsMixin:
         return (ci, idx)
 
     def light_or_link(self) -> str:
-        """'l' arity rule (spec §4): needs topic(s) selected;
-        anything else silently does nothing."""
+        """'l' arity rule (spec §4) extended in Phase 13: two topics link; one
+        topic OR one asset toggles its point light (SceneEntity.toggle_light)."""
         ns = self.nodes_selected
         if len(ns) == 2 and ns[0][0] == "topic" and ns[1][0] == "topic":
             a, b = ns[0][1], ns[1][1]
@@ -272,11 +289,20 @@ class ActionsMixin:
                 return f"link created {a} <-> {b}"
             return "link failed: not both topics"
         if len(ns) == 1 and ns[0][0] == "topic":
-            t = self._topic(ns[0][1])
-            t["light_off"] = not t["light_off"]
+            t = TopicEntity.of(self._topic(ns[0][1]))
+            on = t.toggle_light()
             self.update()
-            return f"topic light -> {'OFF' if t['light_off'] else 'ON'} on {t['uid']}"
-        return "l: selection is not a topic (no-op)"
+            return f"topic light -> {'OFF' if not on else 'ON'} on {t['uid']}"
+        if len(ns) == 1 and ns[0][0] == "asset":
+            a = AssetEntity.of(ns[0][1])
+            had = a.may_have_light()
+            on = a.toggle_light()
+            self.asset_manifest = self.nodes_to_manifest()
+            self.update()
+            verb = ("OFF" if had and not on else
+                    "added" if not had and on else "ON")
+            return f"asset light -> {verb} on {a.get('name', 'asset')}"
+        return "l: selection is not a topic or asset (no-op)"
 
     def focus_selection(self):
         """'f': fly to bbox center of whatever is selected (topic/filler/asset),
@@ -327,7 +353,7 @@ class ActionsMixin:
         for t in st["topics"]:
             t["_box_y"] = TOPIC.box_y_offset
             t.setdefault("glitch", False)
-        self.topics = st["topics"]
+        self.topics = [TopicEntity(t) for t in st["topics"]]
         self.links = [{"a": l["parent"], "b": l["child"], "helper": l.get("helper")}
                       for l in st["links"]]
         for c in st["fillers"]:

@@ -1,5 +1,7 @@
 """Phase 3 filler tests: generation spec, JSON codec, slab raycast math,
-and the web-parity correction D15 (Delete/'d' act on filler cubes only)."""
+and the edit actions (Delete now removes topics/assets/filler cubes; 'd' duplicates
+filler cubes and assets only — the original D15 'topics are not deletable' rule was
+lifted when webApp parity stopped being an enforced contract, D25)."""
 
 import os
 
@@ -69,20 +71,35 @@ def test_slabs_parallel_outside():
     assert abs(t[0] - 49.0) < 1e-6
 
 
-# ------------------------------------------------------------------ D15 parity
+# ------------------------------------------------------------ delete / duplicate
 def _select_filler(vp, ci=0, idx=5):
     obj = vp.fillers[ci]["cubes"][idx]
     vp._set_selection("filler", obj, None, (ci, idx))
     return obj
 
 
-def test_delete_on_topic_is_noop(vp):
-    n_before = sum(len(c["cubes"]) for c in vp.fillers)
-    t = vp._topic("topic1")
-    vp._set_selection("topic", t, "topic1", None)
-    assert vp.delete_selected() is None
-    assert "topic1" in [x["uid"] for x in vp.topics]          # web: topics persist
-    assert sum(len(c["cubes"]) for c in vp.fillers) == n_before
+def test_delete_topic_removes_it_and_prunes_links(vp):
+    """D15 (topics are not deletable) was lifted: 'Delete' now removes a selected
+    topic, prunes any links that touched it, and clears the selection — just like
+    assets and filler cubes. Uses a throwaway topic + restores the shared fixture."""
+    uid = "del_me"
+    saved, saved_links = list(vp.topics), list(vp.links)
+    n_fill = sum(len(c["cubes"]) for c in vp.fillers)
+    try:
+        vp.topics.append({"uid": uid, "pos": [0, 70, 0], "rot": [0, 0, 0],
+                          "scale": [50, 100, 50], "color": (1, 1, 1), "message": "X",
+                          "light_off": False, "_box_y": -20.0})
+        vp.links.append({"a": uid, "b": "topic2"})          # link to prune
+        vp._set_selection("topic", vp._topic(uid), uid, None)
+        res = vp.delete_selected()
+        assert res == ("topic", uid)
+        assert uid not in [x["uid"] for x in vp.topics]
+        assert not any(lk.get("a") == uid or lk.get("b") == uid for lk in vp.links)
+        assert vp._sel["kind"] is None and vp.nodes_selected == []
+        assert sum(len(c["cubes"]) for c in vp.fillers) == n_fill   # fillers untouched
+        assert "topic1" in [x["uid"] for x in vp.topics]            # boot topics safe
+    finally:
+        vp.topics, vp.links = saved, saved_links
 
 
 def test_duplicate_on_topic_is_noop(vp):

@@ -10,11 +10,10 @@ radial widget draw was retired — D26.)
 
 from __future__ import annotations
 
-import math
-
 import moderngl
 import numpy as np
 
+from mindmap.entities import AssetEntity, TopicEntity
 from mindmap.io.scene_json import component_colors
 from mindmap.render.gizmo import HOVER_COLOR
 from mindmap.render.matrix import look_at, mb, perspective, trs
@@ -107,12 +106,18 @@ class PaintMixin:
             arrow_pts.append(_arrow(direction, pts[10], size=TOPIC.arrow_scale[0] * 0.9))
         self._line_count = len(line_pts)
         self._arrow_tris = sum(len(a) for a in arrow_pts)
-        flat = np.array(line_pts, "f4") if line_pts else np.zeros((0, 3), "f4")
-        self._geo["lines_vbo"] = ctx.buffer(flat.tobytes())
-        self._geo["lines_vao"] = ctx.simple_vertex_array(self.p_basic, self._geo["lines_vbo"], "in_position")
-        stacked = np.vstack(arrow_pts) if arrow_pts else np.zeros((0, 3), "f4")
-        self._geo["arrows_vbo"] = ctx.buffer(stacked.tobytes())
-        self._geo["arrows_vao"] = ctx.simple_vertex_array(self.p_basic, self._geo["arrows_vbo"], "in_position")
+        # Only build buffers/VAOs when there is data — an empty buffer is illegal
+        # in moderngl ("the buffer cannot be empty"). Deleting the last linked
+        # topic leaves zero links (deleting topic1 prunes both boot links), and
+        # the counts stay 0, so _paint_link_overlay skips rendering below.
+        if line_pts:
+            self._geo["lines_vbo"] = ctx.buffer(np.array(line_pts, "f4").tobytes())
+            self._geo["lines_vao"] = ctx.simple_vertex_array(
+                self.p_basic, self._geo["lines_vbo"], "in_position")
+        if arrow_pts:
+            self._geo["arrows_vbo"] = ctx.buffer(np.vstack(arrow_pts).tobytes())
+            self._geo["arrows_vao"] = ctx.simple_vertex_array(
+                self.p_basic, self._geo["arrows_vbo"], "in_position")
 
     # ------------------------------------------------------------------ painting
     def grab_next(self, path, on_done):
@@ -179,15 +184,19 @@ class PaintMixin:
         buf.release(); vao.release()
 
     def _paint_topic_lights(self):
-        # per-topic point lights (shared by lambert + inst programs)
+        # per-entity point lights (topics + GLB assets, Phase 13). The light
+        # position / colour math lives on SceneEntity, so both kinds contribute
+        # through the same code and a future entity kind is picked up for free.
+        # Built inline (no helper call) so the paint stub stays minimal.
         pl_pos, pl_col = [], []
-        for t in self.topics:
-            if t.get("light_off") or len(pl_pos) >= 24:
+        ents = [TopicEntity.of(t) for t in getattr(self, "topics", [])]
+        ents += [AssetEntity.of(n) for n in getattr(self, "asset_nodes", [])
+                 if n.get("state") == "ready" and n.get("visible", True)]
+        for e in ents:
+            if not e.light_on() or len(pl_pos) >= 24:
                 continue
-            pl_pos.append((t["pos"][0], t["pos"][1] + TOPIC.light_offset[1],
-                           t["pos"][2] + TOPIC.light_offset[2]))
-            pl_col.append(tuple(float(c) * TOPIC.light_intensity
-                                for c in component_colors(t)["light"]))
+            pl_pos.append(tuple(float(v) for v in e.light_position()))
+            pl_col.append(tuple(float(c) for c in e.light_color()))
         n_pl = len(pl_pos)
         while len(pl_pos) < 24:
             pl_pos.append((0.0, -9999.0, 0.0))
@@ -197,6 +206,13 @@ class PaintMixin:
             prog["uPlPos"].value = pl_pos
             prog["uPlCol"].value = pl_col
         self._pl_count, self._pl_pos, self._pl_col = n_pl, pl_pos, pl_col
+
+    def _light_entities(self):
+        """Topics first (parity order), then lit assets — one shared light pool."""
+        ents = [TopicEntity.of(t) for t in getattr(self, "topics", [])]
+        ents += [AssetEntity.of(n) for n in getattr(self, "asset_nodes", [])
+                 if n.get("state") == "ready" and n.get("visible", True)]
+        return [e for e in ents if e.light_on()]
 
     def _paint_fillers(self, mvp, cam_np):
         self.p_lambert["u_mvp"].write(mb(mvp))
@@ -281,9 +297,30 @@ class PaintMixin:
                 pass
         self._text_gc = []
 
+    def _text_entities(self):
+        """Entities that should draw a label: every topic with text, plus every
+        ready+visible asset with text. Shared via SceneEntity (Phase 13)."""
+        ents = [TopicEntity.of(t) for t in getattr(self, "topics", [])]
+        for n in getattr(self, "asset_nodes", []):
+            if n.get("state") == "ready" and n.get("visible", True):
+                ents.append(AssetEntity.of(n))
+        return [e for e in ents if e.has_text()]
+
+    def _live_text_keys(self) -> set:
+        """Text-cache keys owned by a present entity — topics and assets alike."""
+        keys = set()
+        for t in getattr(self, "topics", []):
+            if t.get("uid"):
+                keys.add(t["uid"])
+        for n in getattr(self, "asset_nodes", []):
+            if n.get("uid"):
+                keys.add(n["uid"])
+        return keys
+
     def _paint_text_labels(self, ctx, mvp, cam_np):
-        # ---- 3D text labels (Phase 4) -------------------------------------
-        for k in [k for k in self._text_cache if self._topic(k) is None]:
+        # ---- 3D text labels (Phase 4; shared by topics + assets in Phase 13) --
+        live = self._live_text_keys()
+        for k in [k for k in self._text_cache if k not in live]:
             _m0, vb, nb = self._text_cache.pop(k)
             vb.release(); nb.release()
         self._text_gc_drain()
@@ -294,11 +331,10 @@ class PaintMixin:
         self.p_text["uEm"].value = 0.55          # same emissive level as topic boxes
         self.p_text["uSpec"].value = 1.0         # bevel highlight strength
         self.p_text["uShin"].value = 42.0        # tight-ish glint along the fillet
-        for t in self.topics:
-            msg = t.get("message") or ""
-            if not msg:
-                continue
-            entry = self._text_cache.get(t["uid"])
+        for e in self._text_entities():
+            msg = e.message()
+            key = e.text_key()
+            entry = self._text_cache.get(key)
             if entry is None or entry[0] != msg:
                 if entry is not None:
                     _m0, vb, nb = entry
@@ -309,21 +345,16 @@ class PaintMixin:
                 vb = ctx.buffer(mesh["position"].tobytes())
                 nb = ctx.buffer(mesh["normal"].tobytes())
                 entry = (msg, vb, nb)
-                self._text_cache[t["uid"]] = entry
+                self._text_cache[key] = entry
             _msg, vb, nb = entry
-            sx, sy, sz = t["scale"]
-            cx, cy, cz = t["pos"][0], t["pos"][1] + TOPIC.box_y_offset + 0.16 * sy, t["pos"][2]
-            m_txt = (trs(position=(cx, cy, cz), rotation_euler=t.get("rot", (0, 0, 0)))
-                     @ trs(rotation_euler=(0.0, math.pi, 0.0))
-                     @ trs(position=(0.0, 0.0, sz / 2.0 + 1.0))
-                     @ np.diag([0.1, 0.1, 0.1, 1.0]))
-            if t.get("glitch"):
+            m_txt = e.text_transform()           # topic chain, reproduced exactly
+            if e.glitch():
                 self.p_glitch["u_model"].write(mb(m_txt))
                 tvao = ctx.vertex_array(self.p_glitch, [(vb, "3f", "in_position")])
             else:
                 self.p_text["u_model"].write(mb(m_txt))
                 self.p_text["u_color"].write(
-                    np.array(component_colors(t)["text"], "f4").tobytes())
+                    np.array(e.colors()["text"], "f4").tobytes())
                 tvao = ctx.vertex_array(self.p_text, [(vb, "3f", "in_position"),
                                                       (nb, "3f", "in_normal")])
             tvao.render(moderngl.TRIANGLES)
