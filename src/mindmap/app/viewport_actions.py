@@ -13,7 +13,7 @@ import uuid
 
 import numpy as np
 
-from mindmap.app.bootscene import boot_fillers
+from mindmap.app.bootscene import boot_fillers, boot_links, boot_topics
 from mindmap.app.history import record_edit
 from mindmap.entities import AssetEntity, TopicEntity
 from mindmap.io.scene_json import decode_scene, encode_scene
@@ -354,25 +354,40 @@ class ActionsMixin:
         }
         return encode_scene(state)
 
-    def load_state(self, d: dict) -> int:
+    def iter_load_state(self, d: dict):
+        """Staged scene apply: each next() runs one build chunk and yields
+        (fraction, label) describing it, for the floating progress wheel
+        (app/loading.py). Driving this from a timer paints the wheel between
+        chunks instead of freezing on one long synchronous call. Consuming it
+        to exhaustion leaves exactly the state load_state() produces."""
         st = decode_scene(d)
         self.camera.set_state(st["camera"]["position"], st["target"])
+        yield (0.15, "Decoding scene data")
+
         for t in st["topics"]:
             t["_box_y"] = TOPIC.box_y_offset
             t.setdefault("glitch", False)
         self.topics = [TopicEntity(t) for t in st["topics"]]
         self.links = [{"a": l["parent"], "b": l["child"], "helper": l.get("helper")}
                       for l in st["links"]]
+        yield (0.40, f"Building {len(self.topics)} topics")
+
         for c in st["fillers"]:
             for q in c["cubes"]:
                 q.setdefault("_box_y", 0.0)
         self.fillers = st["fillers"]
-        if not self.fillers or sum(len(c.get("cubes") or []) for c in self.fillers) == 0:
+        healed = not self.fillers or sum(
+            len(c.get("cubes") or []) for c in self.fillers) == 0
+        if healed:
             # D21/D22: legacy saves with absent/empty fillers (incl. clusters
             # with zero cubes) must still show a skyline.
             self.fillers = boot_fillers()
         self._filler_dirty = "all"
-        self.set_assets(st.get("assets", []))
+        yield (0.55, "Restoring skyline" if healed else "Rebuilding filler skyline")
+
+        n_assets = self.set_assets(st.get("assets", []))
+        yield (0.70, f"Queueing {n_assets} GLB assets" if n_assets else "No GLB assets")
+
         self.pose_hist = PoseHistory()
         self.tour_last = None
         self.clear_history()      # a loaded scene starts its own undo timeline
@@ -381,6 +396,8 @@ class ActionsMixin:
                      "uid": self.selected_uid,
                      "obj": self.topics[0] if self.topics else None,
                      "filler": None, "adapter": None}
+        yield (0.80, "Arming selection")
+
         # GL object churn (release + rebuild) must run with the widget context
         # current — Qt only guarantees it inside GL callbacks (D24: outside,
         # filler/link rebuilds silently produced nothing).
@@ -404,5 +421,28 @@ class ActionsMixin:
             self._links_dirty = True          # paint will rebuild once GL exists
         self.gizmo.attach(self._sel["obj"])
         self.gizmo.visible = self.select_mode and self._sel["obj"] is not None
+        self.update()
+        yield (0.92, "Scene built")
+
+    def load_state(self, d: dict) -> int:
+        """Apply a saved scene in one go (iter_load_state to exhaustion)."""
+        for _stage in self.iter_load_state(d):
+            pass
+        return len(self.topics)
+
+    def load_boot_scene(self) -> int:
+        """(Re)build the default opening map. Used as the fallback when a
+        scene given on the CLI failed to load after the boot scene was
+        skipped. Dirty flags defer all GL churn to the next paintGL (D24)."""
+        self.topics = [TopicEntity(t) for t in boot_topics()]
+        self.links = boot_links()
+        self.fillers = boot_fillers()
+        self._filler_dirty = "all"
+        self._links_dirty = True
+        self.selected_uid = self.topics[0]["uid"]
+        self._sel = {"kind": "topic", "uid": self.selected_uid,
+                     "obj": self.topics[0], "filler": None, "adapter": None}
+        self.gizmo.attach(self.topics[0])
+        self.gizmo.visible = self.select_mode
         self.update()
         return len(self.topics)

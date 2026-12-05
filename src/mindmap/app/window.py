@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 from mindmap.app.dialogs import (AddTopicDialog, AssetImportDialog, ColorPanel,
                                  TextPanel)
 from mindmap.app.keymap import Keymap
+from mindmap.app.loading import ProgressOverlay, SceneOpenMixin
 from mindmap.app.menubar import install_menus, show_controls_dialog
 from mindmap.app.slides import PanelSlider
 from mindmap.app.text_popup import TextPopupMixin
@@ -48,8 +49,11 @@ QStatusBar { background: #1e1e1e; color: #9ab; }
 """
 
 
-class MainWindow(QMainWindow, TextPopupMixin):
-    def __init__(self):
+class MainWindow(QMainWindow, SceneOpenMixin, TextPopupMixin):
+    def __init__(self, boot_scene=True):
+        """boot_scene=False: start empty (CLI scene-file mode, main.py) — the
+        default map is never built, and open_scene() streams into the
+        floating progress wheel instead."""
         super().__init__()
         self.setWindowTitle("MindMap Example")
         self.resize(1280, 760)
@@ -85,7 +89,7 @@ class MainWindow(QMainWindow, TextPopupMixin):
         vbox.addWidget(header)
 
         # ---- viewport (menu bar carries what the web FAB rail used to) --------
-        self.viewport = Viewport(on_status=self.set_status)
+        self.viewport = Viewport(on_status=self.set_status, boot_scene=boot_scene)
         vbox.addWidget(self.viewport, 1)
 
         # ---- overlay panels (sliding, like web popups) ------------------------
@@ -106,6 +110,10 @@ class MainWindow(QMainWindow, TextPopupMixin):
         self._slider = PanelSlider()
         self._slide_timer = QTimer(self)
         self._slide_timer.timeout.connect(self._slide_step)
+
+        # ---- floating scene-progress wheel (above the sliding panels) ---------
+        self.loading = ProgressOverlay(self.viewport)
+        self._load_flow = None
 
         self.statusBar().showMessage("Ready — click a topic, then W/E/R to move it")
 
@@ -310,22 +318,12 @@ class MainWindow(QMainWindow, TextPopupMixin):
         path, _ = QFileDialog.getOpenFileName(self, "Load scene", str(Path(__file__).resolve().parents[3] / "tests" / "compat" / "corpus"), "JSON (*.json)")
         if not path:
             return
-        try:
-            d = json.loads(Path(path).read_text(encoding="utf-8"))
-        except Exception as ex:
-            self.set_status(f"load failed: {ex}")
-            return
         # a load rewrites the whole scene: any open popup edit loses its
         # meaning, so drop its undo scope (and the panels) before restoring.
         self._close_edit(False)
         if self._popup_open:
             self._close_popups()      # slides panels out + clears keymap state
-        n = self.viewport.load_state(d)
-        healed = len(self.viewport.asset_stats.get("healed", []))
-        msg = f"loaded {n} topics from {Path(path).name}"
-        if healed:
-            msg += f" — auto-healed {healed} legacy asset lift(s)"
-        self.set_status(msg)
+        self.open_scene(path)
 
     def act_link_helpers(self):
         on = self.viewport.toggle_link_helpers()

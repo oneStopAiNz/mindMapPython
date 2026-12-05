@@ -5,6 +5,10 @@
 --check       headless self-test (deps, bundled assets, contract values)
 --screenshot  boot the GUI, capture the viewport after the first frames, quit
               (CI smoke for the Qt<->moderngl bridge; needs a GL-capable session)
+
+When scene.json is given, the default boot map (topics + skyline fillers) is
+never built; the file streams in through the floating progress wheel
+(app/loading.py) instead. A failed load falls back to the default map.
 """
 
 from __future__ import annotations
@@ -68,17 +72,23 @@ def gui(scene: str | None = None, screenshot: str | None = None,
     app = QApplication(sys.argv[:1])
     from mindmap.app.window import MainWindow
 
-    win = MainWindow()
+    # A scene file on the CLI replaces the whole default map, so don't build
+    # it at all: boot_scene=False skips the 4 topics + 1500 filler cubes and
+    # open_scene() streams straight into the floating progress wheel.
+    win = MainWindow(boot_scene=scene is None)
     win.show()
 
     if scene:
-        import json
-        try:
-            d = json.loads(Path(scene).read_text(encoding="utf-8"))
-            n = win.viewport.load_state(d)
-            win.set_status(f"loaded {n} topics from {scene}")
-        except Exception as ex:  # non-fatal; stay open
-            win.set_status(f"scene load failed: {ex}")
+        import os
+        def _boot_fallback():
+            if not win.viewport.topics:
+                win.viewport.load_boot_scene()
+        # CI modes (screenshot/perf/assets, MINDMAP_* env hooks) expect the
+        # scene fully applied the moment gui() continues, and grab frames that
+        # must not carry the overlay — those load synchronously.
+        staged = not (screenshot or perf or assets
+                      or any(k.startswith("MINDMAP_") for k in os.environ))
+        win.open_scene(scene, staged=staged, on_error=_boot_fallback)
 
     if assets:
         from mindmap.assets.manifest import default_layout, normalize, scan

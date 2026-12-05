@@ -1,0 +1,54 @@
+group,metric,cycle,value,unit,notes
+meta,timestamp,,2026-12-05T13:11:16+1300,,
+meta,python,,3.12.10,,
+meta,qt,,6.12.1,,windows
+meta,renderer,,NVIDIA GeForce RTX 2060/PCIe/SSE2,,moderngl
+meta,assets_dir,,C:\Users\User\mindMapPython\assets,,
+meta,glb_files,,4,count,
+meta,per_glb,,500,instances,
+meta,asset_nodes,,2000,nodes,
+meta,cycles,,3,,
+meta,fps_frames,,240,,
+build,set_assets_ms,,36.2,ms,2000 manifest entries queued
+build,build_ready_ms,,1466.0,ms,stream complete
+build,fps_streaming,,0.85,fps,"2 frames during stream, p95 1183.36ms"
+build,quarantined,,0,count,
+build,cam_framing,,grid-edge,,saved pose -> reused by load cycles + FPS run
+save,encode_ms,1,35.6,ms,
+save,json_ms,1,88.7,ms,
+save,write_ms,1,5.8,ms,
+save,save_total_ms,1,130.9,ms,2.96 MB
+save,encode_ms,2,7.7,ms,
+save,json_ms,2,90.0,ms,
+save,write_ms,2,5.9,ms,
+save,save_total_ms,2,104.4,ms,2.96 MB
+save,encode_ms,3,7.7,ms,
+save,json_ms,3,90.7,ms,
+save,write_ms,3,6.2,ms,
+save,save_total_ms,3,105.5,ms,2.96 MB
+load,read_ms,1,11.1,ms,warm caches
+load,json_ms,1,18.5,ms,
+load,apply_ms,1,87.1,ms,4 topics re-armed
+load,restream_ms,1,325.0,ms,all asset nodes resolved
+load,read_ms,2,5.1,ms,warm caches
+load,json_ms,2,21.1,ms,
+load,apply_ms,2,91.4,ms,4 topics re-armed
+load,restream_ms,2,285.5,ms,all asset nodes resolved
+load,read_ms,3,5.4,ms,COLD caches purged
+load,json_ms,3,20.0,ms,
+load,apply_ms,3,125.1,ms,4 topics re-armed
+load,restream_ms,3,656.7,ms,all asset nodes resolved
+fps,fps_avg,,49.14,fps,"210 frames, first 25% warm-up excluded"
+fps,frame_ms_p50,,19.95,ms,
+fps,frame_ms_p95,,25.21,ms,
+fps,frame_ms_max,,26.15,ms,
+fps,frame_ms_avg_paint,,8.241,ms,in-paint cost only (on_perf)
+fps,scene_drawn_parts,,12,count,
+fps,scene_culled_nodes,,1988,count,
+fps,scene_pending,,0,count,
+fps,scene_loaded,,8,count,
+fps,scene_quarantined,,0,count,
+fps,gpu_resident_bytes,,38659592,,
+fps,gpu_keys,,4,,
+fps,gpu_uploads,,8,,
+fps,gpu_evictions,,0,,

@@ -68,7 +68,12 @@ __all__ = [
 
 class Viewport(AssetMixin, PostFxMixin, PaintMixin, PickMixin,
                ActionsMixin, HistoryMixin, QOpenGLWidget):
-    def __init__(self, on_status=None, parent=None):
+    def __init__(self, on_status=None, parent=None, boot_scene=True):
+        """boot_scene=False skips building the default opening map (4 topics +
+        1500 filler cubes). The CLI passes it when a scene.json is given: the
+        load replaces every field of the boot scene anyway, so creating it
+        first is pure waste. An empty viewport paints ground/fog only, and
+        load_state()/load_boot_scene() fill it in afterwards."""
         super().__init__(parent)
         fmt = QSurfaceFormat()
         fmt.setVersion(3, 3)
@@ -78,13 +83,19 @@ class Viewport(AssetMixin, PostFxMixin, PaintMixin, PickMixin,
         self.ctx: moderngl.Context | None = None
         self.camera = OrbitCamera()
         self.tweens = TweenSystem()
-        self.topics = [TopicEntity(t) for t in boot_topics()]
-        self.links = boot_links()
-        self.fillers = boot_fillers()
+        if boot_scene:
+            self.topics = [TopicEntity(t) for t in boot_topics()]
+            self.links = boot_links()
+            self.fillers = boot_fillers()
+        else:
+            self.topics, self.links, self.fillers = [], [], []
         self._filler_gpu = {}
         self._filler_dirty = "all"
-        self._sel = {"kind": "topic", "uid": "topic1", "obj": self.topics[0], "filler": None}
-        self.selected_uid: str | None = "topic1"
+        first = self.topics[0] if self.topics else None
+        self._sel = {"kind": "topic" if first is not None else None,
+                     "uid": first["uid"] if first is not None else None,
+                     "obj": first, "filler": None}
+        self.selected_uid: str | None = first["uid"] if first is not None else None
         self.nodes_selected: list[str] = []
         self.select_mode = True
         self.show_link_helpers = True

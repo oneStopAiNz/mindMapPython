@@ -1,0 +1,337 @@
+"""Floating scene-loading progress overlay.
+
+SceneOpenMixin   — open_scene(path) on MainWindow: staged (default) drives the
+                   build through the wheel; synchronous for CI screenshot/perf.
+ProgressOverlay — a borderless rounded card that floats over the viewport
+while a scene is being created: an animated gradient ring (a determinate arc
+for the stage fraction plus a rotating glow head), a large percentage, and a
+small stage caption + detail line underneath.
+
+SceneLoadFlow — the timer-driven opener: reads the scene JSON, then advances
+one Viewport.iter_load_state chunk per tick so the wheel repaints between
+stages, and finally watches the async GLB asset pump before finishing.
+
+Design notes:
+  * Same "child QWidget over the GL widget" pattern as ColorPanel/TextPanel,
+    but fully custom paintEvent — no stylesheet translucency, which composes
+    badly on QOpenGLWidget.
+  * One QTimer drives rotation, easing and the fade; exponential approach for
+    everything, no QPropertyAnimation. The timer stops when the card hides,
+    so an idle app pays nothing.
+  * The flow never blocks longer than one build chunk (~tens of ms), which is
+    what lets the wheel actually animate while the scene is created.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import (QColor, QFont, QFontMetrics, QConicalGradient,
+                           QLinearGradient, QPainter, QPen, QRadialGradient)
+from PySide6.QtWidgets import QWidget
+
+# fraction the build stages hand to the wheel; streaming owns 0.92 -> 1.0
+STREAM_LO, STREAM_HI = 0.92, 0.995
+
+
+class ProgressOverlay(QWidget):
+    """The floating card itself. Parent it to the viewport; call
+    begin/set_stage/finish/fail from the loader flow."""
+
+    CARD_W, CARD_H = 248, 252
+    RING_R = 46.0
+    RING_CY = 102.0          # ring center inside the card
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(self.CARD_W, self.CARD_H)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.hide()
+        self._alpha = 0.0            # card opacity (fade in/out)
+        self._target_alpha = 0.0
+        self._phase = 0.0            # wheel rotation, degrees
+        self._shown = 0.0            # eased progress fraction
+        self._goal = 0.0             # target fraction (monotone)
+        self._title = "Preparing scene"
+        self._detail = ""
+        self._error = False
+        self._closing = False
+        self._timer = QTimer(self)
+        self._timer.setInterval(33)  # ~30 fps: smooth wheel, cheap redraw
+        self._timer.timeout.connect(self._tick)
+
+    # ------------------------------------------------------------------ api
+    def begin(self, title: str, detail: str = ""):
+        self._title, self._detail = title, detail
+        self._shown = self._goal = 0.0
+        self._error = False
+        self._closing = False
+        self._target_alpha = 1.0
+        self._recenter()
+        self.show()
+        self.raise_()
+        if not self._timer.isActive():
+            self._timer.start()
+        self.update()
+
+    def set_stage(self, frac: float, label: str, detail: str | None = None):
+        self._goal = min(1.0, max(self._goal, float(frac)))
+        if label:
+            self._title = label
+        if detail is not None:
+            self._detail = detail
+
+    def finish(self, label: str = "Scene ready"):
+        """Run the ring to 100 %, then fade out."""
+        if self._error:
+            return
+        self._goal = 1.0
+        self._title = label
+        self._closing = True
+
+    def fail(self, message: str):
+        """Show the error caption, hold briefly, then fade out."""
+        self._error = True
+        self._closing = True
+        self._title = "Load failed"
+        self._detail = message
+        QTimer.singleShot(2200, self._start_fade)
+
+    # ------------------------------------------------------------- internals
+    def _start_fade(self):
+        self._target_alpha = 0.0
+
+    def _recenter(self):
+        p = self.parent()
+        if p is not None:
+            self.move(max(0, (p.width() - self.CARD_W) // 2),
+                      max(0, (p.height() - self.CARD_H) // 2))
+
+    def _tick(self):
+        self._phase = (self._phase + 11.0) % 360.0
+        self._shown += (self._goal - self._shown) * 0.16
+        if abs(self._goal - self._shown) < 0.004:
+            self._shown = self._goal
+        if self._closing and not self._error:
+            # wait until the ring visually reaches the end, then fade
+            if self._shown >= 1.0 - 0.01:
+                self._target_alpha = 0.0
+        self._alpha += (self._target_alpha - self._alpha) * 0.18
+        if self._closing and self._alpha < 0.03:
+            self._timer.stop()
+            self._closing = False
+            self._alpha = 0.0
+            self.hide()
+            return
+        self._recenter()          # follow viewport resizes while visible
+        self.update()
+
+    # ----------------------------------------------------------------- paint
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        if not p.isActive():
+            return
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setOpacity(max(0.0, min(1.0, self._alpha)))
+
+        rect = QRectF(10.5, 10.5, self.CARD_W - 21.0, self.CARD_H - 21.0)
+        # ---- floating card: dark vertical gradient + cool hairline border ----
+        bg = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+        bg.setColorAt(0.0, QColor(34, 38, 52, 228))
+        bg.setColorAt(1.0, QColor(12, 14, 20, 236))
+        p.setPen(QPen(QColor(110, 160, 255, 85), 1.0))
+        p.setBrush(bg)
+        p.drawRoundedRect(rect, 18.0, 18.0)
+
+        cx, cy = rect.center().x(), rect.top() + self.RING_CY
+        rr = self.RING_R
+        ring = QRectF(cx - rr, cy - rr, 2.0 * rr, 2.0 * rr)
+
+        # ---- track ring ------------------------------------------------------
+        p.setPen(QPen(QColor(255, 255, 255, 30), 7.0, Qt.SolidLine, Qt.RoundCap))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(ring)
+
+        shown = self._shown
+        if shown <= 0.004:
+            # nothing measured yet (file read): orbit a small indeterminate arc
+            p.setPen(QPen(QColor(120, 190, 255, 225), 7.0, Qt.SolidLine, Qt.RoundCap))
+            p.drawArc(ring, int((90.0 - self._phase) * 16), int(-42.0 * 16))
+        else:
+            # ---- determinate progress arc, painted with a rotating gradient --
+            g = QConicalGradient(cx, cy, -90.0 + self._phase)
+            g.setColorAt(0.00, QColor(47, 123, 255))
+            g.setColorAt(0.35, QColor(89, 216, 255))
+            g.setColorAt(0.70, QColor(168, 130, 255))
+            g.setColorAt(1.00, QColor(47, 123, 255))
+            p.setPen(QPen(g, 7.0, Qt.SolidLine, Qt.RoundCap))
+            p.drawArc(ring, int(90.0 * 16), int(-360.0 * shown * 16))
+            # ---- glow head riding the end of the arc --------------------------
+            ang = math.radians(-90.0 + 360.0 * shown)
+            hx, hy = cx + rr * math.cos(ang), cy + rr * math.sin(ang)
+            glow = QRadialGradient(QPointF(hx, hy), 13.0)
+            glow.setColorAt(0.0, QColor(180, 220, 255, 215))
+            glow.setColorAt(1.0, QColor(180, 220, 255, 0))
+            p.setPen(Qt.NoPen)
+            p.setBrush(glow)
+            p.drawEllipse(QPointF(hx, hy), 13.0, 13.0)
+
+        # ---- percent inside the ring -----------------------------------------
+        f = QFont(self.font())
+        f.setPixelSize(23)
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QPen(QColor(235, 242, 252)))
+        p.drawText(QRectF(rect.left(), cy - 16.0, rect.width(), 32.0),
+                   Qt.AlignHCenter | Qt.AlignVCenter, f"{round(shown * 100)}%")
+
+        # ---- stage caption + detail (small, muted) ----------------------------
+        self._draw_line(p, rect, cy + rr + 14.0, self._title,
+                        QColor(255, 122, 122) if self._error else QColor(222, 232, 245),
+                        13)
+        self._draw_line(p, rect, cy + rr + 36.0, self._detail, QColor(127, 147, 173), 10)
+
+    def _draw_line(self, p: QPainter, card: QRectF, y: float, text: str,
+                   color: QColor, px: int):
+        f = QFont(self.font())
+        f.setPixelSize(px)
+        p.setFont(f)
+        p.setPen(QPen(color))
+        fm = QFontMetrics(f)
+        avail = int(card.width()) - 20
+        p.drawText(QRectF(card.left() + 10, y, card.width() - 20, px + 8),
+                   Qt.AlignHCenter | Qt.AlignVCenter,
+                   fm.elidedText(text, Qt.ElideRight, avail))
+
+
+class SceneOpenMixin:
+    """MainWindow helper: one entry point for opening scene files, staged
+    (progress wheel) or synchronous (CI modes). Keeps window.py under the
+    500-line module limit."""
+
+    def open_scene(self, path, staged=True, on_done=None, on_error=None):
+        """Open a scene file. staged=True (the CLI default) reads + applies it
+        chunk-per-timer-tick through SceneLoadFlow, so the floating
+        ProgressOverlay wheel animates through each build stage; staged=False
+        is the one-shot synchronous path (CI screenshot/perf modes).
+        Mixed into MainWindow (window.py) — needs viewport/loading/set_status."""
+        name = Path(path).name
+
+        def done(n):
+            healed = len(self.viewport.asset_stats.get("healed", []))
+            msg = f"loaded {n} topics from {name}"
+            if healed:
+                msg += f" — auto-healed {healed} legacy asset lift(s)"
+            self.set_status(msg)
+            if on_done:
+                on_done(n)
+
+        if not staged:
+            try:
+                d = json.loads(Path(path).read_text(encoding="utf-8"))
+                n = self.viewport.load_state(d)
+            except Exception as ex:  # non-fatal; stay open
+                self.set_status(f"scene load failed: {ex}")
+                if on_error:
+                    on_error()
+                return
+            done(n)
+            return
+        self._load_flow = SceneLoadFlow(self.viewport, self.loading,
+                                        on_status=self.set_status,
+                                        on_done=done, on_error=on_error)
+        self._load_flow.start(path)
+
+
+class SceneLoadFlow(QObject):
+    """Open a scene file in timer-driven stages, painting ProgressOverlay
+    between them. on_done(n_topics) fires when the scene (and its GLB assets)
+    is fully live; on_error fires on any read/parse/apply failure, after the
+    overlay shows the problem — the caller may restore the boot scene there."""
+
+    CHUNK_MS = 12          # gap between build chunks (wheel repaints here)
+    WATCH_MS = 90          # GLB pump poll interval
+    WATCH_LIMIT_MS = 90_000
+
+    def __init__(self, viewport, overlay: ProgressOverlay,
+                 on_status=None, on_done=None, on_error=None):
+        super().__init__(viewport)
+        self._vp = viewport
+        self._ov = overlay
+        self._on_status = on_status or (lambda m: None)
+        self._on_done = on_done
+        self._on_error = on_error
+        self._path = ""
+        self._it = None
+        self._watched_ms = 0
+        self.finished = False
+
+    # ------------------------------------------------------------------ api
+    def start(self, path):
+        self._path = str(path)
+        self._ov.begin("Reading scene file", Path(self._path).name)
+        QTimer.singleShot(self.CHUNK_MS, self._read)
+
+    # -------------------------------------------------------------- stages
+    def _read(self):
+        try:
+            raw = Path(self._path).read_text(encoding="utf-8")
+            doc = json.loads(raw)
+        except (OSError, ValueError) as ex:
+            self._fail(f"scene load failed: {ex}")
+            return
+        self._ov.set_stage(0.04, "Parsing JSON")
+        self._it = self._vp.iter_load_state(doc)
+        self._chunk()
+
+    def _chunk(self):
+        try:
+            frac, label = next(self._it)
+        except StopIteration:
+            self._watched_ms = 0
+            QTimer.singleShot(self.WATCH_MS, self._watch)
+            return
+        except Exception as ex:                       # partial state, like load_state
+            self._fail(f"scene load failed: {ex}")
+            return
+        self._ov.set_stage(frac, label)
+        QTimer.singleShot(self.CHUNK_MS, self._chunk)
+
+    def _watch(self):
+        """Build is done; stream the queued GLB payloads the paint-time pump
+        loads, then finish. The pump only runs while frames paint, so poll."""
+        if self.finished:
+            return
+        rep = self._vp.asset_report()
+        pending = rep["pending"] or any(
+            n.get("state") == "pending" for n in self._vp.asset_nodes)
+        if pending:
+            self._watched_ms += self.WATCH_MS
+            total = rep["nodes"]
+            done = total - sum(1 for n in self._vp.asset_nodes
+                               if n.get("state") == "pending")
+            frac = STREAM_LO + (STREAM_HI - STREAM_LO) * (done / max(total, 1))
+            self._ov.set_stage(frac, "Streaming GLB assets",
+                               f"{done} of {total} models loaded")
+            if self._watched_ms < self.WATCH_LIMIT_MS:
+                QTimer.singleShot(self.WATCH_MS, self._watch)
+                return
+        self._done()
+
+    def _done(self):
+        self.finished = True
+        n = len(self._vp.topics)
+        self._ov.finish(f"Scene ready - {n} topics")
+        self._on_status(f"loaded {n} topics from {self._path}")
+        if self._on_done:
+            self._on_done(n)
+
+    def _fail(self, msg):
+        self.finished = True
+        self._ov.fail(msg)
+        self._on_status(msg)
+        if self._on_error:
+            self._on_error()
