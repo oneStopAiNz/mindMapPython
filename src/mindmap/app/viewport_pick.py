@@ -32,6 +32,10 @@ class PickMixin:
         self.gizmo.attach(gizmo_target)
         self.gizmo.visible = self.select_mode and gizmo_target is not None
         self.update()
+        # getattr: bare PickMixin stubs (tests) have no signal object
+        sig = getattr(self, "selection_changed", None)
+        if sig is not None:
+            sig.emit()
 
     def _topic(self, uid):
         return next((t for t in self.topics if t["uid"] == uid), None)

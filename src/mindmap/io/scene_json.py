@@ -18,6 +18,9 @@ Verified against the real corpus (tests/compat/corpus):
     carry the app's T-popup baked absolute label transform (1.0 / [0,0,0] /
     [0,0,0] = auto). The web reads only textMesh.position and ignores the rest;
     every kind (topic + asset) shares them through SceneEntity.
+  * Additive-only extension: topic "subscene" (path string) and asset
+    "subscene" carry the 'o' sub-scene link (app only; the web never reads
+    them, and the frozen topic key order holds while the link is empty).
 """
 
 from __future__ import annotations
@@ -163,6 +166,8 @@ def decode_scene(d: dict) -> dict:
             "text_offset": _uv3((t.get("textMesh") or {}).get("offset")),
             # additive: the app's T-popup local spin (euler x, y, z radians)
             "text_rotation": _uv3((t.get("textMesh") or {}).get("rotation")),
+            # additive: sub-scene file linked with 'o' (app only, web ignores)
+            "subscene": str(t.get("subscene") or ""),
         })
         for l in t.get("links", []) or []:
             out["links"].append({"parent": l.get("parent"), "child": l.get("child"),
@@ -212,7 +217,7 @@ def encode_scene(state: dict) -> dict:
             if helper is None and ct is not None:
                 helper = link_helper(bp, box_pos(ct))
             links.append({"parent": parent, "child": child, "helperPosition": _v(helper)})
-        topic_payload.append({
+        entry = {
             "posList": [float(v) for v in t.get("spawn", t["pos"])],
             "colorList": [float(v) for v in t["color"]],
             "scaleList": [float(v) for v in t["scale"]],
@@ -233,7 +238,12 @@ def encode_scene(state: dict) -> dict:
             },
             "links": links,
             "uid": t["uid"],
-        })
+        }
+        if t.get("subscene"):
+            # additive-only (app's 'o' sub-scene link); the frozen web key
+            # order above holds whenever the link is absent or empty.
+            entry["subscene"] = str(t["subscene"])
+        topic_payload.append(entry)
     out = {
         "fillers": [{"gridPoint": c["gridPoint"], "colors": list(c["colors"]),
                      "cubes": [{"position": q["pos"], "scale": q["scale"],

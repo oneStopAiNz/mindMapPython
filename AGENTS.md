@@ -2,6 +2,15 @@
 
 - Hard size limit: 500 lines per Python module (enforced by `tests/test_architecture.py::test_every_module_under_500_lines`). When a file exceeds it, split by responsibility. Run `.\Scripts\python.exe -m pytest tests -q` after code changes to keep the rule green.
 
+## Functions.md — mandatory feature documentation (STRICT)
+
+`Functions.md` (repo root) is the complete, user-facing feature report for this application. It is a living contract, not a one-time document.
+
+- **Any session that adds, removes, changes, retires, or wires up user-facing functionality MUST update `Functions.md` in that same change.** This covers new or changed keyboard/mouse bindings, menu items, header buttons, dialogs/panels, CLI flags and `MINDMAP_*` env hooks, scene.json schema changes, persistence behaviour, camera/gizmo/rendering features, GLB asset capabilities, and anything else the user can perceive or operate. A code change that ships user-facing features without touching `Functions.md` is incomplete work.
+- Update the affected sections in place (key/mouse reference tables, feature sections, the "Where to look in the code" map) — keep them accurate against the actual code, not against `docs/parity-spec.md`, which is a historical record. Internal refactors with zero user-visible effect do not require an edit.
+- Also mention deliberate quirks/fixes when they change what the user sees, and move retired features to §13 ("Deliberate quirks, retired features & known gaps") rather than silently deleting them.
+- Before finishing, verify by asking: "Could a user do something differently after my change?" If yes, `Functions.md` must already reflect it.
+
 ## graphify
 
 This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.

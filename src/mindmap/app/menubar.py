@@ -47,6 +47,8 @@ def _action_labels() -> dict:
         "open_color_popup": "color popup",
         "open_text_popup": "text popup",
         "apply_animated_shader": "glitch shader on selected topic",
+        "open_or_create_subscene": "sub-scene: open linked scene or create one "
+                                   "for the selected topic/asset",
         "tour_child_back": "child tour back",
         "tour_child_forward": "child tour forward",
         "pose_prev": "previous recorded pose",
@@ -115,6 +117,9 @@ def install_menus(window) -> dict:
     m.addSeparator()
     add(m, "Edit &Text\t t", window.act_text)
     add(m, "Topic &Color\t c", window.act_color)
+    m.addSeparator()
+    add(m, "Sub-&Scene (open/create)\t o", window.act_subscene,
+        shortcut="Ctrl+Shift+O")
 
     # ---- Transform: gizmo modes + the new size shortcuts (D25) ---------------
     m = bar.addMenu("&Transform")
@@ -145,6 +150,15 @@ def install_menus(window) -> dict:
     toggles["shadow"] = add(m, "Shadow Toggle (&SAO)", window.act_shadow_toggle,
                             checkable=True, shortcut="Ctrl+A",
                             checked=vp.sao_enabled)
+    # Scene outliner: the dock's own toggle-view action keeps its checkmark in
+    # sync whichever way visibility changed (menu, OUTLINER button, window X).
+    dock = getattr(window, "outliner", None)
+    if dock is not None:
+        m.addSeparator()
+        act = dock.toggleViewAction()
+        act.setText("Scene &Outliner")
+        act.setShortcut(QKeySequence("Ctrl+G"))
+        m.addAction(act)
 
     # ---- Help -------------------------------------------------------------------
     m = bar.addMenu("&Help")

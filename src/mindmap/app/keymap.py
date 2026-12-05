@@ -50,6 +50,9 @@ SPEC_BINDINGS: tuple[Binding, ...] = (
     Binding("c", "open_color_popup", when=("gizmo_enabled",)),
     Binding("t", "open_text_popup", when=("gizmo_enabled",)),
     Binding("m", "apply_animated_shader", when=("selection_is_topic",)),
+    Binding("o", "open_or_create_subscene",
+            note="app addition: sub-scene for the selected topic/asset — "
+                 "loads the linked scene, else asks for a name and creates it"),
     Binding("PageDown", "tour_child_back", when=("selected_topic_has_links",)),
     Binding("PageUp", "tour_child_forward", when=("selected_topic_has_links",),
             note="quirk: index double-advances after PageDown (spec §7.2)"),

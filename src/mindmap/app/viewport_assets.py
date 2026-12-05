@@ -214,7 +214,9 @@ class AssetMixin:
                         "text_offset": [float(v) for v in (x.get("text_offset") or (0.0, 0.0, 0.0))],
                         "text_rotation": [float(v) for v in (x.get("text_rotation") or (0.0, 0.0, 0.0))],
                         "color": [float(v) for v in x.get("color", (1.0, 1.0, 1.0))],
-                        "overrides": dict(x.get("overrides") or {})})
+                        "overrides": dict(x.get("overrides") or {}),
+                        # 'o' sub-scene link (additive, web ignores assets)
+                        "subscene": str(x.get("subscene") or "")})
         return out
 
     # ------------------------------------------------- Phase 13 text / light / tint

@@ -49,6 +49,8 @@ def _annotation(e: dict) -> dict:
         "text_rotation": [float(v) for v in _xyz(e.get("text_rotation"), (0.0, 0.0, 0.0))],
         "color": [float(v) for v in _xyz(color, (1.0, 1.0, 1.0))],
         "overrides": dict(e.get("overrides") or {}),
+        # 'o' sub-scene link (app only; the web never reads the assets list)
+        "subscene": str(e.get("subscene") or ""),
     }
 
 

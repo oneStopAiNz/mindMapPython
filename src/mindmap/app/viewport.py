@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import moderngl
 import numpy as np
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QSurfaceFormat
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
@@ -68,6 +68,10 @@ __all__ = [
 
 class Viewport(AssetMixin, PostFxMixin, PaintMixin, PickMixin,
                ActionsMixin, HistoryMixin, QOpenGLWidget):
+    # Every selection flip (pick click, outliner row, undo restore) funnels
+    # through _set_selection, which emits this — app/outliner.py syncs on it.
+    selection_changed = Signal()
+
     def __init__(self, on_status=None, parent=None, boot_scene=True):
         """boot_scene=False skips building the default opening map (4 topics +
         1500 filler cubes). The CLI passes it when a scene.json is given: the

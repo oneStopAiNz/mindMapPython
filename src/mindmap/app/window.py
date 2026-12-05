@@ -27,7 +27,9 @@ from mindmap.app.dialogs import (AddTopicDialog, AssetImportDialog, ColorPanel,
 from mindmap.app.keymap import Keymap
 from mindmap.app.loading import ProgressOverlay, SceneOpenMixin
 from mindmap.app.menubar import install_menus, show_controls_dialog
+from mindmap.app.outliner import OutlinerDock
 from mindmap.app.slides import PanelSlider
+from mindmap.app.subscene import SubSceneMixin
 from mindmap.app.text_popup import TextPopupMixin
 from mindmap.app.viewport import Viewport
 from mindmap.io.scene_json import (COLOR_KINDS, as_rgb01, component_colors,
@@ -49,7 +51,7 @@ QStatusBar { background: #1e1e1e; color: #9ab; }
 """
 
 
-class MainWindow(QMainWindow, SceneOpenMixin, TextPopupMixin):
+class MainWindow(QMainWindow, SceneOpenMixin, TextPopupMixin, SubSceneMixin):
     def __init__(self, boot_scene=True):
         """boot_scene=False: start empty (CLI scene-file mode, main.py) — the
         default map is never built, and open_scene() streams into the
@@ -82,6 +84,7 @@ class MainWindow(QMainWindow, SceneOpenMixin, TextPopupMixin):
             ("ADD GLB", self.act_add_glb),
             ("SAVE", self.act_save),
             ("LOAD", self.act_load),
+            ("OUTLINER", self.act_outliner),
         ):
             b = QPushButton(label)
             b.clicked.connect(slot)
@@ -114,6 +117,18 @@ class MainWindow(QMainWindow, SceneOpenMixin, TextPopupMixin):
         # ---- floating scene-progress wheel (above the sliding panels) ---------
         self.loading = ProgressOverlay(self.viewport)
         self._load_flow = None
+        # Path of the scene currently on disk (set by SAVE / LOAD / CLI open;
+        # None for an unsaved boot scene). Drives the 'o' sub-scene folder
+        # naming + relative link resolution (app/subscene.py).
+        self.scene_path = None
+
+        # ---- scene outliner dock (View menu / OUTLINER button; starts hidden,
+        # first open spawns it as its own window beside us — app/outliner.py) --
+        self.outliner = OutlinerDock(self.viewport, self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.outliner)
+        self.resizeDocks([self.outliner], [330], Qt.Horizontal)
+        self.outliner.hide()
+        self._outliner_spawned = False
 
         self.statusBar().showMessage("Ready — click a topic, then W/E/R to move it")
 
@@ -211,6 +226,7 @@ class MainWindow(QMainWindow, SceneOpenMixin, TextPopupMixin):
             "open_color_popup": self.act_color,
             "open_text_popup": self.act_text,
             "apply_animated_shader": self.act_glitch,
+            "open_or_create_subscene": self.act_subscene,
             "tour_child_back": lambda: self.act_tour("down"),
             "tour_child_forward": lambda: self.act_tour("up"),
             "pose_prev": self.viewport.pose_prev,
@@ -250,6 +266,26 @@ class MainWindow(QMainWindow, SceneOpenMixin, TextPopupMixin):
     def act_home(self):
         self.viewport.cam_to_home()
         self.set_status("camera tween -> home")
+
+    def act_outliner(self):
+        """Header button / View->Scene Outliner (Ctrl+G): toggles the element
+        tree. The first open floats it beside the window; drag its title bar
+        over the main window to dock it, or float + maximize for a dedicated
+        outline screen."""
+        d = self.outliner
+        if not d.isHidden():                 # isHidden, not isVisible: the
+            d.hide()                         # dock may float or sit docked
+            self.set_status("outliner closed")
+            return
+        if self._outliner_spawned:
+            d.show()
+            d.raise_()
+            self.set_status("outliner opened")
+        else:
+            self._outliner_spawned = True
+            d.spawn(self)
+            self.set_status("outliner opened — drag its title bar onto the "
+                            "window to dock it, or maximize once floated")
 
     def show_controls_help(self):
         show_controls_dialog(self)
@@ -312,6 +348,7 @@ class MainWindow(QMainWindow, SceneOpenMixin, TextPopupMixin):
         if not path:
             return
         Path(path).write_text(json.dumps(self.viewport.save_state(), indent=4), encoding="utf-8")
+        self.scene_path = path        # 'o' sub-scenes are filed under this name
         self.set_status(f"saved preview scene -> {path}")
 
     def act_load(self):

@@ -221,6 +221,10 @@ class SceneOpenMixin:
         name = Path(path).name
 
         def done(n):
+            # The scene on disk now matches the viewport: remember where, so
+            # SAVE and the 'o' sub-scene folder keep using this file/name
+            # (app/subscene.py).
+            self.scene_path = str(path)
             healed = len(self.viewport.asset_stats.get("healed", []))
             msg = f"loaded {n} topics from {name}"
             if healed:
