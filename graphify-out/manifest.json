@@ -790,9 +790,9 @@
     "semantic_hash": ""
   },
   "monkeyPaw/chars.json": {
-    "mtime": 1796651100.1737313,
-    "seen": 1796739013.5443687,
-    "ast_hash": "a978fef79eb453b6fe0d4acaca0b8dc1",
+    "mtime": 1796809579.464195,
+    "seen": 1796809768.9517128,
+    "ast_hash": "f212a2eed1148d65ba9bd1c5fbded39d",
     "semantic_hash": ""
   },
   "src/mindmap/app/scenenav.py": {

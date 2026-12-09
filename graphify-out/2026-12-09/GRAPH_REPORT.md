@@ -1,7 +1,7 @@
 # Graph Report - mindMapPython  (2026-12-09)
 
 ## Corpus Check
-- 90 files · ~401,107 words
+- 90 files · ~401,189 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 7 file(s) not represented in the graph (top: .glb 4, (none) 2, .csv 1)
 
@@ -336,7 +336,7 @@ Nodes (3): read_text_size(), write_text_rotation(), write_text_size()
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Viewport` connect `Viewport` to `PaintMixin`, `HistoryMixin`, `mb`, `OrbitCamera`, `test_asset_interactivity.py`, `PickMixin`, `ActionsMixin`, `window.py`, `MainWindow`, `viewport.py`, `test_fillers.py`, `test_selection_outline.py`, `viewport_actions.py`, `test_pipeline.py`, `test_undo_history.py`, `test_asset_annotations.py`, `Viewport`, `AssetMixin`?**
-  _High betweenness centrality (0.110) - this node is a cross-community bridge._
+  _High betweenness centrality (0.120) - this node is a cross-community bridge._
 - **Are the 21 inferred relationships involving `MainWindow` (e.g. with `run()` and `Viewport`) actually correct?**
   _`MainWindow` has 21 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `mindmapapp` to the rest of the system?**
@@ -344,7 +344,7 @@ _Questions this graph is uniquely positioned to answer:_
 - **Should `PaintMixin` be split into smaller, more focused modules?**
   _Cohesion score 0.12666666666666668 - nodes in this community are weakly interconnected._
 - **Why does `MainWindow` connect `MainWindow` to `window.py`, `SceneNavHistory`, `test_undo_history.py`, `run`, `PanelSlider`, `test_asset_annotations.py`, `test_outliner.py`, `subscene.py`, `Viewport`, `AddTopicDialog`, `.on_color_apply`, `Viewport`, `TextPopupMixin`, `main.py`, `scene_json.py`, `test_color_popup.py`, `Keymap`, `._prompt_asset_import`, `._rebase_edit`?**
-  _High betweenness centrality (0.101) - this node is a cross-community bridge._
+  _High betweenness centrality (0.091) - this node is a cross-community bridge._
 - **Are the 28 inferred relationships involving `Viewport` (e.g. with `MainWindow` and `test_asset_annotations_survive_save_load()`) actually correct?**
   _`Viewport` has 28 INFERRED edges - model-reasoned connections that need verification._
 - **Should `textgeom.py` be split into smaller, more focused modules?**
