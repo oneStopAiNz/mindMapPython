@@ -128,6 +128,23 @@ def test_delete_topic_undo_restores_links_and_selection(vp):
     assert vp.selected_uid == uid and vp._sel["obj"] is vp._topic(uid)
 
 
+def test_duplicate_topic_undo_redo(vp):
+    """A topic duplicate is one undo step: undo removes the copy (selection
+    returns to the original), redo brings it back."""
+    uid = "dup_undo"
+    vp.topics.append(TopicEntity(uid=uid, pos=[0.0, 70.0, 0.0], rot=[0.0, 0.0, 0.0],
+                                 scale=[50.0, 100.0, 50.0], color=[1.0, 1.0, 1.0],
+                                 message="X", light_off=False, _box_y=-20.0))
+    n = len(vp.topics)
+    vp._set_selection("topic", vp._topic(uid), uid, None)
+    res = vp.duplicate_selected()
+    assert res and res[0] == "topic" and len(vp.topics) == n + 1
+    assert vp.undo() and len(vp.topics) == n
+    assert vp._topic(uid) is not None and vp.selected_uid == uid
+    assert vp.redo() and len(vp.topics) == n + 1
+    assert vp._topic(res[1]) is not None
+
+
 def test_filler_delete_duplicate_and_move_undo(vp):
     ci, idx = 1, 7
     n = len(vp.fillers[ci]["cubes"])

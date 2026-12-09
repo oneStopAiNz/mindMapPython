@@ -14,6 +14,7 @@ setup and the Qt event handlers. The rest arrives via mixins:
     shaders.py         the GLSL program set
     viewport_assets.py GLB asset manifest/pump/cache/draw (Phase 12)
     viewport_pick.py   ray-picking + selection state
+    viewport_outline.py selection outlines (snug box edges + asset hull rims)
     viewport_paint.py  paintGL sections + dynamic/filler geometry rebuilds
     viewport_postfx.py render targets, SAO chain, present blit, grab, perf
     viewport_actions.py camera tweens, map edits, scene save/load
@@ -36,12 +37,14 @@ from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
 from mindmap.app.bootscene import boot_fillers, boot_links, boot_topics
 from mindmap.app.shaders import (FRAG_BASIC, FRAG_GLITCH, FRAG_GROUND,
-                                 FRAG_LAMBERT, FRAG_TEXT, FRAG_TEX, VERT_BASIC,
-                                 VERT_GLITCH, VERT_GROUND, VERT_LAMBERT,
+                                 FRAG_LAMBERT, FRAG_MASK, FRAG_SEL_OUTLINE,
+                                 FRAG_TEXT, FRAG_TEX, VERT_BASIC, VERT_GLITCH,
+                                 VERT_GROUND, VERT_LAMBERT, VERT_MASK,
                                  VERT_TEX)
 from mindmap.app.history import HistoryMixin
 from mindmap.app.viewport_actions import ActionsMixin
 from mindmap.app.viewport_assets import AssetMixin
+from mindmap.app.viewport_outline import OutlineMixin
 from mindmap.app.viewport_paint import PaintMixin
 from mindmap.app.viewport_pick import PickMixin
 from mindmap.app.viewport_postfx import PostFxMixin
@@ -61,12 +64,12 @@ __all__ = [
     "Viewport", "boot_topics", "boot_links", "boot_fillers",
     "VERT_LAMBERT", "FRAG_LAMBERT", "FRAG_TEXT", "VERT_BASIC", "FRAG_BASIC",
     "VERT_GROUND", "FRAG_GROUND", "VERT_GLITCH", "FRAG_GLITCH",
-    "VERT_TEX", "FRAG_TEX",
+    "VERT_TEX", "FRAG_TEX", "VERT_MASK", "FRAG_MASK", "FRAG_SEL_OUTLINE",
     "_cube_geometry", "_box_edges", "_catmull", "_arrow",
 ]
 
 
-class Viewport(AssetMixin, PostFxMixin, PaintMixin, PickMixin,
+class Viewport(AssetMixin, PostFxMixin, PaintMixin, OutlineMixin, PickMixin,
                ActionsMixin, HistoryMixin, QOpenGLWidget):
     # Every selection flip (pick click, outliner row, undo restore) funnels
     # through _set_selection, which emits this — app/outliner.py syncs on it.
@@ -100,7 +103,7 @@ class Viewport(AssetMixin, PostFxMixin, PaintMixin, PickMixin,
                      "uid": first["uid"] if first is not None else None,
                      "obj": first, "filler": None}
         self.selected_uid: str | None = first["uid"] if first is not None else None
-        self.nodes_selected: list[str] = []
+        self.nodes_selected: list = []   # pick tuples (kind, key), newest last
         self.select_mode = True
         self.show_link_helpers = True
         self.next_topic_idx = 0
@@ -134,6 +137,7 @@ class Viewport(AssetMixin, PostFxMixin, PaintMixin, PickMixin,
         self.on_perf = None
         self._drag = None  # (button, x, y)
         self._geo = {}
+        self._mask_gpu = {}         # "sha:part" -> silhouette mask vao (outline pass)
         self.hist_init()          # undo/redo stacks (app/history.py)
         # D24: True only while the widget's GL context is CURRENT (inside
         # initializeGL/paintGL or an explicit makeCurrent block). Anything that
@@ -164,13 +168,19 @@ class Viewport(AssetMixin, PostFxMixin, PaintMixin, PickMixin,
         self.p_basic = self.ctx.program(vertex_shader=VERT_BASIC, fragment_shader=FRAG_BASIC)
         self.p_ground = self.ctx.program(vertex_shader=VERT_GROUND, fragment_shader=FRAG_GROUND)
         self.p_glitch = self.ctx.program(vertex_shader=VERT_GLITCH, fragment_shader=FRAG_GLITCH)
+        self.p_mask = self.ctx.program(vertex_shader=VERT_MASK, fragment_shader=FRAG_MASK)
+        self.p_seloutline = self.ctx.program(vertex_shader=VERT_QUAD,
+                                             fragment_shader=FRAG_SEL_OUTLINE)
+        self.p_seloutline["uScene"].value = 0
+        self.p_seloutline["uSel"].value = 1
         self.p_sao = self.ctx.program(vertex_shader=VERT_QUAD, fragment_shader=FRAG_SAO)
         self.p_vblur = self.ctx.program(vertex_shader=VERT_QUAD, fragment_shader=FRAG_BLUR)
         self.p_hblur = self.ctx.program(vertex_shader=VERT_QUAD, fragment_shader=FRAG_BLUR)
         self.p_comp = self.ctx.program(vertex_shader=VERT_QUAD, fragment_shader=FRAG_COMPOSITE)
         quad = self.ctx.buffer(np.array([-1, -1, 3, -1, -1, 3], "f4").tobytes())
         self._quad_vaos = {}
-        for p in (self.p_sao, self.p_vblur, self.p_hblur, self.p_comp):
+        for p in (self.p_sao, self.p_vblur, self.p_hblur, self.p_comp,
+                  self.p_seloutline):
             self._quad_vaos[id(p)] = self.ctx.vertex_array(p, [(quad, "2f", "in_xy")])
         # blur configuration (three BlurShaderUtils.configure, radius 8 stddev 4)
         w = blur_weights()
@@ -200,6 +210,9 @@ class Viewport(AssetMixin, PostFxMixin, PaintMixin, PickMixin,
         )
         self._cube_vao_glitch = self.ctx.vertex_array(
             self.p_glitch, [(self._geo["cube_vbo"], "3f", "in_position")])
+        # selection silhouette mask (viewport_outline.py)
+        self._cube_vao_mask = self.ctx.vertex_array(
+            self.p_mask, [(self._geo["cube_vbo"], "3f", "in_position")])
         self.ctx.enable(moderngl.DEPTH_TEST)
         from pathlib import Path as _P
         self.face = TypeFace(_P(__file__).resolve().parent.parent / "data" / "fonts" /
@@ -235,9 +248,14 @@ class Viewport(AssetMixin, PostFxMixin, PaintMixin, PickMixin,
             sel = self.pick(x, y)
             if e.modifiers() & Qt.ShiftModifier:
                 if sel:
-                    self.nodes_selected.append(sel)
-                    if len(self.nodes_selected) > 2:
-                        self.nodes_selected = self.nodes_selected[-2:]
+                    if not (self.nodes_selected and self.nodes_selected[-1] == sel):
+                        self.nodes_selected.append(sel)
+                        if len(self.nodes_selected) > 2:
+                            self.nodes_selected = self.nodes_selected[-2:]
+                    # Blender semantics: the last-clicked pick also becomes the
+                    # ACTIVE element — the gizmo moves, the outline brightens and
+                    # the outliner row follows (it used to do nothing visually).
+                    self._select_at(sel)
                 self.on_status(f"multi-select: {len(self.nodes_selected)}")
             else:
                 self.nodes_selected = [sel] if sel else []
@@ -256,7 +274,8 @@ class Viewport(AssetMixin, PostFxMixin, PaintMixin, PickMixin,
                     self._filler_dirty = self._sel["filler"][0]
                 elif kind == "asset":
                     self._asset_recompute(self._sel["obj"])
-                elif kind == "topic":
+                elif kind in ("topic", "link"):
+                    # link = arrow anchor pinned by the drag; curve follows live
                     self._rebuild_dynamic()
             self.update()
             return
@@ -291,12 +310,18 @@ class Viewport(AssetMixin, PostFxMixin, PaintMixin, PickMixin,
     def mouseDoubleClickEvent(self, e):
         sel = self.pick(e.position().x(), e.position().y())
         if sel:
-            self._select_at(sel)
             kind, key = sel
+            if kind == "link" and self.release_link_arrow(key):
+                self._select_at(sel)      # gizmo re-centres on the midpoint
+                self.on_status("link arrow released to midpoint")
+                return
+            self._select_at(sel)
             dest = self.sel_top_center()
             if dest is not None:
                 self.fly_to(dest)
-            label = key if kind != "asset" else key.get("name", "asset")
+            label = (key.get("name", "asset") if kind == "asset"
+                     else f"{key.get('a')} -> {key.get('b')}" if kind == "link"
+                     else key)
             self.on_status(f"fly-to {label}")
         else:
             o, d = self._ray(e.position().x(), e.position().y())

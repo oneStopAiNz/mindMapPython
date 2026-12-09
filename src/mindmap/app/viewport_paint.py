@@ -19,6 +19,7 @@ from mindmap.render.gizmo import HOVER_COLOR
 from mindmap.render.matrix import look_at, mb, perspective, trs
 from mindmap.render.procedural import arrow as _arrow, box_edges as _box_edges
 from mindmap.render.procedural import catmull as _catmull, cube_geometry as _cube_geometry
+from mindmap.render.procedural import link_control
 from mindmap.render.textgeom import build_text_mesh
 from mindmap.spec_constants import CAMERA, TOPIC, WORLD
 
@@ -83,29 +84,35 @@ class PaintMixin:
             return
         self._links_dirty = False
         # drop old dynamic buffers
-        for k in ("lines_vbo", "lines_vao", "arrows_vbo", "arrows_vao", "edges_vbo", "edges_vao"):
+        for k in ("lines_vbo", "lines_vao", "arrows_vbo", "arrows_vao",
+                  "arrows_pin_vbo", "arrows_pin_vao", "edges_vbo", "edges_vao"):
             if k in self._geo:
                 obj = self._geo.pop(k)
                 try:
                     obj.release()
                 except Exception:
                     pass
-        line_pts, arrow_pts = [], []
+        line_pts, arrow_pts, pin_pts = [], [], []
         for lk in self.links:
             a = self._topic(lk["a"]); b = self._topic(lk["b"])
             if not a or not b:
                 continue
             pa = np.array([a["pos"][0], a["pos"][1] + TOPIC.box_y_offset, a["pos"][2]])
             pb = np.array([b["pos"][0], b["pos"][1] + TOPIC.box_y_offset, b["pos"][2]])
-            mid = (pa + pb) / 2
-            mid[1] += TOPIC.link_mid_raise
-            pts = _catmull(pa, mid, pb)
+            # helper = the curve CONTROL (web parity); the arrow seats on the
+            # curve itself at P(0.5), so it always looks glued to the line.
+            ctrl = link_control(pa, pb, lk.get("helper"))
+            pts = _catmull(pa, ctrl, pb)
             for i in range(len(pts) - 1):
                 line_pts.append(pts[i].tolist()); line_pts.append(pts[i + 1].tolist())
-            direction = pts[11] - pts[10]
-            arrow_pts.append(_arrow(direction, pts[10], size=TOPIC.arrow_scale[0] * 0.9))
+            half = len(pts) // 2
+            q = pts[half]
+            direction = pts[min(half + 1, len(pts) - 1)] - q   # tangent along the curve
+            cone = _arrow(direction, q, size=TOPIC.arrow_scale[0] * 0.9)
+            (pin_pts if lk.get("helper") is not None else arrow_pts).append(cone)
         self._line_count = len(line_pts)
         self._arrow_tris = sum(len(a) for a in arrow_pts)
+        self._arrow_pin_tris = sum(len(a) for a in pin_pts)
         # Only build buffers/VAOs when there is data — an empty buffer is illegal
         # in moderngl ("the buffer cannot be empty"). Deleting the last linked
         # topic leaves zero links (deleting topic1 prunes both boot links), and
@@ -118,6 +125,10 @@ class PaintMixin:
             self._geo["arrows_vbo"] = ctx.buffer(np.vstack(arrow_pts).tobytes())
             self._geo["arrows_vao"] = ctx.simple_vertex_array(
                 self.p_basic, self._geo["arrows_vbo"], "in_position")
+        if pin_pts:
+            self._geo["arrows_pin_vbo"] = ctx.buffer(np.vstack(pin_pts).tobytes())
+            self._geo["arrows_pin_vao"] = ctx.simple_vertex_array(
+                self.p_basic, self._geo["arrows_pin_vbo"], "in_position")
 
     # ------------------------------------------------------------------ painting
     def grab_next(self, path, on_done):
@@ -169,6 +180,8 @@ class PaintMixin:
         self._paint_link_overlay(ctx, mvp, cam_np)
         self._paint_text_labels(ctx, mvp, cam_np)
         self._paint_gizmo(ctx, eye, mvp)
+        # selection silhouette mask (stroke added in the post chain)
+        self._paint_selection_mask(ctx, w, h, mvp)
         # ---- post chain + present + grab + perf (Phase 9/12) -----------------
         self._paint_post(ctx, w, h, proj, qt_fb, _p0)
 
@@ -244,7 +257,7 @@ class PaintMixin:
             self._cube_vao.render(moderngl.TRIANGLES)
 
     def _paint_link_overlay(self, ctx, mvp, cam_np):
-        # links + arrows (emissive yellow)
+        # links + arrows (emissive yellow; pinned arrows orange)
         self.p_basic["u_mvp"].write(mb(mvp))
         self.p_basic["u_camera_pos"].write(cam_np.tobytes())
         self.p_basic["u_color"].write(np.array(TOPIC.link_color, "f4").tobytes())
@@ -252,6 +265,11 @@ class PaintMixin:
             self._geo["lines_vao"].render(moderngl.LINES, vertices=self._line_count)
         if self.show_link_helpers and self._arrow_tris:
             self._geo["arrows_vao"].render(moderngl.TRIANGLES, vertices=self._arrow_tris)
+        if self.show_link_helpers and self._arrow_pin_tris:
+            self.p_basic["u_color"].write(
+                np.array(TOPIC.arrow_pinned_color, "f4").tobytes())
+            self._geo["arrows_pin_vao"].render(moderngl.TRIANGLES,
+                                               vertices=self._arrow_pin_tris)
 
         # axis marker (insertion helper), 80 units, RGB=XYZ, at axis_marker
         mx, mz = self.axis_marker
@@ -264,25 +282,20 @@ class PaintMixin:
             vao.render(moderngl.LINES, vertices=2)
             vao.release(); seg.release()
 
-        # selection wireframe (BoxHelper yellow) — topic, filler cube OR asset AABB
+        # selected LINK arrow keeps a small wire box — topics, filler cubes and
+        # assets draw Blender-style silhouette hulls instead (see the
+        # assets draw silhouette mask strokes instead (OutlineMixin.
+        # _paint_selection_mask call in _paint_frame).
         sel_obj = self._sel.get("obj")
-        sel_kind = self._sel.get("kind")
-        if sel_obj is not None and self.select_mode:
+        if (sel_obj is not None and self.select_mode
+                and self._sel.get("kind") == "link"):
             self.p_basic["u_color"].write(np.array([1, 1, 0], "f4").tobytes())
-            e = None
-            if sel_kind == "asset":
-                if sel_obj.get("center") is not None:
-                    e = _box_edges(np.array(sel_obj["half"], "f8") * 2.08) \
-                        + np.array(sel_obj["center"], "f4")
-            else:
-                oy = sel_obj.get("_box_y", TOPIC.box_y_offset)
-                e = _box_edges(sel_obj["scale"]) + np.array(
-                    [sel_obj["pos"][0], sel_obj["pos"][1] + oy, sel_obj["pos"][2]], "f4")
-            if e is not None:
-                ebo = ctx.buffer(np.asarray(e, "f4").reshape(-1, 3).tobytes())
-                vao = ctx.simple_vertex_array(self.p_basic, ebo, "in_position")
-                vao.render(moderngl.LINES, vertices=24)
-                vao.release(); ebo.release()
+            bx = TOPIC.arrow_select_box
+            e = _box_edges((bx, bx, bx)) + np.array(self._link_anchor(sel_obj), "f4")
+            ebo = ctx.buffer(np.asarray(e, "f4").reshape(-1, 3).tobytes())
+            vao = ctx.simple_vertex_array(self.p_basic, ebo, "in_position")
+            vao.render(moderngl.LINES, vertices=24)
+            vao.release(); ebo.release()
 
     def _text_gc_drain(self):
         """Release text buffers queued by set_message()/load_state(). Needs the

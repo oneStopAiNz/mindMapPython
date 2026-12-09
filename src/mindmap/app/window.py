@@ -4,7 +4,9 @@ Layout: native Qt menu bar (app/menubar.py) over a header quick-action strip,
 the GL viewport, and sliding ColorPanel + TextPanel overlays. The web page's
 blue right-side FAB rail (home / link-helpers / select-mode / screen-pan) was
 transferred into the menu bar when the webApp-parity constraint was lifted
-(PLAN.md §12 D25); the rail is gone.
+(PLAN.md §12 D25); the rail is gone. The strip's left end carries the scene
+Back/Forward pills (app/scenenav.py) — they replaced the "MindMap Example"
+title label (the native window title still shows it).
 
 Bare single-letter shortcuts route through the Keymap (app/keymap.py);
 Ctrl-chords fall through to Qt so the menu shortcuts work.
@@ -18,7 +20,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QKeyEvent
 from PySide6.QtWidgets import (
-    QFileDialog, QHBoxLayout, QLabel, QMainWindow, QPushButton,
+    QFileDialog, QHBoxLayout, QMainWindow, QPushButton,
     QVBoxLayout, QWidget,
 )
 
@@ -28,6 +30,7 @@ from mindmap.app.keymap import Keymap
 from mindmap.app.loading import ProgressOverlay, SceneOpenMixin
 from mindmap.app.menubar import install_menus, show_controls_dialog
 from mindmap.app.outliner import OutlinerDock
+from mindmap.app.scenenav import NAV_QSS, SceneNavMixin
 from mindmap.app.slides import PanelSlider
 from mindmap.app.subscene import SubSceneMixin
 from mindmap.app.text_popup import TextPopupMixin
@@ -46,12 +49,12 @@ QMenu::item:selected { background: #2f7bff; }
 #header QPushButton { background: transparent; color: #f0f0f0; border: none;
                       padding: 10px 14px; font-weight: 600; letter-spacing: 1px; }
 #header QPushButton:hover { color: #7fc4ff; }
-#title { color: white; font-size: 21px; font-weight: 600; padding-left: 18px; }
 QStatusBar { background: #1e1e1e; color: #9ab; }
 """
 
 
-class MainWindow(QMainWindow, SceneOpenMixin, TextPopupMixin, SubSceneMixin):
+class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
+                 SubSceneMixin):
     def __init__(self, boot_scene=True):
         """boot_scene=False: start empty (CLI scene-file mode, main.py) — the
         default map is never built, and open_scene() streams into the
@@ -59,7 +62,7 @@ class MainWindow(QMainWindow, SceneOpenMixin, TextPopupMixin, SubSceneMixin):
         super().__init__()
         self.setWindowTitle("MindMap Example")
         self.resize(1280, 760)
-        self.setStyleSheet(HEADER_QSS)
+        self.setStyleSheet(HEADER_QSS + NAV_QSS)
         self.setAcceptDrops(True)
 
         root = QWidget()
@@ -74,9 +77,7 @@ class MainWindow(QMainWindow, SceneOpenMixin, TextPopupMixin, SubSceneMixin):
         header.setObjectName("header")
         hb = QHBoxLayout(header)
         hb.setContentsMargins(0, 4, 8, 4)
-        title = QLabel("MindMap Example")
-        title.setObjectName("title")
-        hb.addWidget(title)
+        self.install_nav_buttons(hb)   # "‹ Back / Forward ›" scene pills
         hb.addStretch(1)
         for label, slot in (
             ("SHADOW TOGGLE", self.act_shadow_toggle),
@@ -294,10 +295,12 @@ class MainWindow(QMainWindow, SceneOpenMixin, TextPopupMixin, SubSceneMixin):
         res = self.viewport.duplicate_selected()
         if res and res[0] == "asset":
             self.set_status(f"asset duplicated -> '{res[1]}'")
+        elif res and res[0] == "topic":
+            self.set_status(f"topic duplicated -> '{res[1]}'")
         elif res:
             self.set_status(f"duplicated filler cube -> c{res[0]}#{res[1]}")
         else:
-            self.set_status("d duplicates filler cubes/assets only")
+            self.set_status("nothing selected to duplicate")
 
     def keyPressEvent(self, e: QKeyEvent):
         key = e.text()
@@ -349,6 +352,7 @@ class MainWindow(QMainWindow, SceneOpenMixin, TextPopupMixin, SubSceneMixin):
             return
         Path(path).write_text(json.dumps(self.viewport.save_state(), indent=4), encoding="utf-8")
         self.scene_path = path        # 'o' sub-scenes are filed under this name
+        self._nav.set_home(path)      # first save anchors the ⌂ home scene
         self.set_status(f"saved preview scene -> {path}")
 
     def act_load(self):
@@ -384,6 +388,8 @@ class MainWindow(QMainWindow, SceneOpenMixin, TextPopupMixin, SubSceneMixin):
             self.set_status(f"removed asset '{res[1]}'")
         elif res and res[0] == "topic":
             self.set_status(f"deleted topic {res[1]}")
+        elif res and res[0] == "link":
+            self.set_status(f"deleted link {res[1]}")
         elif res:
             self.set_status(f"deleted filler cube c{res[0]}#{res[1]}")
         else:

@@ -212,19 +212,25 @@ class SceneOpenMixin:
     (progress wheel) or synchronous (CI modes). Keeps window.py under the
     500-line module limit."""
 
-    def open_scene(self, path, staged=True, on_done=None, on_error=None):
+    def open_scene(self, path, staged=True, on_done=None, on_error=None,
+                   record_nav=True):
         """Open a scene file. staged=True (the CLI default) reads + applies it
         chunk-per-timer-tick through SceneLoadFlow, so the floating
         ProgressOverlay wheel animates through each build stage; staged=False
         is the one-shot synchronous path (CI screenshot/perf modes).
+        record_nav=False is used by the header Back/Forward pills (app/
+        scenenav.py): the button consumes the history stacks itself, so the
+        switch must not re-record a leave.
         Mixed into MainWindow (window.py) — needs viewport/loading/set_status."""
         name = Path(path).name
+        prev = getattr(self, "scene_path", None)
 
         def done(n):
             # The scene on disk now matches the viewport: remember where, so
             # SAVE and the 'o' sub-scene folder keep using this file/name
             # (app/subscene.py).
             self.scene_path = str(path)
+            self._scene_committed(prev, str(path), record_nav)
             healed = len(self.viewport.asset_stats.get("healed", []))
             msg = f"loaded {n} topics from {name}"
             if healed:
@@ -248,6 +254,12 @@ class SceneOpenMixin:
                                         on_status=self.set_status,
                                         on_done=done, on_error=on_error)
         self._load_flow.start(path)
+
+    def _scene_committed(self, prev, new_path, record):
+        """Post-switch hook: fired once the viewport really shows ``new_path``
+        (``prev`` = the scene file we left, None for an unsaved boot scene).
+        SceneNavMixin (app/scenenav.py) overrides it to maintain the
+        back/forward history; the default is a no-op."""
 
 
 class SceneLoadFlow(QObject):

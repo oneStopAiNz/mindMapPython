@@ -175,3 +175,6 @@ class SubSceneMixin:
             Path(path).write_text(json.dumps(self.viewport.save_state(),
                                              indent=4), encoding="utf-8")
             self.scene_path = str(path)
+            nav = getattr(self, "_nav", None)
+            if nav is not None:       # first save anchors ⌂ home at the ROOT
+                nav.set_home(str(path))  # scene, not the sub-scene about to open

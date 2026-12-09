@@ -38,12 +38,13 @@ failed load falls back to the default map.
 
 ## 2. Window & UI surfaces
 
-(`src/mindmap/app/window.py`, `menubar.py`, `dialogs.py`, `slides.py`, `loading.py`)
+(`src/mindmap/app/window.py`, `menubar.py`, `dialogs.py`, `slides.py`, `loading.py`, `scenenav.py`)
 
 - **Title bar**: "MindMap Example", default size 1280×760, dark theme (QSS).
 - **Header quick-action strip** (top of window):
   | Button | What it does |
   |---|---|
+  | ‹ Back / ⌂ / Forward › (pill buttons, left end) | Walk the linked scene-file history (§6.11). They replaced the old "MindMap Example" title label — the native window title still shows it. Back/Forward disabled when there is nothing on that side; ⌂ disabled while already home. Tooltips name the target file |
   | SHADOW TOGGLE | Turns the SAO ambient-occlusion post-process on/off |
   | ADD TOPIC | Opens the Add-Topic modal |
   | ADD GLB | Multi-file picker to import GLB models |
@@ -51,7 +52,7 @@ failed load falls back to the default map.
   | LOAD | Load scene → file dialog (opens to the web corpus folder) |
   | OUTLINER | Toggles the Scene Outliner window (§2, "Scene Outliner") |
 - **Native menu bar** (replaces the web app's blue floating-button rail, D25):
-  - **File**: Save Scene… `Ctrl+S` · Load Scene… `Ctrl+O` · Add GLB Assets… `Ctrl+I` · Exit `Ctrl+Q`
+  - **File**: Save Scene… `Ctrl+S` · Load Scene… `Ctrl+O` · Go Back `Alt+Left` / Scene Home `Alt+Home` / Go Forward `Alt+Right` (§6.11) · Add GLB Assets… `Ctrl+I` · Exit `Ctrl+Q`
   - **Edit**: Undo `Ctrl+Z` · Redo `Ctrl+Shift+Z` · Add Topic… `Ctrl+T` · Duplicate `Ctrl+D` · Delete · Focus Selection `Ctrl+F` · Edit Text · Topic Color · **Sub-Scene (open/create)** `Ctrl+Shift+O` (§6.10)
   - **Transform**: Translate/Rotate/Scale gizmo · Local/World space toggle · Gizmo Bigger `Ctrl++` · Gizmo Smaller `Ctrl+-` · Gizmo Size Reset `Ctrl+0`
   - **View** (checkable, kept in sync with keyboard state): Camera Home `Ctrl+H` · Show Link Helpers `Ctrl+L` · Select/Edit Mode `Ctrl+E` · Screen-Space Panning `Ctrl+Shift+S` · Shadow Toggle (SAO) `Ctrl+A` · **Scene Outliner** `Ctrl+G` (the checkmark mirrors the window state — closing it from its own title bar unticks it too)
@@ -81,7 +82,7 @@ failed load falls back to the default map.
     asset `message` ("Characters", "Cemetery Plot"); entities with no assigned
     text fall back to *type + scene ordinal*: `Topic 3`, `Asset 2`, `Cube 117`.
   - Two-way selection: **click a row** = the same select path a 3D pick uses
-    (gizmo + wireframe attach identically), **double-click / Enter** flies the
+    (gizmo + outline attach identically), **double-click / Enter** flies the
     camera to it, and any viewport selection highlights the row (a collapsed
     cluster highlights the cluster instead). The tree tracks renames, adds,
     deletes, imports, loads and undo/redo through a 300 ms scene-signature
@@ -101,8 +102,8 @@ failed load falls back to the default map.
 
 | Type | What it is | Pickable? | Movable? | Delete? |
 |---|---|---|---|---|
-| **Topic** | Colored box + extruded beveled 3D text label + optional point light | yes (ray→AABB) | gizmo w/e/r | `Delete` (also removes its links) |
-| **Link** | Directed yellow CatmullRom curve (20 segments, +10 y mid-raise) with an arrow cone at the midpoint | no (arrows are decorative) | follows its topics live | indirectly — delete an end topic, or undo (§5) |
+| **Topic** | Colored box + extruded beveled 3D text label + optional point light | yes (ray→AABB) | gizmo w/e/r | `Delete` (also removes its links); `d` duplicates |
+| **Link** | Directed yellow CatmullRom curve (20 segments, +10 y mid-raise) with an arrow cone **snapped on the line at its midpoint** | yes — sphere raycast around the arrow (`Ctrl+L` must show it) | gizmo (translates the arrow; the curve re-bends to keep passing through it) | arrow selected → `Delete`; or delete an end topic; or undo (§5) |
 | **Filler cube** | One of the 3×500 skyline towers (20×20 footprint, height 10–90, spec colors, unclamped) | yes | gizmo | `Delete`; `d` duplicates |
 | **GLB asset** | Imported 3D model (textures, mipmaps, auto ground-seating) with optional light + text label | yes (AABB) | gizmo via transform adapter | `Delete`; `d` duplicates |
 | **Insertion marker** | XYZ axis helper, size 80, marks where the next topic/asset is placed | no | double-click ground to move | — |
@@ -119,14 +120,27 @@ Lighting: two directional lights (pure blue + 0x002288, intensity 3), ambient
 
 (`viewport.py` mouse handlers, `viewport_pick.py`)
 
-- **Left-click** (edit mode ON): raycast pick — nearest AABB hit among topics,
-  filler cubes and ready assets becomes the selection; a yellow selection
-  wireframe (BoxHelper-style, 0xFFFF00) is drawn and the transform gizmo
-  attaches. Clicking empty ground deselects.
+- **Left-click** (edit mode ON): raycast pick — nearest hit among topics,
+  filler cubes, ready assets and **link arrow anchors** (sphere around the
+  curve anchor, radius `TOPIC.arrow_pick_radius` + distance slack) becomes the
+  selection (the *active* pick); every selected object is highlighted with a
+  Blender-style **stroke around its silhouette** — the selection is rendered
+  solid into a 2-channel mask and the post chain strokes the mask's edge with
+  a constant ~3 px border (§9) — and the transform gizmo attaches. Boxes
+  (topics/cubes) and GLB assets share this one mechanism, so an asset's
+  internal parts produce ONE clean border with no lines across the surface.
+  Only **link arrows** still get the small yellow wire box (their tiny cones
+  would read as a blob). Clicking empty ground deselects.
 - **Shift + left-click**: multi-select, buffered to the **last two** picks —
-  this is the ingredient for link creation (§5).
+  this is the ingredient for link creation (§5). The shift-clicked pick ALSO
+  becomes the active selection: the gizmo moves to it, its outline goes bright
+  and the outliner row follows, while any other buffered pick keeps a dimmer
+  outline (before 2026-12-09 a shift-click changed nothing in the viewport).
+  Link arrows are ignored by `l` (it needs two topics).
 - **Double-click object**: selects it and flies the camera to its bounding-box
-  top-center (1500 ms tween, pose recorded).
+  top-center (1500 ms tween, pose recorded). **Double-click a dragged link
+  arrow instead**: releases its anchor back to the live midpoint (one undo
+  step, §5).
 - **Double-click ground**: moves the insertion marker there and flies the
   camera — the next Add Topic / GLB import places at the marker.
 - **Outliner rows** (§2): click = select through the same pick-apply path,
@@ -138,11 +152,14 @@ Lighting: two directional lights (pure blue + 0x002288, intensity 3), ambient
 
 ## 5. Creating and destroying links
 
-(`viewport_actions.py: light_or_link()`, `delete_selected()`, `history.py`)
+(`viewport_actions.py: light_or_link()`, `delete_selected()`, `release_link_arrow()`,
+`viewport_pick.py` arrow picking, `history.py`)
 
-A **link is a directed edge** `{"a": parent, "b": child}` stored on the topic
-list and rendered as a yellow curved line with an arrow cone pointing at the
-child.
+A **link is a directed edge** `{"a": parent, "b": child, "helper": …}` stored on
+the topic list and rendered as a yellow curved line with an arrow cone. The
+optional `helper` triple is the link's **anchor**: the world point the arrow
+sits at *and* the control point the curve bends through — the arrow is the
+line's functional midpoint, not decoration.
 
 ### Create
 
@@ -158,33 +175,59 @@ Status bar confirms `link created <a> <-> <b>`. Rules:
 - Exactly one selected **topic** (or asset) instead makes `l` toggle its
   **point light** — the key is deliberately arity-based.
 - The multi-select buffer holds only the last two picks, so `Shift+click A →
-  Shift+click B → l` is the whole recipe; selection is cleared after linking.
+  Shift+click B → l` is the whole recipe (B ends up the *active* outline);
+  selection is cleared after linking.
 - Creating a link is one **undo step** — `Ctrl+Z` removes it again.
+
+### The draggable arrow (anchor)
+
+- **Unpinned (default)**: `helper` is absent/None — the curve uses the web
+  control (chord midpoint + 10 y) and the arrow sits **on the curve** at its
+  midpoint (chord + 5 y), so it visually follows its topics while you drag them.
+- **Click the arrow** (edit mode): it becomes the selection — a yellow wire
+  box appears around it and the gizmo attaches **on the line at the arrow**.
+- **Drag any gizmo handle** (translate modes; works in `w`, and the plane
+  squares): the anchor follows the cursor 1:1, the app converts it to the
+  underlying curve control (`C = 2M − chord-mid`), the line re-bends so its
+  **midpoint stays exactly under the arrow**, and the arrow turns **orange**
+  (`TOPIC.arrow_pinned_color`) to show it is anchored. The whole gesture is
+  one undo step. Arrow and curve are two views of one anchor: they never
+  drift apart — if the topics afterwards move, the anchored arrow slides with
+  the curve, keeping the same relationship to the line.
+- **Double-click the orange arrow** releases it back to the auto midpoint
+  (`release_link_arrow`, one undo step).
+- Rotate/scale gizmo modes (`e`/`r`) on a selected arrow are inert no-ops —
+  the arrow has no orientation of its own; it aims along the curve.
 
 ### Destroy
 
-There is **no direct "delete this link" UI** (link lines/arrows are not
-pickable). Links disappear in exactly three ways:
+Links go away in four ways:
 
-1. **Delete either end topic** — select the topic and press `Delete`; every
-   link whose `a` or `b` matches the removed topic's uid is pruned at the same
-   time (`delete_selected()` filters `self.links`), so no dangling arrows or
-   curves are left.
-2. **Undo** the creation (`Ctrl+Z`) — undo snapshots include the full link list.
-3. **Load a different scene**, which replaces `links` wholesale.
+1. **Select the arrow and press `Delete`** (or Edit menu) — the whole link
+   (curve + anchor) is removed in one undo step.
+2. **Delete either end topic** — every link whose `a` or `b` matches the
+   removed topic's uid is pruned at the same time (`delete_selected()` filters
+   `self.links`), so no dangling arrows or curves are left.
+3. **Undo** the creation (`Ctrl+Z`) — undo snapshots include the full link list
+   (with pinned helpers) and restore an arrow selection too.
+4. **Load a different scene**, which replaces `links` wholesale.
 
 ### Related link features
 
 - **Show/hide arrow cones**: View → Show Link Helpers (`Ctrl+L`)
   (`toggle_link_helpers`) — hides all link helper arrows without touching the
-  link data.
+  link data; hidden arrows are also **not pickable** (nothing invisible is
+  grabbable).
 - **Live follow**: dragging a topic with the gizmo rebuilds its link curves
-  every frame (`_rebuild_dynamic` on each drag move).
+  every frame (`_rebuild_dynamic` on each drag move); unpinned arrows follow,
+  pinned ones hold.
 - **Graph navigation**: `PageDown`/`PageUp` tour the selected topic's linked
   neighbours (fly-to each, wrapping) — see §8.
 - **Persistence**: links save **only on the start topic** as
   `{parent, child, helperPosition}` — byte-compatible with the web app's
-  `scene.json` (`io/scene_json.py`).
+  `scene.json` (`io/scene_json.py`). A dragged (pinned) arrow's position is
+  what `helperPosition` stores; a file whose link lacks the field decodes to
+  the auto midpoint, and saving fills in the computed one.
 
 ---
 
@@ -201,15 +244,20 @@ marker position (spec §7.5 quirk), so double-click ground first to aim.
 
 ### 6.2 Delete
 
-`Delete` key / Edit menu removes the current selection — **topics, GLB assets
-and filler cubes alike**. Deleting a topic prunes its links. (On the web,
-topics were undeletable; this app intentionally diverges — D15→D25.)
+`Delete` key / Edit menu removes the current selection — **topics, GLB assets,
+filler cubes and link arrows alike** (a link arrow selects its whole link, so
+`Delete` on an orange/yellow arrow drops the curve + anchor). Deleting a topic
+additionally prunes all its links. (On the web, topics were undeletable; this
+app intentionally diverges — D15→D25.)
 
 ### 6.3 Duplicate
 
-`d` duplicates filler cubes (copy stays in the same cluster) and GLB assets
-(offset +160 x, own uid, annotations copied). Topics are **not** duplicated
-by `d` (original design). The gizmo moves to the copy.
+`d` / Edit→Duplicate duplicates **any selection**: a topic (fresh uid, offset
++160 x, colours/light/glitch/text transforms/subscene copied, **links not**
+copied, tour index reset), a filler cube (copy stays in the same cluster), or
+a GLB asset (offset +160 x, own uid, annotations copied). The gizmo moves to
+the copy. (The original web design D15 made topics non-duplicable — lifted
+here, matching the D25 delete divergence.)
 
 ### 6.4 Colors (ColorPanel, key `c`)
 
@@ -227,6 +275,13 @@ restores the exact pre-open state. Works for both topics and GLB assets.
   hover highlight; analytic ray picking of handles; constrained drag.
 - Dragging a topic live-rebuilds its link curves and arrow cones; orbit is
   suppressed while dragging; each drag gesture = exactly one undo step.
+- **Drag feel**: the move is measured from where you *grabbed* the handle
+  (deltas, not absolute projections), axis drags solve closest-approach
+  cursor-ray→axis, and plane drags ride a screen-facing plane at the gizmo
+  depth — so nothing jumps to the cursor on the first twitch and no cursor
+  position makes the numbers diverge anymore.
+- Dragging a **link arrow** (translate modes) pins its anchor and re-bends the
+  curve live; rotate/scale modes are guaranteed no-ops on arrows (§5).
 - **Size**: `+`/`=` and `-`/`_` scale the whole gizmo ×1.25 per press
   (clamped 0.4–3.0), `Ctrl+0` resets — geometry, pick tolerance and drag math
   all follow the factor.
@@ -305,6 +360,39 @@ refused with a status message) and press `o` (or Edit ▸ Sub-Scene):
   manifest entries carry `"subscene"`; the web app ignores both. The attribute
   is part of the undo fingerprint.
 
+### 6.11 Scene back / home / forward (header pills, `Alt+Left` / `Alt+Home` / `Alt+Right`)
+
+(`app/scenenav.py` — app addition, 2026-12-06; replaced the header title label)
+
+Browser-style history over scene **files**, reachable from the three pills at
+the header's left end (or File ▸ Go Back / Scene Home / Go Forward):
+
+- Every completed scene switch records it: entering a sub-scene with `o`
+  (§6.10), LOAD, or a CLI scene file push the scene you *left* onto the back
+  stack and clear the forward stack. A never-saved boot scene and a reload of
+  the same file record nothing.
+- **‹ Back** pops the back stack (the file you came from — typically the parent
+  scene) and pushes the current one onto forward; **Forward ›** does the
+  reverse. Stack depth is capped (24). Both loads run through the usual staged
+  loader + progress wheel, and drop any open popup edit first (same contract
+  as LOAD).
+- A failed Back/Forward load (missing/broken file) **restores the stacks
+  exactly** — history is never eaten by a click that didn't land — and the
+  status bar reports `scene nav: could not open …`.
+- **⌂ Home** (the icon pill between them) returns to the session's **first
+  anchored scene file** — the CLI argument, the first LOAD/sub-scene commit,
+  or the *first SAVE* of a never-saved boot scene (so home is always the root
+  of the `o` folder tree, never a sub-scene). The anchor is set once and
+  sticks. Going home is a fresh **goto**: the scene you leave is recorded
+  (Back steps back out of home) and forward clears. If the home file went
+  missing on disk the click reports `home scene … is missing on disk` and
+  loads nothing.
+- Empty side / already home = disabled pill; the tooltip always names the
+  target file (`Back to Cave.json`, `Home to scene.json`) or explains why
+  there's nothing to go back to.
+- `SceneNavHistory` is pure Python (Qt-free) — unit-tested in
+  `tests/unit/test_scene_nav.py`.
+
 ---
 
 ## 7. GLB assets
@@ -322,7 +410,7 @@ refused with a status message) and press `o` (or Edit ▸ Sub-Scene):
   dedupe, VRAM-budgeted LRU GPU cache with cooldown + CPU-retained re-upload,
   per-frame camera-frustum culling (200-asset scene ≈16 ms/frame, 41 drawn /
   159 culled). Bad/Draco files are **quarantined**, reported in the status bar.
-- **Interactive** (D20): click-select (yellow AABB wireframe), gizmo move/
+- **Interactive** (D20): click-select (silhouette stroke, §4/§9), gizmo move/
   rotate/scale, double-click fly-to, `d` duplicate, `Delete` remove, `c`
   colors, `t` label, `l` light — everything a topic can do.
 - Manifests persist additively inside `scene.json` under `"assets"` — the old
@@ -369,8 +457,11 @@ refused with a status message) and press `o` (or Edit ▸ Sub-Scene):
 - Full moderngl pipeline: ground grid + fog + 4-light rig, filler skyline as
   baked world-space buffers (one draw per cluster), topic boxes, **extruded
   beveled 3D text** (helvetiker typeface JSON → contours → earcut caps →
-  bevel), yellow link curves + arrow cones, axis marker, selection wireframe,
-  screen-space-constant transform gizmo.
+  bevel), yellow link curves + arrow cones, axis marker, **selection strokes**
+  (silhouette mask pass + post-chain edge stroke: active pick bright yellow,
+  additional Shift-picks orange, constant screen-space width;
+  `viewport_outline.py` + `FRAG_SEL_OUTLINE`), screen-space-constant transform
+  gizmo.
 - **SAO ambient occlusion** — a faithful three.js SAO port (7-sample × 4-ring
   spiral + depth-limited gaussian blur, params verbatim: intensity 0.009,
   bias −0.122, scale 3.78, kernel radius 12.87). This is what SHADOW TOGGLE
@@ -425,7 +516,7 @@ the tree forwards every press to the keymap/menu chain first (§2).
 | `w` / `e` / `r` | Gizmo translate / rotate / scale (enables gizmo) |
 | `q` | Toggle gizmo local ⇄ world space |
 | `+` `=` / `-` `_` | Scale transform gizmo up / down (×1.25, clamp 0.4–3.0) |
-| `d` | Duplicate selected filler cube / asset |
+| `d` | Duplicate selected topic / filler cube / asset |
 | `Delete` | Delete selected topic (+ its links) / asset / filler cube |
 | `s` | Toggle select/edit mode (gizmo + widget visibility) |
 | `f` | Focus selection — fly + record pose |
@@ -443,8 +534,10 @@ the tree forwards every press to the keymap/menu chain first (§2).
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / Redo |
 | `Ctrl+T` / `Ctrl+D` / `Ctrl+F` | Add Topic / Duplicate / Focus |
 | `Ctrl+Shift+O` | Sub-Scene (menu twin of `o`) |
+| `Alt+Left` / `Alt+Right` | Scene file back / forward — header pills (§6.11) |
+| `Alt+Home` | Scene file home — the session's first opened/saved scene (§6.11) |
 | `Ctrl+H` | Camera home |
-| `Ctrl+L` | Toggle link arrow helpers |
+| `Ctrl+L` | Toggle link arrow helpers (hidden arrows are un-pickable too) |
 | `Ctrl+E` | Toggle select/edit mode |
 | `Ctrl+Shift+S` | Toggle screen-space panning |
 | `Ctrl+A` | Toggle SAO "shadow" |
@@ -455,9 +548,10 @@ the tree forwards every press to the keymap/menu chain first (§2).
 
 | Input | Action |
 |---|---|
-| Left-click | Select object (edit mode ON) |
-| Shift+left-click | Multi-select last two picks (→ `l` links topics) |
+| Left-click | Select object (edit mode ON) — incl. **link arrows** |
+| Shift+left-click | Multi-select last two picks **and** set the active one (outline/gizmo follow) → `l` links topics |
 | Double-click object | Fly to it (1500 ms, pose recorded) |
+| Double-click link arrow | Release its anchor to the auto midpoint (undoable); unpinned → normal fly |
 | Double-click ground | Move insertion marker + fly |
 | Left-drag | Pan |
 | Middle-drag | Pan up/down (world Y) |
@@ -476,10 +570,59 @@ the tree forwards every press to the keymap/menu chain first (§2).
   (§7.8); inverted light-enabled serialization; links saved on start topics
   only.
 - **Fixed where the web crashed**: `[`/`]` on empty pose history no-ops (D4).
+- **Fixed gizmo drag bugs (2026-12-09)**: `Gizmo.drag` (a) never subtracted the
+  begin-time grab offset, so the first mouse move re-applied the
+  centre→cursor vector — the "snap-in" every drag started with; (b) hardcoded
+  the topic −20 y box offset for every target, so assets / filler cubes /
+  link arrows jumped 20 units on their first y-step; (c) projected drags onto
+  a ray-plane intersection that exploded as the cursor approached the plane's
+  horizon (objects flung offscreen, wildly sensitive). Axis drags now use
+  closest-approach on the axis line, plane drags map the cursor on a
+  screen-facing plane through the gizmo, all moves are grab-relative deltas,
+  and each target's own `_box_y` is respected. Topic dragging keeps its feel;
+  asset/filler drags are fixed as a side effect.
+- **Link arrows are functional (app divergence, 2026-12-09)**: the web's
+  `HELPER_` arrow meshes were decorative (clicks were no-ops). Here the arrow
+  *is* the link curve's midpoint — pickable, gizmo-draggable, orange while
+  anchored, double-click-releasable, and always drawn exactly **on** its line.
+  Internally `helper`/`helperPosition` keeps the web's curve-control meaning
+  (so files stay byte-compatible); the app converts control ↔ on-curve anchor
+  (`procedural.link_control` / `link_anchor`), so the arrow can never drift
+  off the curve.
+- **Selection visuals revamp (2026-12-09)**: the single BoxHelper-style yellow
+  AABB wireframe is **retired** for topics, filler cubes and assets — it also
+  never responded to Shift-picks (the extra picks lived only in the link
+  buffer, invisible in the viewport). Selection now draws the way Blender
+  does: a solid silhouette mask (R active / G additional) stroked in the
+  post chain with a constant-width screen-space border
+  (`viewport_outline.py` + `FRAG_SEL_OUTLINE`); every buffered pick outlines,
+  active bright yellow, extras orange. An inverted-hull hull rim was tried
+  first and **retired the same day**: on multi-part archviz GLBs every inner
+  shell/card got its own rim, world-space thickness scaled badly with zoom,
+  and boxes don't rim at all (no contour band). Two mask-pass facts worth
+  knowing: part VAOs MUST bind the payload index buffer (position alone is a
+  vertex table — un-indexed draws connect consecutive vertices into garbage
+  lines), the mask texture MUST clamp (not repeat) at S/T — the stroke
+  samples ±stroke-width offsets, and REPEAT wrap copies a touching-edge
+  silhouette's dilation ring onto the OPPOSITE viewport border (a phantom
+  yellow line hugging the frame) — and the pass may not touch the global
+  blend func (see the `copy_framebuffer` quirk below). Link arrows
+  intentionally keep a small wire box.
+- **`copy_framebuffer` leaves GL state behind (quirk, 2026-12-09)**: the
+  present-blit at the end of `paintGL` runs with blending enabled and the
+  depth test disabled — every following frame therefore starts with
+  `GL_BLEND` ON. That is invisible as long as the blend FUNCTION stays at its
+  default `SRC_ALPHA/ONE_MINUS_SRC_ALPHA` and every shader writes alpha 1
+  (which they do). The selection-mask pass must therefore NOT install an
+  additive blend func — it leaks into every scene pass and makes the whole
+  viewport ghostly. The mask is drawn un-blended (per-channel slots,
+  last-writer-wins where silhouettes overlap) for exactly this reason.
 - **Retired**: the 3D floating radial widget (half-disc splash + 6 icon
   buttons) was removed in **D26** — its functions remain on keys (`l`, `c`,
   `t`) and the menu bar. Its layout/pick math is kept tested in
-  `mindmap.render.widget` for a future UI.
+  `mindmap.render.widget` for a future UI. The header's "MindMap Example"
+  title label was replaced (2026-12-06) by the scene navigation pills
+  (§6.11); the native window title is unchanged.
 - **Not wired**: USDZ export/import existed latently in the web bundle and is
   not exposed here.
 - **Known gaps** (PLAN §7): framing-matched SSIM harness (Phase 13),
@@ -498,8 +641,11 @@ the tree forwards every press to the keymap/menu chain first (§2).
 | Menu bar + controls sheet | `src/mindmap/app/menubar.py` |
 | Keyboard registry | `src/mindmap/app/keymap.py` |
 | Mouse, picking, selection | `src/mindmap/app/viewport.py`, `viewport_pick.py` |
+| Selection stroke (silhouette mask + post edge) | `src/mindmap/app/viewport_outline.py`, `app/shaders.py` (`FRAG_SEL_OUTLINE`), `viewport_postfx.py` |
+| Link curves + draggable arrow anchors | `src/mindmap/render/procedural.py` (`link_anchor`), `src/mindmap/render/sceneops.py` (`LinkHelperAdapter`), `viewport_paint.py` (`_rebuild_dynamic`) |
 | Edits: add/delete/duplicate, **links**, tours, camera api | `src/mindmap/app/viewport_actions.py` |
 | Sub-scenes (`o`): seed, folder naming, link persistence | `src/mindmap/app/subscene.py` |
+| Scene back/home/forward history + header pills (§6.11) | `src/mindmap/app/scenenav.py` |
 | Undo/redo snapshots | `src/mindmap/app/history.py` |
 | GLB pipeline | `src/mindmap/app/viewport_assets.py`, `src/mindmap/assets/` |
 | Scene codec (`scene.json`) | `src/mindmap/io/scene_json.py` |

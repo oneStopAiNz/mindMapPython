@@ -13,6 +13,9 @@ Verified against the real corpus (tests/compat/corpus):
     topicBox.position/rotation (= pos + box_y_offset in y).
   * *HexColorOverride always present; override wins over colorList on load.
   * links serialized only on the START topic: {parent, child, helperPosition}.
+    A missing helperPosition decodes to helper=None (app re-centres the arrow
+    on the live chord midpoint until the user drags it; encode always writes a
+    concrete helperPosition back out).
   * Additive-only extension: "assets": [...] (ignored by the web loader).
   * Additive-only extension: textMesh.size / textMesh.offset / textMesh.rotation
     carry the app's T-popup baked absolute label transform (1.0 / [0,0,0] /
@@ -170,8 +173,10 @@ def decode_scene(d: dict) -> dict:
             "subscene": str(t.get("subscene") or ""),
         })
         for l in t.get("links", []) or []:
+            hp = l.get("helperPosition")
             out["links"].append({"parent": l.get("parent"), "child": l.get("child"),
-                                 "helper": _uv3(l.get("helperPosition"))})
+                                 # app-anchor semantics: None = auto midpoint
+                                 "helper": _uv3(hp) if hp is not None else None})
     for c in d.get("fillers", []) or []:
         out["fillers"].append({
             "gridPoint": float(c.get("gridPoint", 0.0)),

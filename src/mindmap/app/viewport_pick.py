@@ -1,16 +1,23 @@
-"""Selection + ray-picking for the viewport (topics, filler cubes, GLB assets).
+"""Selection + ray-picking for the viewport (topics, filler cubes, GLB assets,
+link arrow anchors).
 
 Split out of app/viewport.py; composed into Viewport. The web original
 raycasts every scene child, so pick() mirrors that: nearest AABB hit across
-topics, filler cubes and asset nodes wins.
+topics, filler cubes and asset nodes wins. App extension: link arrows are
+selectable too (sphere test around each curve anchor), so they can be dragged
+with the gizmo to bend their curve.
 """
 
 from __future__ import annotations
+
+import math
 
 import numpy as np
 
 from mindmap.render.gizmo import TransformAdapter
 from mindmap.render.matrix import look_at, perspective
+from mindmap.render.procedural import anchor_to_control, link_anchor
+from mindmap.render.sceneops import LinkHelperAdapter
 from mindmap.spec_constants import CAMERA, TOPIC
 
 
@@ -22,12 +29,8 @@ class PickMixin:
         self._sel = {"kind": kind, "uid": uid, "obj": obj, "filler": filler,
                      "adapter": adapter}
         self.selected_uid = uid
-        if obj is not None and kind != "asset":
-            self._edges_scale = tuple(obj["scale"])
-            oy = obj.get("_box_y", -20.0)
-            self._edge_model_pos = (obj["pos"][0], obj["pos"][1] + oy, obj["pos"][2])
-        elif kind == "asset":
-            self._edges_scale = None    # asset edges drawn from center/half
+        # (the old _edges_scale/_edge_model_pos wireframe bookkeeping is gone —
+        # selection visuals are computed live by OutlineMixin/_paint_link_overlay)
         gizmo_target = adapter if adapter is not None else obj
         self.gizmo.attach(gizmo_target)
         self.gizmo.visible = self.select_mode and gizmo_target is not None
@@ -39,6 +42,40 @@ class PickMixin:
 
     def _topic(self, uid):
         return next((t for t in self.topics if t["uid"] == uid), None)
+
+    def _link_box_pair(self, lk):
+        """Box-space endpoints of the link's chord, or None if a topic is gone."""
+        a = self._topic(lk["a"]); b = self._topic(lk["b"])
+        if not a or not b:
+            return None
+        oy = TOPIC.box_y_offset
+        pa = np.array([a["pos"][0], a["pos"][1] + oy, a["pos"][2]], "f8")
+        pb = np.array([b["pos"][0], b["pos"][1] + oy, b["pos"][2]], "f8")
+        return pa, pb
+
+    def _link_anchor(self, lk):
+        """World point the arrow sits ON: the curve midpoint derived from the
+        stored control (or the auto chord midpoint + raise). Follows its
+        topics in both states, so arrow and line never drift apart."""
+        pp = self._link_box_pair(lk)
+        if pp is None:
+            h = lk.get("helper")
+            return np.array(h if h is not None else (0.0, 0.0, 0.0), "f8")
+        return link_anchor(pp[0], pp[1], lk.get("helper"))
+
+    def _pin_link_anchor(self, lk, point):
+        """Store the curve CONTROL whose midpoint is `point` (arrow drag):
+        C = 2M - chord-mid, so the visible curve keeps passing through the
+        arrow at exactly where the user dropped it."""
+        pp = self._link_box_pair(lk)
+        if pp is None:
+            lk["helper"] = [float(v) for v in point]
+            return
+        lk["helper"] = [float(v) for v in anchor_to_control(point, pp[0], pp[1])]
+
+    def _link_adapter(self, lk):
+        return LinkHelperAdapter(lk, lambda: self._link_anchor(lk),
+                                 lambda p: self._pin_link_anchor(lk, p))
 
     # ------------------------------------------------------------------ picking
     def _ray(self, x, y):
@@ -77,9 +114,24 @@ class PickMixin:
         hit = tmax >= np.maximum(tmin, 0.0)
         return np.where(hit, np.maximum(tmin, 0.0), np.inf)
 
+    @staticmethod
+    def _ray_sphere(o, d, c, r):
+        """Ray-vs-sphere entry t (inf = miss); d must be normalized."""
+        oc = np.asarray(o, "f8") - np.asarray(c, "f8")
+        d = np.asarray(d, "f8")
+        b = float(oc @ d)
+        k = float(oc @ oc) - r * r
+        disc = b * b - k
+        if disc < 0.0:
+            return np.inf
+        s = math.sqrt(disc)
+        t = -b - s
+        return t if t >= 0.0 else (-b + s if -b + s >= 0.0 else np.inf)
+
     def pick(self, x, y):
-        """Nearest selectable — topics AND filler cubes (web raycasts scene children).
-        Returns ('topic', uid) / ('filler', (ci, idx)) / None."""
+        """Nearest selectable — topics, filler cubes AND link arrows (the web
+        raycasts scene children). Returns ('topic', uid) / ('filler', (ci, idx))
+        / ('asset', node) / ('link', link-dict) / None."""
         o, d = self._ray(x, y)
         best, best_t = None, 1e18
         for t in self.topics:
@@ -107,6 +159,20 @@ class PickMixin:
             tn = float(self._slabs(o, d, c - hn, c + hn)[0])
             if tn < best_t:
                 best, best_t = ("asset", node), tn
+        # link arrows: sphere around the curve anchor (only when visible —
+        # Ctrl+L hides the cones and also makes them un-grabbable)
+        if getattr(self, "show_link_helpers", True):
+            eye = np.array(self.camera.position(), "f8")
+            o8 = np.asarray(o, "f8")
+            for lk in getattr(self, "links", ()):
+                if self._topic(lk["a"]) is None or self._topic(lk["b"]) is None:
+                    continue
+                c = self._link_anchor(lk)
+                r = TOPIC.arrow_pick_radius + TOPIC.arrow_pick_fov * float(
+                    np.linalg.norm(c - eye))
+                tn = float(self._ray_sphere(o8, d, c, r))
+                if tn < best_t:
+                    best, best_t = ("link", lk), tn
         return best
 
     def sel_center(self):
@@ -115,6 +181,8 @@ class PickMixin:
             return None
         if kind == "asset":
             return list(map(float, obj["center"])) if obj.get("center") is not None else None
+        if kind == "link":
+            return list(map(float, self._link_anchor(obj)))
         oy = obj.get("_box_y", TOPIC.box_y_offset)
         return [obj["pos"][0], obj["pos"][1] + oy, obj["pos"][2]]
 
@@ -123,6 +191,8 @@ class PickMixin:
         if c is None:
             return None
         obj = self._sel["obj"]
+        if self._sel["kind"] == "link":
+            return c
         top = (obj["half"][1] if self._sel["kind"] == "asset"
                else obj["scale"][1] / 2.0)
         return [c[0], c[1] + top, c[2]]
@@ -141,6 +211,12 @@ class PickMixin:
         if kind == "asset":
             self._set_selection("asset", key, None, None, adapter=TransformAdapter(key))
             return f"selected asset {key.get('name', 'asset')}"
+        if kind == "link":
+            lk = key
+            self._set_selection("link", lk, None, None, adapter=self._link_adapter(lk))
+            hint = "drag gizmo to bend" if lk.get("helper") is None \
+                else "anchored — double-click to release"
+            return f"selected link arrow {lk['a']} -> {lk['b']} ({hint})"
         ci, idx = key
         obj = self.fillers[ci]["cubes"][idx]
         self._set_selection("filler", obj, None, (ci, idx))

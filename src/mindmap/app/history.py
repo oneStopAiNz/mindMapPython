@@ -103,10 +103,16 @@ class HistoryMixin:
     def _selection_desc(self) -> dict:
         s = getattr(self, "_sel", None) or {}
         kind, obj = s.get("kind"), s.get("obj")
+        link = None
+        if kind == "link" and obj is not None:
+            idx = next((i for i, l in enumerate(getattr(self, "links", ()))
+                        if l is obj), 0)
+            link = [str(obj.get("a")), str(obj.get("b")), idx]
         return {"kind": kind,
                 "uid": s.get("uid") if kind == "topic" else None,
                 "asset_uid": obj.get("uid") if kind == "asset" and obj is not None else None,
-                "filler": list(s["filler"]) if s.get("filler") else None}
+                "filler": list(s["filler"]) if s.get("filler") else None,
+                "link": link}
 
     def _snapshot(self) -> dict:
         return {"topics": copy.deepcopy(list(self.topics)),
@@ -225,6 +231,13 @@ class HistoryMixin:
                 obj = None
             if obj is not None:
                 self._set_selection("filler", obj, None, (ci, idx))
+                return
+        elif kind == "link" and desc.get("link"):
+            a, b, idx = desc["link"]
+            cand = [l for l in self.links if str(l.get("a")) == a and str(l.get("b")) == b]
+            if cand:
+                lk = cand[min(idx, len(cand) - 1)]
+                self._set_selection("link", lk, None, None, adapter=self._link_adapter(lk))
                 return
         self._set_selection(None, None, None, None)
 

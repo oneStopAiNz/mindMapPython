@@ -117,6 +117,11 @@ class TopicSpec:
     link_segments: int = 20
     link_mid_raise: float = 10.0
     link_color: tuple = (1.0, 1.0, 0.0)          # yellow
+    # functional arrow anchors (app extension; web arrows are decorative):
+    arrow_pinned_color: tuple = (1.0, 0.45, 0.0)  # orange = dragged midpoint
+    arrow_pick_radius: float = 24.0               # world sphere around the anchor
+    arrow_pick_fov: float = 0.02                  # distance-scaled pick slack
+    arrow_select_box: float = 36.0                # selection wireframe edge size
     selection_box_color_hex: int = 0xFFFF00
     axis_marker_size: float = 80.0
     animated_shader_u_time_step: float = 0.01

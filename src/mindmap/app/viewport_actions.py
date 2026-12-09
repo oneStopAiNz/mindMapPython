@@ -8,6 +8,7 @@ messages, save_state/load_state — lives here. GL churn stays context-current
 
 from __future__ import annotations
 
+import copy
 import math
 import uuid
 
@@ -231,6 +232,17 @@ class ActionsMixin:
             self._rebuild_dynamic()
             self.update()
             return ("topic", uid)
+        if kind == "link":
+            lk = self._sel["obj"]
+            idx = next((i for i, l in enumerate(self.links) if l is lk), None)
+            if idx is None:                         # stale selection, nothing there
+                return None
+            self.links.pop(idx)                     # removes line + arrow at once
+            self._set_selection(None, None, None, None)
+            self.nodes_selected = []
+            self._rebuild_dynamic()
+            self.update()
+            return ("link", f"{lk.get('a')} -> {lk.get('b')}")
         if kind != "filler":
             return None
         ci, idx = self._sel["filler"]
@@ -246,10 +258,30 @@ class ActionsMixin:
 
     @record_edit
     def duplicate_selected(self):
-        """'d' duplicates ONLY cubes found in filler lists (original design D15:
-        topics are not in cubesObjs, so d does nothing on a topic).
-        Assets duplicate as a D20 extension, offset +160 x so both are visible."""
+        """'d' duplicates the current selection. Filler cubes stay in their
+        cluster; assets (D20) and topics offset +160 x so both copies are
+        visible. Topics get a fresh uid and copy all annotation fields
+        (colours, light, glitch, text size/offset/rotation, subscene); links
+        belong to the original and are not copied. The D15 'topics are not
+        duplicated' rule is lifted, matching the D25 delete divergence."""
         kind = self._sel["kind"]
+        if kind == "topic":
+            src = self._topic(self._sel["uid"]) or self._sel["obj"]
+            if src is None:                         # stale selection, nothing there
+                return None
+            dup = TopicEntity(copy.deepcopy(dict(src)))
+            dup["uid"] = str(uuid.uuid4())
+            dup["pos"] = [float(v) for v in src["pos"]]
+            dup["pos"][0] += 160.0                  # same shift as asset duplicates
+            if src.get("spawn") is not None:
+                dup["spawn"] = [float(v) for v in src["spawn"]]
+                dup["spawn"][0] += 160.0
+            dup.pop("childViewIndex", None)         # tour state belongs to the original
+            self.topics.append(dup)
+            self._rebuild_dynamic()
+            self._set_selection("topic", dup, dup["uid"], None)
+            self.update()
+            return ("topic", dup["uid"])
         if kind == "asset":
             src = AssetEntity.of(self._sel["obj"])
             # build a fresh typed node from the source's manifest entry so the
@@ -318,9 +350,22 @@ class ActionsMixin:
             return None
         self.fly_to(c, TWEEN.focus_duration_ms, record=True)
         kind = self._sel["kind"]
+        obj = self._sel["obj"]
         return (self._sel["uid"] if kind == "topic"
                 else self._sel["filler"] if kind == "filler"
-                else self._sel["obj"].get("name"))
+                else f"{obj.get('a')}->{obj.get('b')} arrow" if kind == "link"
+                else obj.get("name"))
+
+    @record_edit
+    def release_link_arrow(self, lk) -> bool:
+        """Double-click on a dragged (anchored) arrow: drop its helper so it
+        re-centres on the live midpoint of its topics and follows them again."""
+        if lk is None or lk.get("helper") is None:
+            return False
+        lk["helper"] = None
+        self._links_dirty = True
+        self.update()
+        return True
 
     @record_edit
     def set_message(self, uid, msg):

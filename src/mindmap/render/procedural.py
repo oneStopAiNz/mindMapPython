@@ -57,6 +57,33 @@ def catmull(p0, p1, p2, n=TOPIC.link_segments):
     return np.array(pts, "f4")
 
 
+def link_control(pa, pb, helper=None):
+    """Middle control fed to catmull(): the link's stored helper (web
+    semantics — the QuadraticBezier control, i.e. chord midpoint + raise),
+    or that same default when unpinned."""
+    if helper is not None:
+        return np.array(helper, "f8")
+    mid = (np.asarray(pa, "f8") + np.asarray(pb, "f8")) / 2.0
+    mid[1] += TOPIC.link_mid_raise
+    return mid
+
+
+def link_anchor(pa, pb, helper=None):
+    """World point the arrow sits ON: the curve's exact midpoint
+    P(0.5) = (control + chord-midpoint) / 2. The arrow is always snapped to
+    the visible line; pinning/dragging it re-derives the control so the curve
+    keeps passing through the arrow (link_control inverse: C = 2M - chord-mid).
+    """
+    ctrl = link_control(pa, pb, helper)
+    return (ctrl + (np.asarray(pa, "f8") + np.asarray(pb, "f8")) / 2.0) / 2.0
+
+
+def anchor_to_control(anchor, pa, pb):
+    """Control point whose quadratic curve passes through `anchor` at t=0.5."""
+    cm = (np.asarray(pa, "f8") + np.asarray(pb, "f8")) / 2.0
+    return 2.0 * np.asarray(anchor, "f8") - cm
+
+
 def arrow(dirv, origin, size=1.0):
     """Cone along dirv (like the merged cone+cylinder arrow at scale 5)."""
     dirv = np.array(dirv, "f8")

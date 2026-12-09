@@ -26,7 +26,8 @@ class PostFxMixin:
         if getattr(self, "_rt_size", None) == (w, h):
             return
         for attr in ("_rt_fbo", "_rt_tex", "_rt_depth_tex", "_sao_rt", "_sao_tex",
-                     "_blur_rt", "_blur_tex", "_final_rt", "_final_tex"):
+                     "_blur_rt", "_blur_tex", "_final_rt", "_final_tex",
+                     "_sel_mask_tex", "_sel_mask_rt"):
             obj = getattr(self, attr, None)
             if obj is not None:
                 try:
@@ -44,6 +45,18 @@ class PostFxMixin:
         self._blur_rt = ctx.framebuffer(color_attachments=[self._blur_tex])
         self._final_tex = ctx.texture((w, h), 4)
         self._final_rt = ctx.framebuffer(color_attachments=[self._final_tex])
+        # selection silhouette mask (R = active pick, G = additional picks) —
+        # no depth attachment: the mask pass ignores scene depth, and the two
+        # channels keep the picks separate.
+        # CLAMP wrap: the stroke pass samples the mask at +-stroke-width
+        # offsets; with the default REPEAT wrap, a silhouette near one
+        # viewport edge smears its dilation ring onto the opposite edge
+        # (visible as a yellow line hugging the frame).
+        self._sel_mask_tex = ctx.texture((w, h), 2)
+        self._sel_mask_tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
+        self._sel_mask_tex.repeat_x = False
+        self._sel_mask_tex.repeat_y = False
+        self._sel_mask_rt = ctx.framebuffer(color_attachments=[self._sel_mask_tex])
         self._rt_size = (w, h)
 
     def _paint_post(self, ctx, w, h, proj, qt_fb, t0):
@@ -78,12 +91,19 @@ class PostFxMixin:
                 prog["uDepthCutoff"].value = cutoff
                 self._quad_vaos[id(prog)].render(moderngl.TRIANGLES)
 
-        self._final_rt.use()
+        # composite into the scratch target (not final): the selection-stroke
+        # pass below reads it plus the silhouette mask and writes _final_rt
+        self._blur_rt.use()
         ctx.clear(0.0, 0.0, 0.0, 1.0)
         self._rt_tex.use(0)
         self._sao_tex.use(1)
         self.p_comp["uUseMask"].value = 1.0 if self.sao_enabled else 0.0
         self._quad_vaos[id(self.p_comp)].render(moderngl.TRIANGLES)
+
+        self._final_rt.use()
+        self._blur_tex.use(0)
+        self._sel_mask_tex.use(1)
+        self._quad_vaos[id(self.p_seloutline)].render(moderngl.TRIANGLES)
         ctx.enable(moderngl.DEPTH_TEST)
 
         # present: blit final -> Qt's bound framebuffer

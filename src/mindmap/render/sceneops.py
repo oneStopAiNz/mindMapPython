@@ -1,12 +1,56 @@
 """Pure scene operations: camera pose history, child-link tour, placement markers.
 
 Faithful ports of the web handler snippets (docs/parity-spec.md §4 & §7) —
-kept GL-free and Qt-free so they can be unit-tested directly.
+kept GL-free and Qt-free so they can be unit-tested directly. Also hosts
+LinkHelperAdapter, the gizmo-target view of a draggable link arrow anchor
+(sits with TransformAdapter's sibling logic; keeps gizmo.py under the size cap).
 """
 
 from __future__ import annotations
 
 import numpy as np
+
+from mindmap.spec_constants import TOPIC
+
+
+class LinkHelperAdapter:
+    """Gizmo-target view of a link's arrow so the pos/rot/scale protocol drags
+    it (mirrors render.gizmo.TransformAdapter for asset nodes). The gizmo and
+    the arrow work in ANCHOR space — the point on the visible curve — while
+    link["helper"] stores the web-semantics curve CONTROL; `anchor`/`pin`
+    callbacks (viewport._link_anchor / _pin_link_anchor) translate between the
+    two, so dragging the arrow 1:1 moves the curve's midpoint and the arrow
+    stays snapped to the line. rot/scale writes are DISCARDED — an arrow has
+    no orientation or size of its own (it aims along the curve)."""
+
+    __slots__ = ("_anchor", "_pin")
+
+    def __init__(self, lk, anchor, pin):
+        self._anchor = anchor          # () -> current anchor point [x, y, z]
+        self._pin = pin                # (point) -> store control for that anchor
+
+    def __getitem__(self, k):
+        if k == "pos":
+            return list(map(float, self._anchor()))
+        if k == "rot":
+            return [0.0, 0.0, 0.0]
+        if k == "scale":
+            return [TOPIC.arrow_select_box] * 3
+        if k == "_box_y":          # anchor IS the gizmo center (no topic offset)
+            return 0.0
+        raise KeyError(k)
+
+    def __setitem__(self, k, v):
+        if k == "pos":
+            self._pin(v)
+        elif k not in ("rot", "scale"):
+            raise KeyError(k)     # rot/scale: read-only defaults, writes dropped
+
+    def get(self, k, default=None):
+        try:
+            return self[k]
+        except KeyError:
+            return default
 
 
 class PoseHistory:

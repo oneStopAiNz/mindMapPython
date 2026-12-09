@@ -39,8 +39,8 @@ def _action_labels() -> dict:
         "gizmo_toggle_space": "transform space local/world",
         "gizmo_grow": "scale transform gizmo UP",
         "gizmo_shrink": "scale transform gizmo DOWN",
-        "duplicate_selected": "duplicate selected cube/asset",
-        "delete_selected": "delete selected topic / asset / filler cube",
+        "duplicate_selected": "duplicate selected topic/cube/asset",
+        "delete_selected": "delete selected topic / asset / filler cube / link",
         "toggle_select_mode": "select/edit mode",
         "focus_selection": "fly to selection (record pose)",
         "light_or_link": "1 topic: toggle light / 2 topics: link",
@@ -98,6 +98,13 @@ def install_menus(window) -> dict:
     m = bar.addMenu("&File")
     add(m, "&Save Scene…", window.act_save, shortcut="Ctrl+S")
     add(m, "&Load Scene…", window.act_load, shortcut="Ctrl+O")
+    m.addSeparator()
+    # scene-file back/home/forward over the link history (app/scenenav.py) —
+    # the header pills' keyboard twins; Alt-chords never reach the bare-keymap.
+    add(m, "Go &Back\t Alt+Left", window.act_nav_back, shortcut="Alt+Left")
+    add(m, "Scene &Home\t Alt+Home", window.act_nav_home, shortcut="Alt+Home")
+    add(m, "Go &Forward\t Alt+Right", window.act_nav_forward,
+        shortcut="Alt+Right")
     m.addSeparator()
     add(m, "Add &GLB Assets…", window.act_add_glb, shortcut="Ctrl+I")
     m.addSeparator()

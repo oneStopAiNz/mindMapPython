@@ -327,3 +327,61 @@ void main() {{
     frag = vec4(mix(outc, vec3(0.0), fog), alpha);
 }}
 """
+
+# -----------------------------------------------------------------------------
+# Selection outlines (Blender-style): the selected geometry is rendered SOLID
+# into a 2-channel mask (R = active pick, G = additional shift-picks), then a
+# post pass strokes the mask's outer edge with a screen-space-constant width.
+# No depth test on the mask (the stroke reads through occluders, like
+# Blender's outlines), no per-face inflation — an asset's internal parts
+# union into ONE clean silhouette. FRAG_MASK writes its slot additively so
+# overlapping picks keep separate channels.
+VERT_MASK = """
+#version 330
+in vec3 in_position;
+uniform mat4 u_mvp;
+uniform mat4 u_model;
+void main() {
+    gl_Position = u_mvp * u_model * vec4(in_position, 1.0);
+}
+"""
+
+FRAG_MASK = """
+#version 330
+uniform vec2 u_slot;
+out vec4 frag;
+void main() {
+    frag = vec4(u_slot, 0.0, 1.0);
+}
+"""
+
+FRAG_SEL_OUTLINE = """
+#version 330
+uniform sampler2D uScene;
+uniform sampler2D uSel;
+uniform vec2 uTexel;
+uniform float uThick;
+uniform vec3 uActive;
+uniform vec3 uExtra;
+in vec2 vUv;
+out vec4 frag;
+void main() {
+    vec4 sc = texture(uScene, vUv);
+    vec2 sel = texture(uSel, vUv).rg;
+    float dilA = 0.0, dilE = 0.0;
+    for (int i = 0; i < 16; i++) {
+        float a = float(i) * 0.3926940;              // 2pi / 16
+        vec2 off = vec2(cos(a), sin(a)) * uTexel * uThick;
+        vec2 s = texture(uSel, vUv + off).rg;
+        dilA = max(dilA, s.r);
+        dilE = max(dilE, s.g);
+    }
+    // ring = dilated silhouette minus the silhouette itself -> a stroke
+    // hugging the object's outer boundary, uThick px wide everywhere
+    float ringA = clamp(dilA - clamp(sel.r, 0.0, 1.0), 0.0, 1.0);
+    float ringE = clamp(dilE - clamp(sel.g, 0.0, 1.0), 0.0, 1.0);
+    float strokeA = clamp(ringA * 1.6, 0.0, 1.0);
+    float strokeE = clamp(ringE * 1.6, 0.0, 1.0);
+    frag = vec4(sc.rgb + uActive * strokeA + uExtra * strokeE, 1.0);
+}
+"""

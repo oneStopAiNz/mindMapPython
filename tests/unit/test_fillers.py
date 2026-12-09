@@ -1,7 +1,8 @@
 """Phase 3 filler tests: generation spec, JSON codec, slab raycast math,
 and the edit actions (Delete now removes topics/assets/filler cubes; 'd' duplicates
-filler cubes and assets only — the original D15 'topics are not deletable' rule was
-lifted when webApp parity stopped being an enforced contract, D25)."""
+topics, filler cubes and assets — the original D15 'topics are not deletable/
+duplicable' rules were lifted when webApp parity stopped being an enforced
+contract, D25)."""
 
 import os
 
@@ -103,9 +104,47 @@ def test_delete_topic_removes_it_and_prunes_links(vp):
 
 
 def test_duplicate_on_topic_is_noop(vp):
-    t = vp._topic("topic1")
-    vp._set_selection("topic", t, "topic1", None)
-    assert vp.duplicate_selected() is None
+    """'d' now works on topics (D15 no-op lifted). Keep a guard: a STALE topic
+    selection whose uid no longer exists still does nothing."""
+    saved = list(vp.topics)
+    try:
+        vp._set_selection("topic", None, "ghost-uid", None)
+        assert vp.duplicate_selected() is None
+        assert vp.topics == saved
+    finally:
+        vp.topics = saved
+
+
+def test_duplicate_topic_adds_copy(vp):
+    """'d' clones a selected topic: fresh uid, +160 x, annotations copied, links
+    NOT copied, selection/gizmo move to the copy, fillers untouched."""
+    saved, saved_links = list(vp.topics), list(vp.links)
+    n_fill = sum(len(c["cubes"]) for c in vp.fillers)
+    try:
+        uid = "dup_me"
+        vp.topics.append({"uid": uid, "pos": [0, 70, 0], "rot": [0, 0, 0],
+                          "scale": [50, 100, 50], "color": (1, 1, 1), "message": "X",
+                          "light_off": True, "glitch": True, "_box_y": -20.0,
+                          "childViewIndex": 3})
+        vp.links.append({"a": uid, "b": "topic2"})
+        n_links = len(vp.links)
+        vp._set_selection("topic", vp._topic(uid), uid, None)
+        res = vp.duplicate_selected()
+        assert res and res[0] == "topic" and res[1] != uid
+        new_uid = res[1]
+        dup = vp._topic(new_uid)
+        assert dup is not None
+        assert dup["pos"][0] == pytest.approx(160.0) and dup["pos"][1:] == [70, 0]
+        assert dup["message"] == "X" and dup["light_off"] is True
+        assert dup["glitch"] is True                      # annotations copied
+        assert "childViewIndex" not in dup                # tour state not copied
+        assert vp._topic(uid)["pos"][0] == 0              # original untouched
+        assert len(vp.links) == n_links                   # no links cloned
+        assert vp._sel["uid"] == new_uid and vp.selected_uid == new_uid
+        assert sum(len(c["cubes"]) for c in vp.fillers) == n_fill
+        assert new_uid not in [x["uid"] for x in saved]
+    finally:
+        vp.topics, vp.links = saved, saved_links
 
 
 def test_delete_filler_removes_cube(vp):

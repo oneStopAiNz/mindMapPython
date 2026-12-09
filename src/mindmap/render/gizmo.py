@@ -323,7 +323,11 @@ class Gizmo:
         self._drag = {"kind": kind, "axis": axis,
                       "start_pos": list(self.target["pos"]),
                       "start_rot": list(self.target["rot"]),
-                      "start_scale": list(self.target["scale"])}
+                      "start_scale": list(self.target["scale"]),
+                      # same anchor offset center() uses — assets/arrow links
+                      # have _box_y 0, topics -20; hardcoding -20 made their
+                      # first drag step jump 20 units in y.
+                      "box_y": float(self.target.get("_box_y", -20.0))}
         if kind in ("axis", "saxis") or (kind == "scube" and axis != "all"):
             b = basis.get(axis, np.array([1.0, 0.0, 0.0])) if axis in "xyz" else basis[axis]
             view = c - np.asarray(cam_eye, "f8")
@@ -334,36 +338,50 @@ class Gizmo:
                 self._drag = None
                 return
             n = n / nn
+            self._drag["plane_n"] = n
+            # Grab offset measured ON the axis: drags move DELTAS from this, so
+            # the object never jumps to the cursor. (Old bug: the first move
+            # added the whole center->hit vector — an instant snap-in offset —
+            # and near-parallel rays projected to astronomic distances.)
+            p0 = self._axis_hit(o, d, c, b)
+            self._drag["t0"] = float((p0 - c) @ b)
+            self._drag["start_hit"] = p0.tolist()
+            if kind != "axis":
+                t0 = self._drag["t0"]
+                self._drag["saxis_t0"] = t0 if abs(t0) > 1e-3 else L * 0.1
         elif kind == "plane":
             b1, b2 = basis[axis[0]], basis[axis[1]]
-            n = np.cross(b1, b2)
-            n /= max(np.linalg.norm(n), 1e-9)
+            dn = np.asarray(d, "f8")
+            dn = dn / max(np.linalg.norm(dn), 1e-12)
+            # Screen-facing drag plane through the gizmo centre (Blender-style):
+            # cursor motion maps ~1:1 to world units at the gizmo depth, so
+            # sensitivity is uniform and — unlike the constraint-plane solve —
+            # a cursor sliding toward the plane's horizon cannot diverge.
+            self._drag["plane_n"] = -dn
+            p0 = self._hit(o, d, c, -dn)               # ray point nearest the centre
+            if p0 is None:
+                self._drag = None
+                return
+            self._drag["start_hit"] = p0.tolist()
+            self._drag["k0"] = (float((p0 - c) @ b1), float((p0 - c) @ b2))
         elif kind == "circle":
-            n = basis[axis]
+            self._drag["plane_n"] = n = basis[axis]
+            p0 = self._hit(o, d, c, n)
+            self._drag["start_hit"] = p0.tolist() if p0 is not None else None
+            if p0 is not None:
+                self._drag["circle_v0"] = (p0 - c).tolist()
         else:  # trackball / scube-all
-            n = -d
-        self._drag["plane_n"] = n
-        p0 = self._hit(o, d, c, n)
-        self._drag["start_hit"] = p0.tolist() if p0 is not None else None
-        if kind == "axis" or kind == "plane":
-            if p0 is None:
-                if kind == "axis":
-                    p0 = self._axis_hit(o, d, c, basis[axis])
-                else:
-                    self._drag = None
-                    return
-        if kind == "saxis" or (kind == "scube" and axis != "all"):
-            if p0 is None:
-                p0 = self._axis_hit(o, d, c, basis[axis])
-            v = float((p0 - c) @ basis[axis]) if p0 is not None else 0.0
-            self._drag["saxis_t0"] = v if abs(v) > 1e-3 else L * 0.1
-        elif kind == "scube":
-            dirv = np.array([1.0, 1.0, 1.0]) / math.sqrt(3.0)
-            v = float((p0 - c) @ dirv) if p0 is not None else 0.0
-            self._drag["all_t0"] = v if abs(v) > 1e-3 else L * 0.1
-        if kind == "circle" and p0 is not None:
-            v0 = p0 - c
-            self._drag["circle_v0"] = v0.tolist()
+            n = -np.asarray(d, "f8")
+            self._drag["plane_n"] = n
+            p0 = self._hit(o, d, c, n)
+            self._drag["start_hit"] = p0.tolist() if p0 is not None else None
+            if kind == "scube":
+                dirv = np.array([1.0, 1.0, 1.0]) / math.sqrt(3.0)
+                v = float((p0 - c) @ dirv) if p0 is not None else 0.0
+                self._drag["all_t0"] = v if abs(v) > 1e-3 else L * 0.1
+            else:
+                self._drag["k0"] = ((p0 - c).tolist() if p0 is not None
+                                    else [0.0, 0.0, 0.0])
 
     def _hit(self, o, d, c, n):
         denom = float(d @ n)
@@ -389,51 +407,64 @@ class Gizmo:
         u = (A * D2 - B * D1) / denom
         return c0 + b * u
 
+    GRAZE_TOL = 0.02      # |cos| below which a drag ray is "in-plane": refuse, never teleport
+
     def drag(self, o, d, cam_eye):
         if not self._drag or not self.target:
             return False
         drag = self._drag
         kind, axis = drag["kind"], drag["axis"]
-        c0 = np.array([drag["start_pos"][0], drag["start_pos"][1] - 20.0, drag["start_pos"][2]])
+        o = np.asarray(o, "f8")
+        d = np.asarray(d, "f8")
+        c0 = np.array([drag["start_pos"][0],
+                       drag["start_pos"][1] + drag.get("box_y", -20.0),
+                       drag["start_pos"][2]])
         basis = self.basis()
-        p = self._hit(o, d, c0, drag["plane_n"])
-        if p is None:
-            if kind == "axis" or kind == "saxis" or (kind == "scube" and axis != "all"):
-                p = self._axis_hit(o, d, c0, basis[axis])
-            else:
-                return False
         if kind == "axis":
             b = basis[axis]
-            t = float((p - c0) @ b)
-            self.target["pos"] = [drag["start_pos"][i] + t * b[i] for i in range(3)]
+            # Closest approach of the mouse ray to the axis: bounded for EVERY
+            # cursor position (a ray-plane solve explodes near edge-on angles).
+            t = float((self._axis_hit(o, d, c0, b) - c0) @ b)
+            dt = t - drag.get("t0", 0.0)
+            self.target["pos"] = [drag["start_pos"][i] + dt * b[i] for i in range(3)]
             return True
+        if kind == "saxis" or (kind == "scube" and axis != "all"):
+            b = basis[axis]
+            t = float((self._axis_hit(o, d, c0, b) - c0) @ b)
+            t0 = drag.get("saxis_t0", 1.0)
+            f = max(t / t0, 0.02) if abs(t0) > 1e-6 else 1.0
+            idx = AXES[axis]
+            self.target["scale"] = [s * (f if i == idx else 1.0)
+                                    for i, s in enumerate(drag["start_scale"])]
+            return True
+        denom = float(d @ drag["plane_n"])
+        if abs(denom) < self.GRAZE_TOL:      # nearly edge-on: refuse this step
+            return False
+        p = self._hit(o, d, c0, drag["plane_n"])
+        if p is None:
+            return False
         if kind == "plane":
             du = p - c0
             a1, a2 = axis[0], axis[1]
-            k1, k2 = float(du @ basis[a1]), float(du @ basis[a2])
+            k0 = drag.get("k0", (0.0, 0.0))
+            k1 = float(du @ basis[a1]) - k0[0]
+            k2 = float(du @ basis[a2]) - k0[1]
             pos = list(drag["start_pos"])
             for i in range(3):
                 pos[i] += basis[a1][i] * k1 + basis[a2][i] * k2
             self.target["pos"] = pos
             return True
         if kind == "circle":
+            v0 = np.array(drag.get("circle_v0", [0.0, 0.0, 0.0]), "f8")
+            if float(np.linalg.norm(v0)) < 1e-9:
+                return False
             v = p - c0
-            v0 = np.array(drag["circle_v0"])
             b = basis[axis]
             cos_ = np.clip(float(v0 @ v) / (max(np.linalg.norm(v0) * np.linalg.norm(v), 1e-9)), -1, 1)
             ang = math.acos(cos_) * float(np.sign(np.dot(np.cross(v0, v), b)))
             r = list(drag["start_rot"])
             r[AXES[axis]] += ang
             self.target["rot"] = r
-            return True
-        if kind == "saxis" or (kind == "scube" and axis != "all"):
-            b = basis[axis]
-            t = float((p - c0) @ b)
-            t0 = drag.get("saxis_t0", 1.0)
-            f = max(t / t0, 0.02) if abs(t0) > 1e-6 else 1.0
-            idx = AXES[axis]
-            self.target["scale"] = [s * (f if i == idx else 1.0)
-                                    for i, s in enumerate(drag["start_scale"])]
             return True
         if kind == "scube" and axis == "all":
             dirv = np.array([1.0, 1.0, 1.0]) / math.sqrt(3.0)
@@ -443,7 +474,7 @@ class Gizmo:
             self.target["scale"] = [s * f for s in drag["start_scale"]]
             return True
         if kind == "trackball":
-            du = p - c0
+            du = (p - c0) - np.array(drag.get("k0", [0.0, 0.0, 0.0]), "f8")
             self.target["pos"] = [drag["start_pos"][i] + du[i] for i in range(3)]
             return True
         return False

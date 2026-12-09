@@ -99,6 +99,69 @@ def test_local_space_basis_rotates_with_object():
     assert tuple(round(v) for v in b2["x"]) == (1, 0, 0)
 
 
+# ------------------------------------------------------------------ drag feel
+def test_drag_has_no_snap_in_on_first_move():
+    """Dragging with the SAME ray that grabbed the handle moves NOTHING:
+    the begin-time grab offset must be subtracted, else the object teleports
+    by center->cursor the instant the mouse twitches (user-reported)."""
+    g = make_gizmo()
+    c = g.center()
+    eye = np.array([300.0, 260.0, -300.0])
+    start = c + np.array([g.size(eye) * 0.6, 0.0, 0.0])
+    d0 = (start - eye) / np.linalg.norm(start - eye)
+    g.begin_drag(("axis", "x"), eye, d0, eye)
+    before = list(g.target["pos"])
+    g.drag(eye, d0, eye)
+    assert np.allclose(g.target["pos"], before)
+
+
+def test_axis_drag_bounded_for_far_cursor():
+    """A cursor far down the axis line moves far — but a cursor thrown AWAY
+    from the line (the old ray-plane blowup zone) stays bounded."""
+    g = make_gizmo()
+    c = g.center()
+    eye = np.array([300.0, 260.0, -300.0])
+    start = c + np.array([g.size(eye) * 0.6, 0.0, 0.0])
+    d0 = (start - eye) / np.linalg.norm(start - eye)
+    g.begin_drag(("axis", "x"), eye, d0, eye)
+    # ray grazing the axis plane toward a distant off-axis point
+    far = c + np.array([40.0, 0.0, -9000.0])
+    d1 = (far - eye) / np.linalg.norm(far - eye)
+    before = list(g.target["pos"])
+    g.drag(eye, d1, eye)
+    assert abs(g.target["pos"][0] - before[0]) < 6 * g.size(eye)
+
+
+def test_plane_drag_small_move_stays_small_near_horizon():
+    """Plane drags map the cursor on a screen-facing plane: a ~0.2 deg cursor
+    nudge moves the object a couple of world units — even when the pointer
+    rays sit near the constraint plane's horizon, where the old ray-plane
+    solve projected to 1e4+ units (the wildly-sensitive offscreen flights)."""
+    g = make_gizmo()
+    c = g.center()
+    eye = np.array([300.0, 260.0, -300.0])
+    grab = c + np.array([g.size(eye) * 0.3, g.size(eye) * 0.3, 0.0])
+    d0 = (grab - eye) / np.linalg.norm(grab - eye)
+    g.begin_drag(("plane", "xy"), eye, d0, eye)
+    before = list(g.target["pos"])
+    far = eye + 9000.0 * d0 + np.array([0.0, 0.0, 30.0])   # grazing the horizon
+    d1 = (far - eye) / np.linalg.norm(far - eye)
+    assert g.drag(eye, d1, eye) is True
+    disp = np.linalg.norm(np.array(g.target["pos"]) - np.array(before))
+    assert disp < 50.0
+
+
+def test_trackball_no_snap_in():
+    g = make_gizmo()
+    c = g.center()
+    eye = np.array([300.0, 260.0, -300.0])
+    d0 = (c - eye) / np.linalg.norm(c - eye)
+    g.begin_drag(("trackball", "c"), eye, d0, eye)
+    before = list(g.target["pos"])
+    g.drag(eye, d0, eye)
+    assert np.allclose(g.target["pos"], before, atol=1e-9)
+
+
 # ------------------------------------------------- gizmo size shortcut (D25)
 def test_default_size_is_smallest():
     from mindmap.render.gizmo import SIZE_DEFAULT, SIZE_MIN
