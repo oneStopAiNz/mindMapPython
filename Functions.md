@@ -23,12 +23,19 @@ Primary sources: `docs/parity-spec.md` (historical recovery record),
 .venv\Scripts\python -m mindmap.app.main --screenshot out.png     # capture first frames and exit (CI smoke)
 .venv\Scripts\python -m mindmap.app.main --assets DIR             # queue every *.glb in DIR (grid layout)
 .venv\Scripts\python -m mindmap.app.main tmp\scene200.json --perf 150   # render N frames, print perf stats, exit
+.venv\Scripts\python -m mindmap.app.main monkeyPaw.json --export-html viewer.html  # headless HTML viewer export, then exit
 ```
 (`src/mindmap/app/main.py`)
 
 CI/automation boot environment variables: `MINDMAP_GIZMO=translate|rotate|scale`,
 `MINDMAP_SAO=0|1`, `MINDMAP_GLITCH=<uid>`, `MINDMAP_LIGHTOFF=all|uid,uid`,
-`MINDMAP_ADDGLB=a.glb;b.glb`, `MINDMAP_ASSET_LABEL=text`, `MINDMAP_SELECTASSET=i`.
+`MINDMAP_ADDGLB=a.glb;b.glb`, `MINDMAP_ASSET_LABEL=text`, `MINDMAP_SELECTASSET=i`,
+`MINDMAP_IMAGES_DIR=folder` (relocates the image-attachment library; default
+`assets/images` beside the GLB assets folder),
+`MINDMAP_EXPORT=out.html` (GUI boot exports the LIVE viewport to a
+self-sustaining HTML viewer after load, prints `[export-html]`, then exits —
+the env hooks above are reflected in the exported file exactly as in the
+window).
 
 When a scene file is given on the command line, the default boot map is never
 built; the file streams in through a floating **progress wheel** instead, and a
@@ -48,14 +55,15 @@ failed load falls back to the default map.
   | SHADOW TOGGLE | Turns the SAO ambient-occlusion post-process on/off |
   | ADD TOPIC | Opens the Add-Topic modal |
   | ADD GLB | Multi-file picker to import GLB models |
+  | IMAGES | Opens the standalone Image Gallery window (§6.12); if the current topic/asset selection owns images, the gallery opens pre-filtered to it |
   | SAVE | Save scene → `scene.json` file dialog |
   | LOAD | Load scene → file dialog (opens to the web corpus folder) |
   | OUTLINER | Toggles the Scene Outliner window (§2, "Scene Outliner") |
 - **Native menu bar** (replaces the web app's blue floating-button rail, D25):
-  - **File**: Save Scene… `Ctrl+S` · Load Scene… `Ctrl+O` · Go Back `Alt+Left` / Scene Home `Alt+Home` / Go Forward `Alt+Right` (§6.11) · Add GLB Assets… `Ctrl+I` · Exit `Ctrl+Q`
-  - **Edit**: Undo `Ctrl+Z` · Redo `Ctrl+Shift+Z` · Add Topic… `Ctrl+T` · Duplicate `Ctrl+D` · Delete · Focus Selection `Ctrl+F` · Edit Text · Topic Color · **Sub-Scene (open/create)** `Ctrl+Shift+O` (§6.10)
+  - **File**: Save Scene… `Ctrl+S` · Load Scene… `Ctrl+O` · Go Back `Alt+Left` / Scene Home `Alt+Home` / Go Forward `Alt+Right` (§6.11) · Add GLB Assets… `Ctrl+I` · **Export HTML Viewer…** `Ctrl+Shift+H` (§6.13) · Exit `Ctrl+Q`
+  - **Edit**: Undo `Ctrl+Z` · Redo `Ctrl+Shift+Z` · Add Topic… `Ctrl+T` · Duplicate `Ctrl+D` · Delete · Focus Selection `Ctrl+F` · Edit Text · Topic Color · **Attach Images…** `Ctrl+Shift+I` (`i`) (§6.12) · **Sub-Scene (open/create)** `Ctrl+Shift+O` (§6.10)
   - **Transform**: Translate/Rotate/Scale gizmo · Local/World space toggle · Gizmo Bigger `Ctrl++` · Gizmo Smaller `Ctrl+-` · Gizmo Size Reset `Ctrl+0`
-  - **View** (checkable, kept in sync with keyboard state): Camera Home `Ctrl+H` · Show Link Helpers `Ctrl+L` · Select/Edit Mode `Ctrl+E` · Screen-Space Panning `Ctrl+Shift+S` · Shadow Toggle (SAO) `Ctrl+A` · **Scene Outliner** `Ctrl+G` (the checkmark mirrors the window state — closing it from its own title bar unticks it too)
+  - **View** (checkable, kept in sync with keyboard state): Camera Home `Ctrl+H` · Show Link Helpers `Ctrl+L` · Select/Edit Mode `Ctrl+E` · Screen-Space Panning `Ctrl+Shift+S` · Shadow Toggle (SAO) `Ctrl+A` · **Image Gallery…** `Ctrl+Shift+G` (§6.12) · **Scene Outliner** `Ctrl+G` (the checkmark mirrors the window state — closing it from its own title bar unticks it too)
   - **Help**: Mouse && Shortcuts… — a controls sheet **generated live from the keymap**, so it can never drift from actual bindings.
 - **Status bar**: every action reports there (selections, edits, imports, undo state).
 - **Sliding overlay panels** (over the viewport, slide-in animation like the web popups):
@@ -64,7 +72,13 @@ failed load falls back to the default map.
 - **ProgressOverlay**: floating animated wheel during scene loads, with staged
   labels ("Decoding scene data" → "Building N topics" → "Restoring skyline" →
   "Queueing N GLB assets" → "Scene built").
-- **Drag & drop**: drop `.glb` files anywhere on the window to import them (§7).
+- **Drag & drop**: drop `.glb` files anywhere on the window to import them (§7); drop **image** files (png/jpg/jpeg/gif/bmp/webp/tif) to attach them to the selected topic/asset with tags (§6.12).
+- **Image Gallery** (`app/gallery.py`) — the standalone picture viewer; full
+  description in §6.12. Opened via the IMAGES header button or
+  **View ▸ Image Gallery…** `Ctrl+Shift+G`; it is a separate top-level window
+  (like the floated outliner), so it can be dragged onto a second screen and
+  maximized; the gallery keys are local to that window and never reach the
+  viewport keymap.
 - **Scene Outliner** (`app/outliner.py`) — a slim element tree of the open scene:
   - Open via the **OUTLINER** header button or **View ▸ Scene Outliner `Ctrl+G`**.
     The first open **spawns it as its own window** beside the main window's top
@@ -393,6 +407,127 @@ the header's left end (or File ▸ Go Back / Scene Home / Go Forward):
 - `SceneNavHistory` is pure Python (Qt-free) — unit-tested in
   `tests/unit/test_scene_nav.py`.
 
+### 6.12 Image attachments & the gallery viewer (key `i`, IMAGES button)
+
+(`mindmap/images.py`, `app/images_ui.py`, `app/gallery.py`,
+`app/gallery_tags.py`, `app/image_canvas.py` — app addition, 2026-12-10)
+
+**Attaching.** Select a **topic** or **GLB asset** and press `i`
+(or Edit ▸ Attach Images… `Ctrl+Shift+I`, or drag image files onto the
+window): pick one or more pictures (png · jpg · jpeg · gif · bmp · webp ·
+tif · tiff), and the **tag dialog** opens — a "Tags for all" line plus one tag
+field per file (comma/semicolon separated; deduped case-insensitively). Each
+chosen file is **copied** into the assets folder under `images/` under a fresh
+uid, and its metadata is saved next to it with the **same uid stem**:
+
+    assets/images/<uid>.png        the picture (original format kept)
+    assets/images/<uid>.json       {"uid", "file", "title", "owner", "tags", "created"}
+
+The sidecar's `owner` is the link: `{kind: topic|asset|library, uid, label}` —
+the topic/asset uid the image was attached to, with a name snapshot. Nothing
+is added to the topic/asset itself and `scene.json` stays otherwise untouched,
+so attachments live independently of scene saves and stay shared across
+scenes. Nothing is selected? The images still import — onto the gallery's
+**Unsorted** shelf (owner kind `library`) instead of being refused.
+`MINDMAP_IMAGES_DIR` relocates the folder.
+
+**Viewing.** The **Image Gallery** window (IMAGES header button /
+View ▸ Image Gallery… `Ctrl+Shift+G` / opened automatically after an attach
+if it was already up) is a full viewer over every `<uid>.json` in the folder:
+
+| Control | What it does |
+|---|---|
+| Search box | tag text search — comma/space tokens, **AND**, substring, case-insensitive |
+| Tag sidebar | every library tag + its image count; check tags to filter (checks AND onto the search) |
+| Thumbnail strip | click or `←`/`→`/`Space` to flick through the filtered set (wraps) |
+| Canvas | mouse **wheel zooms at the cursor**, **drag pans**, `+`/`-` step, `0`/Fit, `1` for 1:1 |
+| `▶ Slideshow` / `P` | auto-advance with a selectable interval (1–10 s) |
+| `⛶ Fullscreen` / `F` / double-click | borderless presentation (chrome rows hidden); `Esc` leaves |
+| Caption | position, file title, **live owner** name (kind + missing detection), tags, pixel size |
+| Tag editor | chips of the current image — **click a chip to remove** the tag; type + `Enter` to add (commas = several). Every edit writes straight back to that image's `<uid>.json` |
+| Owner chip / filter | opened from a selection with images, the gallery starts filtered to that owner; click the chip to clear |
+| Import… / `I` | add pictures to the library (dropping files on the gallery does the same) |
+| Re-attach | relink the current image to whatever the viewport has selected now — fixes images orphaned by duplicates and imports from the Unsorted shelf |
+| Delete / `Del` | remove picture + sidecar after a confirm |
+
+Tag edits are persistent library state, not scene edits: they survive reloads,
+apply wherever the entity appears, and are **not undoable** with `Ctrl+Z`.
+When an owner was deleted or is absent from the current scene the caption
+reads `… (missing)` — the images stay in the library and can be re-attached.
+
+**Identity.** GLB asset entries in `scene.json` carry a stable `"uid"` (topics
+always had one): `_new_asset_node` reuses it across save/load so image owner
+links keep resolving. Files saved **before** the uid existed (typical of older
+sub-scenes) get a uid *derived deterministically* from `(file, name,
+occurrence)` at load, so an asset's identity — and therefore its attached
+images — stays the same on every reload instead of being re-rolled to a fresh
+random uuid. A freshly `ADD GLB`-imported placement instead gets its own
+random uuid4 (distinct even when it shares a file/name with an existing
+asset). `d` duplication still mints a fresh uid — and deliberately does **not**
+copy image attachments; re-attach them from the gallery if you want the copy to
+show them too.
+
+### 6.13 HTML viewer export (File ▸ Export HTML Viewer… `Ctrl+Shift+H`)
+
+(`src/mindmap/htmlexport/`, GUI glue `app/export_html.py`)
+
+Packs the **current scene graph into ONE self-sustaining `.html`** — no
+network, no side files, no libraries: the viewer JS, CSS, GLSL, every scene,
+sub-scene, GLB model and texture is embedded. It is a read & navigate format
+only: **no edit features** (no gizmo, popups, undo, header buttons).
+
+* **What travels 1:1:** the whole `o` sub-scene graph (linked files loaded
+  recursively from disk, cycles capped; a missing link is seeded with the
+  same basic setup the app would create and tagged "(recreated)" in the
+  viewer); topics with their Light/Text/Box colours, point lights (24-cap,
+  app order), extruded 3D text (Python-baked helvetiker meshes), glitch
+  flags; links with curves + arrow cones (orange when pinned); the 3×500
+  skyline; every GLB parsed through the app's own `assets.glb` pipeline —
+  geometry deduped by SHA1, textures re-encoded PNG-in-base64, D22 seating
+  and D23 legacy-lift healing applied so models land exactly where the app
+  shows them; per-scene cameras + the insertion marker.
+* **Viewport state at export time** is baked in: SAO on/off, link-helper
+  visibility, screen-space panning, and (CLI mode) every `MINDMAP_*` env
+  hook plus `--assets` — a file exported from a booted scene looks like
+  that scene, including headless `--export-html` runs.
+* **Gallery attachments ride along (§6.12):** the exporter scans the same
+  image library the gallery uses (`MINDMAP_IMAGES_DIR`, default
+  `assets/images`) and embeds every picture whose sidecar `owner.uid` names
+  an exported topic/asset — original bytes kept (tiff converted to PNG),
+  identical files deduped to one blob. In the viewer, selecting an entity
+  with pictures shows a **thumbnail strip**; press **`i`** (or click a
+  thumbnail) for the lightbox with the gallery canvas controls: wheel zoom
+  at the cursor, drag pan, `←`/`→` browse, `+`/`-` step, `0` fit, `1` 1:1,
+  `Esc` closes.
+* **Viewer controls** (documented in an in-page help card, `H` hides it):
+  left-drag pan (world or camera plane per the exported panning flag),
+  middle-drag up/down, right-drag orbit (damping-free, same clamps:
+  distance 100–800, polar ≤ 90°, target-Y band), wheel dolly, click select
+  (+shift, last-two buffer) with the Blender-style silhouette stroke,
+  double-click object = fly (1500 ms tween), **`f`** = focus selection
+  (1000 ms, Exponential.InOut, settle +100y −200z), **`o`** = open the
+  selected topic/asset's embedded sub-scene, **`Esc`/`Backspace`** = back
+  toward the parent scene (from a sub-scene it exits it; at the root it
+  reports "already at scene home"), `Alt+Left/Home/Right` = full embedded
+  scene history (browser-chord fallbacks provided because Alt+Left is
+  often swallowed by the browser). All camera/tween values come from
+  `spec_constants` through the payload `style` dict (single source of
+  truth; a parity test pins the shader constants).
+* **Rendering parity:** hand-ported WebGL2 twin of the moderngl pipeline —
+  ground grid, fog, 4-light rig + per-entity point lights, Lambert/text/tex
+  passes, the three.js-faithful SAO chain (same params, blur weights from
+  the Python `render/sao.py`), and the selection mask + stroke post passes.
+* **Where it lands:** GUI asks for a path (defaults `<scene-stem>.html`
+  beside the scene, unsaved boot scene exports the LIVE state; queued GLBs
+  are pumped first so no model is skipped). CLI runs fully headless:
+  `mindmapapp scene.json --export-html out.html`. Large graphs are large
+  (the monkeyPaw set ≈ 250 MB html): `--split` writes a `<name>.bin`
+  gzipped sidecar instead — keep the pair together and open it over a tiny
+  local HTTP server (double-clicking a split export hits `file://` fetch
+  restrictions; the single file double-clicks fine).
+* Report lines list scenes/topics/assets/parts/quarantined; unresolvable or
+  Draco GLBs are quarantined silently-for-viewer exactly like the app.
+
 ---
 
 ## 7. GLB assets
@@ -415,6 +550,9 @@ the header's left end (or File ▸ Go Back / Scene Home / Go Forward):
   colors, `t` label, `l` light — everything a topic can do.
 - Manifests persist additively inside `scene.json` under `"assets"` — the old
   web app ignores the key harmlessly, so files stay bidirectionally compatible.
+  Each entry now also carries a stable additive `"uid"` (see §6.12): an asset
+  keeps one identity across save/load, which is what image-attachment sidecars
+  link to. `d` duplicates still mint a fresh uid (attachments are not copied).
 - **Legacy self-heal** (D23): files saved by an early buggy build carrying a
   baked-in ground lift are detected and stripped on load ("auto-healed N
   legacy asset lift(s)" in the status bar).
@@ -493,6 +631,16 @@ the header's left end (or File ▸ Go Back / Scene Home / Go Forward):
   key after `uid` (never emitted when unlinked, so the frozen web topic shape
   is untouched); asset manifest entries carry `"subscene"` too. Paths are
   stored relative to the scene file's directory.
+- **Image attachments** (§6.12) do NOT live in `scene.json`: the pictures are
+  files under `assets/images/` (the GLB folder's sibling; `MINDMAP_IMAGES_DIR`
+  relocates) named by uid, and each uid has a matching `<uid>.json` sidecar
+  with the tags + `{kind, uid, label}` owner link. Saving/loading a scene never
+  touches them; the gallery scans the folder. Asset manifest entries gained a
+  stable additive `"uid"` key so those owner links survive save/load cycles.
+  **Legacy files** whose assets predate the `"uid"` key have it *derived from
+  `(file, name, occurrence)`* at load (deterministic, so links stay put across
+  reloads) rather than re-rolled randomly — the fix for images appearing
+  detached from an asset in a sub-scene.
 - **Current-scene awareness**: the window remembers the path it saved to or
   loaded from (`MainWindow.scene_path`, set by SAVE, LOAD, `open_scene` and the
   CLI argument). It drives the `o` sub-scene folder name and link resolution;
@@ -525,6 +673,7 @@ the tree forwards every press to the keymap/menu chain first (§2).
 | `t` | Text popup (label + transform) |
 | `m` | Apply animated glitch shader to selected topic |
 | `o` | Sub-scene: open linked scene of selected topic/asset, or create one (asks name) |
+| `i` | Attach image file(s) + tags to the selected topic/asset (assets/images uid + sidecar; §6.12) |
 | `PageDown` / `PageUp` | Tour linked children back / forward |
 | `[` / `]` | Camera pose history prev / next |
 | `Ctrl+Enter` | (inside text popup) commit text / create topic |
@@ -534,6 +683,9 @@ the tree forwards every press to the keymap/menu chain first (§2).
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / Redo |
 | `Ctrl+T` / `Ctrl+D` / `Ctrl+F` | Add Topic / Duplicate / Focus |
 | `Ctrl+Shift+O` | Sub-Scene (menu twin of `o`) |
+| `Ctrl+Shift+I` | Attach Images… (menu twin of `i`) |
+| `Ctrl+Shift+H` | Export HTML Viewer… — self-sustaining read-only viewer (§6.13) |
+| `Ctrl+Shift+G` | Open the Image Gallery window (§6.12) |
 | `Alt+Left` / `Alt+Right` | Scene file back / forward — header pills (§6.11) |
 | `Alt+Home` | Scene file home — the session's first opened/saved scene (§6.11) |
 | `Ctrl+H` | Camera home |
@@ -543,6 +695,12 @@ the tree forwards every press to the keymap/menu chain first (§2).
 | `Ctrl+A` | Toggle SAO "shadow" |
 | `Ctrl+G` | Toggle the Scene Outliner window (§2) |
 | `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Gizmo bigger / smaller / reset |
+
+Gallery-window-local keys (`i`/`←`/`→`/`Space`/`P`/`F`/`Esc`/`Del`/`+`/`-`/`0`/`1`)
+live on the Image Gallery widget itself and are **not** part of the viewport
+keymap table — see §6.12. They reach the gallery because it is a separate
+top-level window (its own focus scope), so they never collide with the bare
+viewport keys even when the gallery is open beside the 3D view.
 
 ## 12. Mouse reference
 
@@ -559,6 +717,10 @@ the tree forwards every press to the keymap/menu chain first (§2).
 | Wheel | Dolly |
 | Gizmo drag | Move/rotate/scale with live link-curve rebuild |
 | Drag `.glb` onto window | Import asset(s) |
+| Drag image files onto window | Attach to the selected topic/asset with a tag prompt (no selection → Unsorted shelf, §6.12) |
+| Gallery: wheel | Zoom the canvas at the cursor |
+| Gallery: drag on canvas | Pan (scroll-hand) |
+| Gallery: double-click canvas | Toggle fullscreen presentation |
 
 ---
 
@@ -569,6 +731,21 @@ the tree forwards every press to the keymap/menu chain first (§2).
   tour double-advance (§7.2); "delete-then-create" keyboard topic path
   (§7.8); inverted light-enabled serialization; links saved on start topics
   only.
+- **Image attachments are file-side, not scene-side (§6.12)**: importing,
+  tagging and re-attaching edit files under `assets/images/` and are **not**
+  part of the undo timeline — `Ctrl+Z` never removes a picture or reverts a
+  tag. Deleting the owner entity (topic/asset) leaves its images in the
+  library as "(missing)" entries the gallery can re-attach; it never deletes
+  the files behind your back. Duplicate `d` does not carry a copy's tags.
+  Sidecar owner `label` is a snapshot refreshed only via Re-attach; the
+  gallery caption always prefers the **live** entity name, falling back to the
+  snapshot when the owner is gone.
+- **Derived legacy asset uids are file+name scoped (§6.12)**: for pre-uid scene
+  files the fallback identity comes from `(file, name, occurrence)`, so two
+  *different* scenes that both hold an asset with the same model file and the
+  same name will surface the same image set. Saving the scene pins an explicit
+  `"uid"` and makes the link scene-local again. Newly `ADD GLB` imports are
+  unaffected (they get a random uuid4 immediately).
 - **Fixed where the web crashed**: `[`/`]` on empty pose history no-ops (D4).
 - **Fixed gizmo drag bugs (2026-12-09)**: `Gizmo.drag` (a) never subtracted the
   begin-time grab offset, so the first mouse move re-applied the
@@ -636,7 +813,7 @@ the tree forwards every press to the keymap/menu chain first (§2).
 | Feature | Module |
 |---|---|
 | App entry / CLI | `src/mindmap/app/main.py` |
-| Window shell, popups, actions | `src/mindmap/app/window.py` |
+| Window shell, popups, actions | `src/mindmap/app/window.py` (+ popup glue `color_popup.py`, `text_popup.py`) |
 | Scene Outliner dock (element tree, float/dock/maximize) | `src/mindmap/app/outliner.py` |
 | Menu bar + controls sheet | `src/mindmap/app/menubar.py` |
 | Keyboard registry | `src/mindmap/app/keymap.py` |
@@ -645,6 +822,10 @@ the tree forwards every press to the keymap/menu chain first (§2).
 | Link curves + draggable arrow anchors | `src/mindmap/render/procedural.py` (`link_anchor`), `src/mindmap/render/sceneops.py` (`LinkHelperAdapter`), `viewport_paint.py` (`_rebuild_dynamic`) |
 | Edits: add/delete/duplicate, **links**, tours, camera api | `src/mindmap/app/viewport_actions.py` |
 | Sub-scenes (`o`): seed, folder naming, link persistence | `src/mindmap/app/subscene.py` |
+| HTML viewer export: scenes/assets/textures packing, payload, viewer | `src/mindmap/htmlexport/` (`collect.py`, `build.py`, `bake.py`, `pack.py`, `style.py` + `static/*.js`), GUI glue `src/mindmap/app/export_html.py`, CLI `--export-html` / `MINDMAP_EXPORT` |
+| Image attachments: uid store, sidecar tags, search | `src/mindmap/images.py` (Qt-free), `src/mindmap/app/images_ui.py` |
+| Image Gallery window: filter, thumbnails, tag chips | `src/mindmap/app/gallery.py`, `src/mindmap/app/gallery_tags.py` |
+| Gallery zoom/pan canvas, attach tag dialog | `src/mindmap/app/image_canvas.py`, `app/dialogs.py` (`AttachImagesDialog`) |
 | Scene back/home/forward history + header pills (§6.11) | `src/mindmap/app/scenenav.py` |
 | Undo/redo snapshots | `src/mindmap/app/history.py` |
 | GLB pipeline | `src/mindmap/app/viewport_assets.py`, `src/mindmap/assets/` |

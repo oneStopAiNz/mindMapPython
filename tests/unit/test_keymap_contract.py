@@ -17,7 +17,7 @@ EXPECTED_ACTIONS = {
     "gizmo_grow", "gizmo_shrink",
     "duplicate_selected", "delete_selected", "toggle_select_mode",
     "focus_selection", "light_or_link", "open_color_popup", "open_text_popup",
-    "apply_animated_shader", "open_or_create_subscene",
+    "apply_animated_shader", "open_or_create_subscene", "attach_images",
     "tour_child_back", "tour_child_forward",
     "pose_prev", "pose_next", "commit_text",
 }
@@ -29,6 +29,14 @@ def test_subscene_key_bound():
     assert [b.key for b in rows] == ["o"]
     assert rows[0].when == ()               # guards live in the handler
     assert "o" in GLOBAL_KEYS               # suppressed while a popup is open
+
+
+def test_attach_images_key_bound():
+    """App addition: bare 'i' attaches images (+tags) to the selection."""
+    rows = [b for b in SPEC_BINDINGS if b.action == "attach_images"]
+    assert [b.key for b in rows] == ["i"]
+    assert rows[0].when == ()               # guards live in the handler
+    assert "i" in GLOBAL_KEYS               # suppressed while a popup is open
 
 
 def test_every_expected_action_is_bound():

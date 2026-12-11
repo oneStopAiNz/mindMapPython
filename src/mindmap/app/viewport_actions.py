@@ -288,6 +288,10 @@ class ActionsMixin:
             # duplicate gets its own uid + annotation defaults, then shift it
             entry = self.nodes_to_manifest()[self.asset_nodes.index(self._sel["obj"])]
             dup = self._new_asset_node(entry)
+            # _new_asset_node reuses the manifest uid (save/load stability);
+            # a duplicate is a NEW entity — fresh uid, so image attachments and
+            # the text-mesh cache never have two owners with one identity
+            dup["uid"] = str(uuid.uuid4())
             dup["transform"]["position"][0] += 160.0
             self.asset_nodes.append(dup)
             if src["file"] in self._asset_files:

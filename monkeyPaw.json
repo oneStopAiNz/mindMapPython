@@ -25086,29 +25086,30 @@
     ],
     "camera": {
         "position": {
-            "x": -3.01560126674633,
-            "y": 119.75536934469392,
-            "z": -422.927489202821
+            "x": 330.2872308212362,
+            "y": 232.7885114377548,
+            "z": -376.7374051257199
         },
         "rotation": {
             "isEuler": true,
-            "_x": -0.463647609000806,
-            "_y": -3.141592653589793,
+            "_x": -0.6733928087965666,
+            "_y": 2.83643014810747,
             "_z": 0.0,
             "_order": "XYZ"
         }
     },
     "target": {
         "position": {
-            "x": -3.01560126674633,
-            "y": 19.755369344693918,
-            "z": -222.92748920282094
+            "x": 246.79572860132748,
+            "y": 11.090358078479767,
+            "z": -111.68657179758937
         }
     },
     "assets": [
         {
             "file": "C:/Users/User/mindMapPython/assets/cemetery_00001.glb",
             "name": "cemetery_00001",
+            "uid": "d97eb827-8635-4368-a344-6ed810a8c555",
             "transform": {
                 "position": [
                     -95.00559838564283,
@@ -25158,6 +25159,7 @@
         {
             "file": "C:/Users/User/mindMapPython/assets/parlour_00001.glb",
             "name": "parlour_00001",
+            "uid": "573d2ee2-9f47-4004-90a0-fec8177ff4cc",
             "transform": {
                 "position": [
                     -223.73244338543736,
@@ -25207,6 +25209,7 @@
         {
             "file": "C:/Users/User/mindMapPython/assets/lonely-road_00001.glb",
             "name": "lonely-road_00001",
+            "uid": "de28492b-4766-4250-ba19-93d959e7e685",
             "transform": {
                 "position": [
                     211.24666345810445,
@@ -25252,6 +25255,7 @@
         {
             "file": "C:/Users/User/mindMapPython/assets/entrance-hall_00001.glb",
             "name": "entrance-hall_00001",
+            "uid": "fa3ec4ee-3355-497b-abb8-910b1e7ffdb8",
             "transform": {
                 "position": [
                     447.89515472206057,

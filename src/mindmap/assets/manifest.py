@@ -1,10 +1,30 @@
-"""Asset manifest — placement records + scene.json additive persistence (Phase 12)."""
+"""Asset manifest — placement records + scene.json additive persistence (Phase 12).
+
+Each asset carries a stable ``uid``. Image attachments (mindmap/images.py) link
+their sidecars to an owner by that uid, so an asset MUST present the same uid
+across save→reload, or its pictures appear detached from the selected entity.
+Newer scene files store the uid explicitly; for anything saved before this
+feature (and for foreign manifests) the uid is DERIVED deterministically from
+``(file, name, occurrence)`` below — so legacy sub-scenes keep a stable identity
+across reloads without needing an auto-save.
+"""
 
 from __future__ import annotations
 
 import glob
 import os
+import uuid
 from pathlib import Path
+
+# fixed namespace for deterministic legacy uid derivation
+_UID_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "mindmap-asset-uid/v1")
+
+
+def derive_uid(file, name, ordinal: int = 0) -> str:
+    """Stable fallback uid for a manifest entry that has no saved one. Keyed by
+    file + name + the ordinal of this occurrence, so the same asset in the same
+    slot resolves to the same uid on every load (image links stay attached)."""
+    return str(uuid.uuid5(_UID_NAMESPACE, f"{file}\0{name}\0{int(ordinal)}"))
 
 
 def default_layout(paths, per_row=10, spacing=320.0) -> list:
@@ -40,6 +60,8 @@ def _annotation(e: dict) -> dict:
     if color is None:
         color = [1.0, 1.0, 1.0]
     return {
+        # stable identity: image attachments link to this uid across save/load
+        "uid": str(e.get("uid") or ""),
         "message": str(e.get("message") or ""),
         "has_light": bool(e.get("has_light", False)),
         "light_off": bool(e.get("light_off", False)),
@@ -57,6 +79,7 @@ def _annotation(e: dict) -> dict:
 def normalize(entries) -> list:
     """Tolerant read of (possibly web/foreign) manifest entries."""
     out = []
+    seen: dict[tuple, int] = {}
     for e in entries or []:
         tr = e.get("transform", {})
         scale = tr.get("scale", 1.0)
@@ -64,7 +87,7 @@ def normalize(entries) -> list:
             scale = [scale.get(k, 1.0) for k in "xyz"]
         if isinstance(scale, (int, float)):
             scale = [float(scale)] * 3
-        out.append({
+        entry = {
             "file": e["file"],
             "name": e.get("name") or Path(e["file"]).stem,
             "transform": {"position": _xyz(tr.get("position")),
@@ -73,5 +96,13 @@ def normalize(entries) -> list:
             "visible": bool(e.get("visible", True)),
             "cullable": bool(e.get("cullable", True)),
             **_annotation(e),
-        })
+        }
+        if not entry["uid"]:
+            # legacy / foreign manifest with no saved identity: derive a stable
+            # uid from (file, name, occurrence) so image links survive reloads
+            key = (entry["file"], entry["name"])
+            ordinal = seen.get(key, 0)
+            seen[key] = ordinal + 1
+            entry["uid"] = derive_uid(entry["file"], entry["name"], ordinal)
+        out.append(entry)
     return out

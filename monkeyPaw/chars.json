@@ -1234,23 +1234,6 @@
                 },
                 {
                     "position": [
-                        -143.49976127760704,
-                        7.124903497108113,
-                        206.50542985336278
-                    ],
-                    "scale": [
-                        20.0,
-                        14.249806994216225,
-                        20.0
-                    ],
-                    "rotation": [
-                        0.0,
-                        0.0,
-                        0.0
-                    ]
-                },
-                {
-                    "position": [
                         197.75109176301146,
                         15.448049176949343,
                         -285.9949098588178
@@ -2414,23 +2397,6 @@
                     "scale": [
                         20.0,
                         56.55681244525983,
-                        20.0
-                    ],
-                    "rotation": [
-                        0.0,
-                        0.0,
-                        0.0
-                    ]
-                },
-                {
-                    "position": [
-                        -106.77008193165398,
-                        22.199920409571344,
-                        207.72140494793484
-                    ],
-                    "scale": [
-                        20.0,
-                        44.39984081914269,
                         20.0
                     ],
                     "rotation": [
@@ -24746,29 +24712,30 @@
     ],
     "camera": {
         "position": {
-            "x": 203.46335937867167,
-            "y": 196.07046563294548,
-            "z": -272.69941246967124
+            "x": -62.85762001888895,
+            "y": 303.5238367715916,
+            "z": -250.27469886987578
         },
         "rotation": {
             "isEuler": true,
-            "_x": -0.44258665266389036,
-            "_y": 2.8607799024309304,
+            "_x": -0.6391555784750936,
+            "_y": -2.9590643653365305,
             "_z": 0.0,
             "_order": "XYZ"
         }
     },
     "target": {
         "position": {
-            "x": 101.81567794613342,
-            "y": 22.238021327132564,
-            "z": 79.71226491549078
+            "x": -3.726005447394771,
+            "y": 61.405185059889874,
+            "z": 70.07818599748995
         }
     },
     "assets": [
         {
             "file": "C:/Users/User/mindMapPython/assets/mrWhite.glb",
             "name": "mrWhite",
+            "uid": "07760342-9ad9-5ab9-bad9-ce681ff5e5e2",
             "transform": {
                 "position": [
                     308.19074183532064,
@@ -24818,11 +24785,12 @@
         {
             "file": "C:/Users/User/mindMapPython/assets/mrsWhite.glb",
             "name": "mrsWhite",
+            "uid": "d6a5d6c9-e64d-5650-b228-626afea30b0e",
             "transform": {
                 "position": [
-                    70.45660200812806,
+                    37.99947408703055,
                     -2.942889530630133,
-                    88.06744558121432
+                    45.265608141986064
                 ],
                 "rotation": [
                     0.0,
@@ -24867,6 +24835,7 @@
         {
             "file": "C:/Users/User/mindMapPython/assets/herbert.glb",
             "name": "herbert",
+            "uid": "2dc800a0-95ab-528b-9db3-4c9113c19953",
             "transform": {
                 "position": [
                     -236.30853231876566,
@@ -24916,6 +24885,7 @@
         {
             "file": "C:/Users/User/mindMapPython/assets/Fakir.glb",
             "name": "Fakir",
+            "uid": "fd4a4b7e-9e26-594d-a0bb-ddb31223c9d1",
             "transform": {
                 "position": [
                     225.55699952004267,
@@ -24965,6 +24935,7 @@
         {
             "file": "C:/Users/User/mindMapPython/assets/morris.glb",
             "name": "morris",
+            "uid": "113c1996-8186-5314-b2ac-7754c40a19d9",
             "transform": {
                 "position": [
                     -421.5446900937476,
@@ -25006,6 +24977,56 @@
             ],
             "overrides": {
                 "lightHexColorOverride": "#00ff00",
+                "textHexColorOverride": "#ffffff",
+                "boxHexColorOverride": "#ffffff"
+            },
+            "subscene": ""
+        },
+        {
+            "file": "C:/Users/User/mindMapPython/assets/companyMan.glb",
+            "name": "companyMan",
+            "uid": "9ccf1fef-f88a-4f9d-a0f3-1dedf5150f34",
+            "transform": {
+                "position": [
+                    -117.34047110087258,
+                    0.0,
+                    300.9506584917866
+                ],
+                "rotation": [
+                    0.0,
+                    -2.970175373488346,
+                    0.0
+                ],
+                "scale": [
+                    197.0474045026911,
+                    197.0474045026911,
+                    197.0474045026911
+                ]
+            },
+            "visible": true,
+            "cullable": true,
+            "message": "Company Man",
+            "has_light": true,
+            "light_off": false,
+            "brightness": 2.5,
+            "text_size": 1.28,
+            "text_offset": [
+                25.0,
+                -113.0,
+                -25.0
+            ],
+            "text_rotation": [
+                0.0,
+                2.775073510670984,
+                0.0
+            ],
+            "color": [
+                1.0,
+                1.0,
+                1.0
+            ],
+            "overrides": {
+                "lightHexColorOverride": "#ffaa00",
                 "textHexColorOverride": "#ffffff",
                 "boxHexColorOverride": "#ffffff"
             },

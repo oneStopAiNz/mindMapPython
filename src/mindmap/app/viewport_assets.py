@@ -36,7 +36,9 @@ class AssetMixin:
         node["sha"] = None
         node["center"] = None
         node["half"] = None
-        node["uid"] = str(uuid.uuid4())    # text-mesh cache key (runtime-only)
+        node["uid"] = str(entry.get("uid") or "") or str(uuid.uuid4())
+        # uid: persisted with the manifest so image attachments (mindmap/
+        # images.py) keep resolving to the same asset across save/load
         return node
 
     def set_assets(self, entries):
@@ -82,6 +84,7 @@ class AssetMixin:
         queued = set(self._asset_queue)
         for i, f in enumerate(files):
             entry = normalize_assets([{
+                "uid": str(uuid.uuid4()),        # fresh placement = unique identity
                 "file": str(f).replace("\\", "/"),
                 "name": Path(f).stem,
                 "transform": {"position": [float(ox) + i * spacing, 0.0, float(oz)],
@@ -200,6 +203,8 @@ class AssetMixin:
         for x in self.asset_nodes:
             tr = x["transform"]
             out.append({"file": x["file"], "name": x["name"],
+                    # stable identity for image attachments (additive; web ignores)
+                    "uid": str(x.get("uid") or ""),
                         "transform": {"position": [float(v) for v in tr["position"]],
                                       "rotation": [float(v) for v in tr["rotation"]],
                                       "scale": [float(v) for v in tr["scale"]]},

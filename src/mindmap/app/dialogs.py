@@ -16,18 +16,20 @@ Each row now owns its colour and maps to its own *HexColorOverride.
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 from PySide6.QtCore import Qt, QRect, QSignalBlocker
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QColorDialog, QCheckBox, QDialog, QDialogButtonBox, QGridLayout, QLabel,
-    QPlainTextEdit, QPushButton, QSlider, QVBoxLayout, QWidget,
+    QLineEdit, QPlainTextEdit, QPushButton, QSlider, QVBoxLayout, QWidget,
 )
 
 from mindmap.entities import (TEXT_OFFSET_LIMIT, TEXT_ROT_LIMIT, TEXT_SIZE_DEFAULT,
                               TEXT_SIZE_MAX, TEXT_SIZE_MIN,
                               compose_text_offset, compose_text_rotation,
                               compose_text_size)
+from mindmap.images import normalize_tags
 from mindmap.io.scene_json import COLOR_KINDS, as_rgb01
 
 PANEL_BG = "background: rgba(0,0,0,185); color:#eee; border:1px solid rgba(255,255,255,110);"
@@ -388,3 +390,51 @@ class TextPanel(QWidget):
         cur = self.edit.textCursor()
         cur.movePosition(cur.MoveOperation.End)
         self.edit.setTextCursor(cur)
+
+
+class AttachImagesDialog(QDialog):
+    """Tag picker shown while attaching picture files to a topic/asset (`i`).
+
+    One row per chosen file with its own tag line, plus a shared "Tags for
+    all" line merged into every row (dedup, comma/semicolon separated). The
+    returned mapping keys on the source path strings — the image store then
+    copies each file into assets/images/ and records the tags in its
+    <uid>.json sidecar (mindmap/images.py)."""
+
+    def __init__(self, parent=None, files=(), known_tags=()):
+        super().__init__(parent)
+        self.setWindowTitle(f"Attach {len(files)} image(s) — add tags")
+        lay = QGridLayout(self)
+        self.common = QLineEdit()
+        self.common.setPlaceholderText("tags for all — e.g. reference, character")
+        lay.addWidget(QLabel("Tags for all:"), 0, 0)
+        lay.addWidget(self.common, 0, 1)
+        self.rows = []
+        for i, f in enumerate(files, start=1):
+            name = QLabel(Path(str(f)).name)
+            name.setToolTip(str(f))
+            edit = QLineEdit()
+            edit.setPlaceholderText("extra tags for this file")
+            lay.addWidget(name, i, 0)
+            lay.addWidget(edit, i, 1)
+            self.rows.append((str(f), edit))
+        r = len(files) + 1
+        if known_tags:
+            hint = QLabel("Library tags: " + ", ".join(list(known_tags)[:14])
+                          + ("…" if len(known_tags) > 14 else ""))
+            hint.setStyleSheet("color:#8aa;")
+            hint.setWordWrap(True)
+            lay.addWidget(hint, r, 0, 1, 2)
+            r += 1
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb, r, 0, 1, 2)
+
+    def file_tags(self) -> dict:
+        """{source path: normalised tag list} — common tags + the row's own."""
+        base = normalize_tags(self.common.text())
+        out = {}
+        for path, edit in self.rows:
+            out[path] = normalize_tags(base + normalize_tags(edit.text()))
+        return out

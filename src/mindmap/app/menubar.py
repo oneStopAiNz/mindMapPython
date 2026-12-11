@@ -27,6 +27,9 @@ MOUSE_ROWS = (
     ("Double-click node", "fly to it"),
     ("Double-click ground", "move insertion marker"),
     ("Shift+click", "multi-select (2 topics -> 'l' links them)"),
+    ("Drag .glb onto window", "import asset(s)"),
+    ("Drag images onto window", "attach to the selected topic/asset "
+                                "(with tags) — or the Unsorted gallery"),
 )
 
 
@@ -49,6 +52,7 @@ def _action_labels() -> dict:
         "apply_animated_shader": "glitch shader on selected topic",
         "open_or_create_subscene": "sub-scene: open linked scene or create one "
                                    "for the selected topic/asset",
+        "attach_images": "attach image(s) + tags to the selected topic/asset",
         "tour_child_back": "child tour back",
         "tour_child_forward": "child tour forward",
         "pose_prev": "previous recorded pose",
@@ -108,6 +112,10 @@ def install_menus(window) -> dict:
     m.addSeparator()
     add(m, "Add &GLB Assets…", window.act_add_glb, shortcut="Ctrl+I")
     m.addSeparator()
+    # self-sustaining read-only viewer: scenes + sub-scenes + GLB data inline
+    add(m, "Export &HTML Viewer…", window.act_export_html,
+        shortcut="Ctrl+Shift+H")
+    m.addSeparator()
     add(m, "E&xit", window.close, shortcut="Ctrl+Q")
 
     # ---- Edit ------------------------------------------------------------------
@@ -125,6 +133,8 @@ def install_menus(window) -> dict:
     add(m, "Edit &Text\t t", window.act_text)
     add(m, "Topic &Color\t c", window.act_color)
     m.addSeparator()
+    add(m, "&Attach Images…\t i", window.act_attach_images,
+        shortcut="Ctrl+Shift+I")
     add(m, "Sub-&Scene (open/create)\t o", window.act_subscene,
         shortcut="Ctrl+Shift+O")
 
@@ -157,6 +167,7 @@ def install_menus(window) -> dict:
     toggles["shadow"] = add(m, "Shadow Toggle (&SAO)", window.act_shadow_toggle,
                             checkable=True, shortcut="Ctrl+A",
                             checked=vp.sao_enabled)
+    add(m, "Image &Gallery…", window.act_gallery, shortcut="Ctrl+Shift+G")
     # Scene outliner: the dock's own toggle-view action keeps its checkmark in
     # sync whichever way visibility changed (menu, OUTLINER button, window X).
     dock = getattr(window, "outliner", None)

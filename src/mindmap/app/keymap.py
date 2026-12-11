@@ -53,6 +53,10 @@ SPEC_BINDINGS: tuple[Binding, ...] = (
     Binding("o", "open_or_create_subscene",
             note="app addition: sub-scene for the selected topic/asset — "
                  "loads the linked scene, else asks for a name and creates it"),
+    Binding("i", "attach_images",
+            note="app addition (2026-12-10): attach image file(s) + tags to "
+                 "the selected topic/asset (store: assets/images/<uid>.* + "
+                 "<uid>.json; no selection -> the Unsorted gallery shelf)"),
     Binding("PageDown", "tour_child_back", when=("selected_topic_has_links",)),
     Binding("PageUp", "tour_child_forward", when=("selected_topic_has_links",),
             note="quirk: index double-advances after PageDown (spec §7.2)"),

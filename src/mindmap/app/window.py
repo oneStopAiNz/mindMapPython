@@ -24,8 +24,11 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from mindmap.app.color_popup import ColorPopupMixin
 from mindmap.app.dialogs import (AddTopicDialog, AssetImportDialog, ColorPanel,
                                  TextPanel)
+from mindmap.app.export_html import ExportHtmlMixin
+from mindmap.app.images_ui import ImageUIMixin
 from mindmap.app.keymap import Keymap
 from mindmap.app.loading import ProgressOverlay, SceneOpenMixin
 from mindmap.app.menubar import install_menus, show_controls_dialog
@@ -35,8 +38,7 @@ from mindmap.app.slides import PanelSlider
 from mindmap.app.subscene import SubSceneMixin
 from mindmap.app.text_popup import TextPopupMixin
 from mindmap.app.viewport import Viewport
-from mindmap.io.scene_json import (COLOR_KINDS, as_rgb01, component_colors,
-                                   rgb01_to_hex, set_component_color)
+from mindmap import images
 
 HEADER_QSS = """
 QMainWindow, #root { background: #121212; }
@@ -54,7 +56,7 @@ QStatusBar { background: #1e1e1e; color: #9ab; }
 
 
 class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
-                 SubSceneMixin):
+                 ColorPopupMixin, SubSceneMixin, ImageUIMixin, ExportHtmlMixin):
     def __init__(self, boot_scene=True):
         """boot_scene=False: start empty (CLI scene-file mode, main.py) — the
         default map is never built, and open_scene() streams into the
@@ -83,12 +85,17 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
             ("SHADOW TOGGLE", self.act_shadow_toggle),
             ("ADD TOPIC", self.act_add_topic),
             ("ADD GLB", self.act_add_glb),
+            ("IMAGES", self.act_gallery),
             ("SAVE", self.act_save),
             ("LOAD", self.act_load),
             ("OUTLINER", self.act_outliner),
         ):
             b = QPushButton(label)
             b.clicked.connect(slot)
+            if label == "IMAGES":
+                b.setToolTip("Image gallery — tag search, slideshow, "
+                             "fullscreen; press i on a topic/asset to "
+                             "attach pictures")
             hb.addWidget(b)
         vbox.addWidget(header)
 
@@ -228,6 +235,7 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
             "open_text_popup": self.act_text,
             "apply_animated_shader": self.act_glitch,
             "open_or_create_subscene": self.act_subscene,
+            "attach_images": self.act_attach_images,
             "tour_child_back": lambda: self.act_tour("down"),
             "tour_child_forward": lambda: self.act_tour("up"),
             "pose_prev": self.viewport.pose_prev,
@@ -445,88 +453,26 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
     # ------------------------------------------------------------- drag & drop
     def dragEnterEvent(self, e):
         urls = e.mimeData().urls() if e.mimeData().hasUrls() else []
-        if any(u.toLocalFile().lower().endswith(".glb") for u in urls):
+        pics, models, _ = images.split_supported(
+            (u.toLocalFile() for u in urls))
+        if pics or models:
             e.acceptProposedAction()
 
     def dropEvent(self, e):
-        files = [u.toLocalFile() for u in e.mimeData().urls()
-                 if u.toLocalFile().lower().endswith(".glb")]
-        if not files:
+        pics, models, _ = images.split_supported(
+            (u.toLocalFile() for u in e.mimeData().urls()))
+        if not (pics or models):
             return
         e.acceptProposedAction()
-        n = self._prompt_asset_import(files)
-        self._post_asset_status(f"{n} asset nodes queued via drop")
+        if models:
+            n = self._prompt_asset_import(models)
+            self._post_asset_status(f"{n} asset nodes queued via drop")
+        if pics:            # image drop = attach to the selection (or Unsorted)
+            self.attach_image_files(pics, owner="auto")
 
     # ---------------------------------------------------------------- popups
-    def _color_target(self):
-        """The dict whose Light/Text/Box colours the popup edits — a topic OR, in
-        Phase 13, a GLB asset. Returns the STORED object (never a copy) so edits
-        persist into save_state()."""
-        vp = self.viewport
-        sel = vp._sel
-        if sel.get("kind") == "asset" and sel.get("obj") is not None:
-            return sel["obj"]
-        return vp._topic(vp.selected_uid)
-
-    def _color_target_message(self):
-        sel = self.viewport._sel
-        obj = sel.get("obj")
-        if sel.get("kind") in ("topic", "asset") and obj is not None:
-            return obj.get("message", "") or ""
-        return ""
-
-    def act_color(self):
-        t = self._color_target()
-        if not t:
-            return
-        # Cancel restores exactly this state (spec §3.5), so snapshot before the
-        # live previews start writing overrides. Same snapshot moment opens the
-        # undo scope, so previews+Apply form one step and Cancel records nothing.
-        self._open_edit()
-        self._color_backup = (list(as_rgb01(t["color"])),
-                              dict(t.get("overrides") or {}))
-        self.color_panel.set_colors(component_colors(t))
-        self._popup_open = True
-        self.keymap.state["show_text_popup"] = True
-        self._slide(self.color_panel, 33, 66)
-
-    def _apply_colors(self, t: dict, colors: dict):
-        for kind in COLOR_KINDS:
-            c = colors.get(kind)
-            if c is not None:
-                set_component_color(t, kind, c)      # QColor / rgb01 / '#rrggbb'
-
-    def on_color_change(self, kind, color):
-        """Live material preview while picking (web handleColor(hex, which))."""
-        t = self._color_target()
-        if t is not None:
-            set_component_color(t, kind, color)
-            self.viewport.update()
-
-    def on_color_apply(self, colors: dict):
-        t = self._color_target()
-        if t:
-            self._apply_colors(t, colors)
-            self.viewport.asset_manifest = self.viewport.nodes_to_manifest() \
-                if self.viewport._sel.get("kind") == "asset" else self.viewport.asset_manifest
-            self.viewport.update()      # colours are per-frame uniforms: no
-                                        # geometry rebuild (see D24 guard there)
-        self._close_popups()
-        if t:
-            self.set_status("colors applied " + " ".join(
-                f"{k}={rgb01_to_hex(as_rgb01(colors[k]))}" for k in COLOR_KINDS
-                if k in colors) + " (overrides recorded in save)")
-        else:
-            self.set_status("nothing selected — colors not applied")
-        self._close_edit(True)
-
-    def on_color_cancel(self):
-        t = self._color_target()
-        if t is not None and self._color_backup is not None:
-            t["color"], t["overrides"] = self._color_backup[0], self._color_backup[1]
-        self._close_popups()
-        self._close_edit(False)
-        self.set_status("color changes reverted")
+    # The Light/Text/Box colour editor lives in ColorPopupMixin (app/color_popup.py)
+    # alongside the text editor mixin — window.py keeps only the shared close.
 
     def _close_popups(self):
         self._popup_open = False

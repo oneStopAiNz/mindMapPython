@@ -1,10 +1,14 @@
 """MindMapApp entry point.
 
     mindmapapp [--check] [--screenshot out.png] [scene.json]
+    mindmapapp [scene.json] --export-html out.html [--split]
 
---check       headless self-test (deps, bundled assets, contract values)
---screenshot  boot the GUI, capture the viewport after the first frames, quit
-              (CI smoke for the Qt<->moderngl bridge; needs a GL-capable session)
+--check        headless self-test (deps, bundled assets, contract values)
+--screenshot   boot the GUI, capture the viewport after the first frames, quit
+               (CI smoke for the Qt<->moderngl bridge; needs a GL-capable session)
+--export-html  headless: pack the scene (+ its 'o' sub-scene graph, GLB
+               geometry, textures, colours, cameras) into one self-sustaining
+               HTML viewer file, then exit — no window, no GPU context
 
 When scene.json is given, the default boot map (topics + skyline fillers) is
 never built; the file streams in through the floating progress wheel
@@ -56,6 +60,75 @@ def check() -> int:
 
     print("[check] OK" if ok else "[check] FAILED")
     return 0 if ok else 1
+
+
+def _env_tune_runtime(runtime: dict) -> dict:
+    """Apply the MINDMAP_* boot env hooks to a runtime dict — same semantics
+    main.gui applies to the live viewport, so a CLI export matches a CLI boot
+    1:1 (SAO state, glitch, lights off, extra GLBs, asset label)."""
+    import os
+    import uuid
+    sao_env = os.environ.get("MINDMAP_SAO")
+    if sao_env is not None:
+        runtime["flags"]["sao"] = sao_env != "0"
+    glitch_uid = os.environ.get("MINDMAP_GLITCH")
+    if glitch_uid:
+        for t in runtime["topics"]:
+            if t.get("uid") == glitch_uid:
+                t["glitch"] = True
+    lights_off = os.environ.get("MINDMAP_LIGHTOFF")
+    if lights_off:
+        wanted = None
+        if lights_off.strip() != "all":
+            wanted = {u.strip() for u in lights_off.split(",")}
+        for t in runtime["topics"]:
+            if wanted is None or t.get("uid") in wanted:
+                t["light_off"] = True
+    addglb = os.environ.get("MINDMAP_ADDGLB")
+    if addglb:
+        from mindmap.assets.manifest import normalize as normalize_assets
+        files = [f for f in addglb.split(";") if f.strip()]
+        base = len(runtime["assets"])
+        runtime["assets"].extend(normalize_assets([{
+            "uid": str(uuid.uuid4()), "file": f.replace("\\", "/"),
+            "name": Path(f).stem,
+            "transform": {"position": [i * 160.0, 0.0, 0.0],
+                          "rotation": [0.0, 0.0, 0.0], "scale": [100.0] * 3},
+            "visible": True, "cullable": True,
+        } for i, f in enumerate(files)]))
+        label = os.environ.get("MINDMAP_ASSET_LABEL")
+        if label and len(runtime["assets"]) > base:
+            node = runtime["assets"][-1]
+            node["message"] = label
+            node["has_light"] = True
+            node["light_off"] = False
+    return runtime
+
+
+def export_cli(scene: str | None, out: str, split: bool = False,
+               assets: str | None = None) -> int:
+    """Headless HTML export: scene file (or the boot map) -> single viewer."""
+    from mindmap.htmlexport import (boot_document, export_document_html,
+                                    export_scene_html, stats_report)
+
+    mode = "split" if split else "inline"
+
+    def tune(runtime):
+        _env_tune_runtime(runtime)
+        if assets:
+            from mindmap.assets.manifest import default_layout, normalize, scan
+            runtime["assets"].extend(normalize(default_layout(scan(assets))))
+
+    if scene:
+        report = export_scene_html(out, scene, mode=mode, log=print, tune=tune)
+    else:
+        report = export_document_html(out, boot_document(), mode=mode,
+                                      log=print, tune=tune)
+    print(f"[export-html] {out}: {stats_report(report)}")
+    if report.get("warnings"):
+        print("[export-html] re-seeded missing sub-scenes: "
+              + ", ".join(report["warnings"]))
+    return 0
 
 
 def gui(scene: str | None = None, screenshot: str | None = None,
@@ -164,6 +237,22 @@ def gui(scene: str | None = None, screenshot: str | None = None,
         QTimer.singleShot(1800, snap)
         QTimer.singleShot(8000, lambda: (print("[screenshot] TIMEOUT - no frame painted"), app.exit(4)))
 
+    export_env = os.environ.get("MINDMAP_EXPORT")
+    if export_env:
+        # CI parity with --export-html, but packing the LIVE viewport (any env
+        # boot edits already applied); exits once the file is on disk.
+        from mindmap.htmlexport import stats_report
+
+        def _export_quit():
+            rep = win.act_export_html(export_env)
+            if rep:
+                print(f"[export-html] {export_env}: {stats_report(rep)}")
+                app.exit(0)
+            else:
+                print("[export-html] FAILED (see status bar)")
+                app.exit(3)
+        QTimer.singleShot(2500, _export_quit)
+
     return app.exec()
 
 
@@ -175,10 +264,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--assets", metavar="DIR", help="queue every *.glb in DIR (grid layout)")
     ap.add_argument("--perf", type=int, default=0, metavar="N",
                     help="render N frames with queued assets, print perf stats, exit")
+    ap.add_argument("--export-html", metavar="OUT",
+                    help="headless: pack the scene (+ sub-scenes, GLB geometry, "
+                         "textures) into a self-sustaining HTML viewer, then exit")
+    ap.add_argument("--split", action="store_true",
+                    help="with --export-html: write the data as a <name>.bin "
+                         "sidecar next to a small html (keep them together)")
     args = ap.parse_args(argv)
 
     if args.check:
         return check()
+    if args.export_html:
+        return export_cli(args.scene, args.export_html, args.split, args.assets)
     return gui(args.scene, args.screenshot, args.assets, args.perf)
 
 
