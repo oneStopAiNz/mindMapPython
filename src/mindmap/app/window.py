@@ -364,7 +364,11 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
         self.set_status(f"saved preview scene -> {path}")
 
     def act_load(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Load scene", str(Path(__file__).resolve().parents[3] / "tests" / "compat" / "corpus"), "JSON (*.json)")
+        # dev convenience: boot the dialog in the parity-corpus folder when the
+        # repo checkout is there (a frozen exe has none — fall back to home).
+        corpus = Path(__file__).resolve().parents[3] / "tests" / "compat" / "corpus"
+        start = str(corpus) if corpus.is_dir() else str(Path.home())
+        path, _ = QFileDialog.getOpenFileName(self, "Load scene", start, "JSON (*.json)")
         if not path:
             return
         # a load rewrites the whole scene: any open popup edit loses its

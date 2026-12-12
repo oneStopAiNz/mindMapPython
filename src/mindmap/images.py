@@ -16,8 +16,10 @@ scene.json: attachments survive save/load cycles through the entity uid, the
 web app never sees them, and they are not part of the undo system.
 
 The folder defaults to ``<repo>/assets/images`` (the GLB assets folder's
-sibling) and can be redirected with ``MINDMAP_IMAGES_DIR`` (tests, relocated
-projects). Kept Qt-free so it is unit-testable without a QApplication.
+sibling); in a packaged (PyInstaller-frozen) build there is no repo, so it
+defaults to ``assets/images`` next to the exe instead. It can always be
+redirected with ``MINDMAP_IMAGES_DIR`` (tests, relocated projects). Kept
+Qt-free so it is unit-testable without a QApplication.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -36,10 +39,14 @@ OWNER_KINDS = ("topic", "asset", "library")
 
 def images_dir() -> Path:
     """Target folder: MINDMAP_IMAGES_DIR env wins; else assets/images under
-    the project root (src/mindmap/images.py -> parents[2] == repo root)."""
+    the project root (src/mindmap/images.py -> parents[2] == repo root).
+    Frozen (PyInstaller) builds have no repo layout — the parents[2] hop would
+    land in the temp extraction dir, so use assets/images beside the exe."""
     env = os.environ.get("MINDMAP_IMAGES_DIR")
     if env:
         return Path(env)
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / "assets" / "images"
     return Path(__file__).resolve().parents[2] / "assets" / "images"
 
 

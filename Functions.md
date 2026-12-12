@@ -41,6 +41,29 @@ When a scene file is given on the command line, the default boot map is never
 built; the file streams in through a floating **progress wheel** instead, and a
 failed load falls back to the default map.
 
+### Distribution build — MindMapApp.exe
+
+(`packaging/mindmapapp.spec` + `packaging/launcher.py`, build with
+`.\scripts\build_exe.ps1` — 2026-12-12 addition)
+
+`build_exe.ps1` regenerates the app icon (`scripts\make_icon.py`), runs
+PyInstaller **onefile** (`console=False`, versioned metadata, `packaging\version.txt`),
+copies the `assets/` demo GLBs **next to the exe** (plain data, replaceable
+without rebuilding), adds a short `README-DISTRIBUTION.txt` and zips everything
+to `dist\MindMapApp-<version>-win64.zip`. Unused Qt modules (WebEngine, Pdf,
+QML/Quick, Network…) are excluded so the exe stays lean. `-SkipAssets` builds
+without the demo models.
+
+On another Windows 10/11 desktop the zip is all that is needed — no Python, no
+venv — but the machine still needs a GPU driver with **OpenGL 3.3 Core** (same
+requirement as running from source). The exe accepts the identical CLI above
+(`MindMapApp.exe scene.json`, `--check`, `--export-html`, …). Notes: the first
+launch after copy is slower (onefile unpacks to `%TEMP%` each start), and
+unsigned-exe warnings (SmartScreen / antivirus) are expected — see §13. In a
+frozen build the image-attachment library defaults to `assets\images` **beside
+the exe**, and File ▸ Load Scene starts in the home folder (no test corpus
+next to the exe).
+
 ---
 
 ## 2. Window & UI surfaces
@@ -429,7 +452,8 @@ is added to the topic/asset itself and `scene.json` stays otherwise untouched,
 so attachments live independently of scene saves and stay shared across
 scenes. Nothing is selected? The images still import — onto the gallery's
 **Unsorted** shelf (owner kind `library`) instead of being refused.
-`MINDMAP_IMAGES_DIR` relocates the folder.
+`MINDMAP_IMAGES_DIR` relocates the folder; in a packaged exe build the default
+is `assets\images` next to the exe (the repo layout does not exist there).
 
 **Viewing.** The **Image Gallery** window (IMAGES header button /
 View ▸ Image Gallery… `Ctrl+Shift+G` / opened automatically after an attach
@@ -731,6 +755,14 @@ viewport keys even when the gallery is open beside the 3D view.
   tour double-advance (§7.2); "delete-then-create" keyboard topic path
   (§7.8); inverted light-enabled serialization; links saved on start topics
   only.
+- **Packaged exe distribution (2026-12-12, §1)**: the onefile build unpacks to
+  `%TEMP%` on every start, so the first launch after a copy takes a few
+  seconds; the exe is unsigned, so SmartScreen/antivirus may prompt ("More
+  info → Run anyway"). `--check`/`--screenshot`/`--export-html` still print to
+  the console, which a double-clicked windowed exe has — run those modes from a
+  terminal. In frozen builds the image library lives in `assets\images` next to
+  the exe and the Load-scene dialog starts at the user's home folder instead of
+  the test corpus.
 - **Image attachments are file-side, not scene-side (§6.12)**: importing,
   tagging and re-attaching edit files under `assets/images/` and are **not**
   part of the undo timeline — `Ctrl+Z` never removes a picture or reverts a
@@ -813,6 +845,7 @@ viewport keys even when the gallery is open beside the 3D view.
 | Feature | Module |
 |---|---|
 | App entry / CLI | `src/mindmap/app/main.py` |
+| Exe packaging: spec, launcher, icon, build script | `packaging/` (`mindmapapp.spec`, `launcher.py`, `version.txt`), `scripts/build_exe.ps1`, `scripts/make_icon.py` |
 | Window shell, popups, actions | `src/mindmap/app/window.py` (+ popup glue `color_popup.py`, `text_popup.py`) |
 | Scene Outliner dock (element tree, float/dock/maximize) | `src/mindmap/app/outliner.py` |
 | Menu bar + controls sheet | `src/mindmap/app/menubar.py` |

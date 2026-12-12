@@ -1,0 +1,49 @@
+# Build MindMapApp.exe (onefile) + portable zip.
+#   .\scripts\build_exe.ps1                 -> dist\MindMapApp-<ver>-win64.zip
+#   .\scripts\build_exe.ps1 -SkipAssets     -> zip without the 292 MB demo GLBs
+# Requires PyInstaller in the venv (pip install pyinstaller).
+param(
+    [switch]$SkipAssets
+)
+$ErrorActionPreference = "Stop"
+$Repo = Split-Path -Parent $PSScriptRoot
+Set-Location $Repo
+
+$version = (Select-String -Path pyproject.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+Write-Host "[build] MindMapApp v$version"
+
+# Regenerate the icon from source so it never goes stale.
+.\.venv\Scripts\python.exe scripts\make_icon.py
+
+Write-Host "[build] pyinstaller (this takes a few minutes) ..."
+.\.venv\Scripts\python.exe -m PyInstaller --noconfirm --distpath dist --workpath build packaging\mindmapapp.spec
+if ($LASTEXITCODE -ne 0) { throw "pyinstaller failed" }
+
+$exe = "dist\MindMapApp.exe"
+if (-not (Test-Path $exe)) { throw "expected $exe missing" }
+
+# Staging folder: exe + external demo assets (replaceable without a rebuild).
+$stage = "dist\MindMapApp-$version-win64"
+New-Item -ItemType Directory -Force -Path "$stage\assets" | Out-Null
+Copy-Item $exe "$stage\MindMapApp.exe" -Force
+if (-not $SkipAssets) {
+    Write-Host "[build] copying assets/ (GLBs + image library) ..."
+    Copy-Item assets\* "$stage\assets" -Recurse -Force
+}
+Set-Content "$stage\README-DISTRIBUTION.txt" @"
+MindMapApp v$version
+- Double-click MindMapApp.exe to start; a scene.json path may be passed as
+  the first argument. Other modes: --check, --screenshot out.png, --export-html out.html.
+- First launch unpacks to %TEMP% and takes a few seconds; allow it through
+  your antivirus / SmartScreen ("More info -> Run anyway") on other machines.
+- Requires a GPU driver with OpenGL 3.3 Core (any standard Win10/11 desktop).
+- assets\ holds the demo GLBs (drag them into the window) and the image
+  attachment library (assets\images). This folder is plain data: edit freely.
+"@
+
+$zip = "dist\MindMapApp-$version-win64.zip"
+Remove-Item $zip -ErrorAction SilentlyContinue
+Compress-Archive -Path "$stage\*" -DestinationPath $zip
+
+$mb = { param($p) [math]::Round((Get-Item $p).Length / 1MB, 1) }
+Write-Host ("[build] exe: {0} MB | zip: {1} MB -> {2}" -f (& $mb $exe), (& $mb $zip), $zip)
