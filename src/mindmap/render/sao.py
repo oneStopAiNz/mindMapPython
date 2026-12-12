@@ -158,12 +158,17 @@ FRAG_COMPOSITE = """
 in vec2 vUv;
 uniform sampler2D uColor;
 uniform sampler2D uMask;
+uniform sampler2D uCov;         // splat coverage (attachment 1 of the scene RT)
 uniform float uUseMask;
 out vec4 frag;
 void main() {
     vec3 c = texture(uColor, vUv).rgb;
     if (uUseMask > 0.5) {
-        c *= texture(uMask, vUv).rgb;
+        // AO comes from the OPAQUE depth buffer only; where gaussian splats
+        // are the visible surface, that depth is behind them - fade the
+        // occlusion out by the accumulated splat alpha (splat plan, supersedes D-b)
+        float cov = clamp(texture(uCov, vUv).r, 0.0, 1.0);
+        c *= mix(texture(uMask, vUv).rgb, vec3(1.0), cov);
     }
     frag = vec4(c, 1.0);
 }

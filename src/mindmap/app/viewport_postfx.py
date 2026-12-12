@@ -25,7 +25,8 @@ class PostFxMixin:
         drivers; the standalone diag proved the scene code itself is correct)."""
         if getattr(self, "_rt_size", None) == (w, h):
             return
-        for attr in ("_rt_fbo", "_rt_tex", "_rt_depth_tex", "_sao_rt", "_sao_tex",
+        for attr in ("_rt_fbo", "_rt_tex", "_rt_cov_tex", "_rt_cov_clear",
+                     "_rt_depth_tex", "_sao_rt", "_sao_tex",
                      "_blur_rt", "_blur_tex", "_final_rt", "_final_tex",
                      "_sel_mask_tex", "_sel_mask_rt"):
             obj = getattr(self, attr, None)
@@ -36,8 +37,18 @@ class PostFxMixin:
                     pass
         ctx = self.ctx
         self._rt_tex = ctx.texture((w, h), 4)
+        # attachment 1: splat coverage (R = accumulated splat alpha, "is a
+        # splat the visible surface here"). Must be an UNORM (dtype "f1") or
+        # float target — moderngl's dtype "u1" is an INTEGER texture that
+        # samples as 0 through sampler2D, silently disabling the composite's
+        # AO-fade (the bug this avoids). Opaque passes declare only `out frag`
+        # (location 0) so this channel stays exactly where the per-frame clear
+        # left it until the splat pass blends into it.
+        self._rt_cov_tex = ctx.texture((w, h), 1, dtype="f1")
+        self._rt_cov_clear = ctx.framebuffer(color_attachments=[self._rt_cov_tex])
         self._rt_depth_tex = ctx.depth_texture((w, h))
-        self._rt_fbo = ctx.framebuffer(color_attachments=[self._rt_tex],
+        self._rt_fbo = ctx.framebuffer(color_attachments=[self._rt_tex,
+                                                         self._rt_cov_tex],
                                        depth_attachment=self._rt_depth_tex)
         self._sao_tex = ctx.texture((w, h), 4)
         self._sao_rt = ctx.framebuffer(color_attachments=[self._sao_tex])
@@ -97,6 +108,7 @@ class PostFxMixin:
         ctx.clear(0.0, 0.0, 0.0, 1.0)
         self._rt_tex.use(0)
         self._sao_tex.use(1)
+        self._rt_cov_tex.use(2)
         self.p_comp["uUseMask"].value = 1.0 if self.sao_enabled else 0.0
         self._quad_vaos[id(self.p_comp)].render(moderngl.TRIANGLES)
 

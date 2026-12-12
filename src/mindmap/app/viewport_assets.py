@@ -33,6 +33,7 @@ class AssetMixin:
         node = AssetEntity(entry)
         node["transform"] = copy.deepcopy(entry["transform"])  # pump lifts seat y;
         node["state"] = "pending"                              # keep manifest pristine
+        node["kind"] = entry.get("kind", "glb")                # "glb" | "splat"
         node["sha"] = None
         node["center"] = None
         node["half"] = None
@@ -42,19 +43,30 @@ class AssetMixin:
         return node
 
     def set_assets(self, entries):
-        """Replace the asset manifest (normalized); queues payload loads."""
+        """Replace the asset manifest (normalized); queues payload loads.
+        GLB files go to the trimesh pump, splat files to the streaming
+        SplatDecoder pump (app/viewport_splats.py)."""
         self.asset_manifest = normalize_assets(entries)
         self.asset_nodes = []
         self._asset_queue = []
+        self._splat_queue = []
+        for d in self._splat_decoders.values():
+            d.close()
+        self._splat_decoders = {}
+        self._splat_sort = {}
         self.asset_stats["healed"] = []
-        seen_files = set()
+        seen_files = {None: set(), "splat": set()}
         for e in self.asset_manifest:
             node = self._new_asset_node(e)
             self.asset_nodes.append(node)
-            if e["file"] not in seen_files:
-                seen_files.add(e["file"])
-                self._asset_queue.append(e["file"])
-        self.asset_stats["pending"] = len(self._asset_queue)
+            bucket = node["kind"] if node["kind"] == "splat" else None
+            if e["file"] not in seen_files[bucket]:
+                seen_files[bucket].add(e["file"])
+                if bucket == "splat":
+                    self._splat_enqueue(e["file"])
+                else:
+                    self._asset_queue.append(e["file"])
+        self._asset_pending_sync()
         self.update()
         return len(self.asset_nodes)
 
@@ -63,6 +75,13 @@ class AssetMixin:
         err = len(self.asset_stats["quarantined"])
         return {"nodes": len(self.asset_nodes), "ready": ready,
                 "pending": self.asset_stats["pending"], "quarantined": err}
+
+    def _asset_pending_sync(self):
+        """Progress reporting (loading.py wheel, status line) counts both
+        loader queues plus in-flight splat decoders."""
+        self.asset_stats["pending"] = (len(self._asset_queue)
+                                       + len(self._splat_queue)
+                                       + len(self._splat_decoders))
 
     @record_edit
     def add_asset_paths(self, files, origin=None, spacing=160.0, scale=100.0):
@@ -94,17 +113,21 @@ class AssetMixin:
             node = self._new_asset_node(entry)
             self.asset_nodes.append(node)
             self.asset_manifest.append(entry)
-            if entry["file"] in self._asset_files:
+            files_cache = (self._splat_files if node["kind"] == "splat"
+                           else self._asset_files)
+            if entry["file"] in files_cache:
                 # payload already parsed this session (a re-add, or a file the
                 # boot scene / --assets preloaded): reuse the cached sha and mark
                 # THIS node ready now. Skipping this strands it in "pending" —
                 # never queued, never pumped, so the asset never draws (the bug
                 # where a freshly added GLB is invisible).
-                self._asset_mark_ready(node, self._asset_files[entry["file"]])
+                self._asset_mark_ready(node, files_cache[entry["file"]])
+            elif node["kind"] == "splat":
+                self._splat_enqueue(entry["file"])
             elif entry["file"] not in queued:
                 self._asset_queue.append(entry["file"])
                 queued.add(entry["file"])
-        self.asset_stats["pending"] = len(self._asset_queue)
+        self._asset_pending_sync()
         self.update()
         return len(self.asset_nodes)
 
@@ -143,7 +166,7 @@ class AssetMixin:
             for node in self.asset_nodes:
                 if node["file"] == path and node["state"] == "pending":
                     self._asset_mark_ready(node, sha)
-        self.asset_stats["pending"] = len(self._asset_queue)
+        self._asset_pending_sync()
 
     def _asset_mark_ready(self, node, sha):
         """D22: seating is DERIVED (never stored/stamped) from the payload's
@@ -158,7 +181,14 @@ class AssetMixin:
         node["sha"] = sha
         node["state"] = "ready"
         node.pop("seat_lift", None)          # legacy field, ignore if present
-        payload = self._asset_payloads[sha]
+        payload = (self._splat_payloads if node.get("kind") == "splat"
+                   else self._asset_payloads).get(sha)
+        if node.get("kind") == "splat":
+            # splats were never saved by the D20-era builder: no legacy lift
+            # to heal — just refresh the oriented AABB and go.
+            self._asset_recompute(node)
+            self.update()
+            return
         base_lift = -float(payload.get("seat_min_y", 0.0)) * 100.0
         y = node["transform"]["position"][1]
         if abs(base_lift) > 1e-6:
@@ -173,10 +203,16 @@ class AssetMixin:
         self._asset_recompute(node)
 
     def _asset_seat(self, node):
-        payload = self._asset_payloads.get(node.get("sha"))
+        payload = self._payload_of(node)
         if payload is None:
             return 0.0
         return -float(payload.get("seat_min_y", 0.0)) * node["transform"]["scale"][1]
+
+    def _payload_of(self, node):
+        """The parsed payload behind a node — from the splat or GLB cache."""
+        if node.get("kind") == "splat":
+            return self._splat_payloads.get(node.get("sha"))
+        return self._asset_payloads.get(node.get("sha"))
 
     def _asset_effective_pos(self, node):
         tr = node["transform"]
@@ -188,8 +224,11 @@ class AssetMixin:
     def _asset_recompute(self, node):
         """Refresh world AABB (for culling + picking + wireframe) from the
         node's effective transform."""
-        payload = self._asset_payloads.get(node.get("sha"))
+        payload = self._payload_of(node)
         if payload is None:
+            return
+        if payload.get("kind") == "splat":
+            self._splat_recompute(node, payload)
             return
         T = trs(position=self._asset_effective_pos(node),
                 rotation_euler=node["transform"]["rotation"],
@@ -205,6 +244,8 @@ class AssetMixin:
             out.append({"file": x["file"], "name": x["name"],
                     # stable identity for image attachments (additive; web ignores)
                     "uid": str(x.get("uid") or ""),
+                        # "glb" | "splat" — additive schema (splat plan D-a)
+                        "kind": x.get("kind", "glb"),
                         "transform": {"position": [float(v) for v in tr["position"]],
                                       "rotation": [float(v) for v in tr["rotation"]],
                                       "scale": [float(v) for v in tr["scale"]]},
@@ -284,7 +325,8 @@ class AssetMixin:
 
     def _paint_assets(self, mvp, eye):
         self._asset_pump()
-        nodes = [x for x in self.asset_nodes if x["state"] == "ready" and x["visible"]]
+        nodes = [x for x in self.asset_nodes if x["state"] == "ready"
+                 and x["visible"] and x.get("kind", "glb") != "splat"]
         self._frame_no += 1
         if not nodes:
             self.asset_stats["drawn_parts"] = 0

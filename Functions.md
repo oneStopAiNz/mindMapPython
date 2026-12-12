@@ -6,7 +6,8 @@ original (the parity constraint was lifted by decision **D25**, 2026-12-04).
 The app renders a black "digital city" void with fog, a glowing grid floor, a
 random skyline of filler cubes, and a mind-map made of **topics** (colored boxes
 with extruded 3D text labels) connected by **yellow curved links with arrow
-cones**, plus **GLB 3D-model assets** you can import and annotate.
+cones**, plus **GLB 3D-model assets and Gaussian splat captures** you can
+import and annotate.
 
 Primary sources: `docs/parity-spec.md` (historical recovery record),
 `src/mindmap/app/` (the interactive shell), `src/mindmap/spec_constants.py`
@@ -21,7 +22,7 @@ Primary sources: `docs/parity-spec.md` (historical recovery record),
 .venv\Scripts\python -m mindmap.app.main scene.json              # open a scene file at launch
 .venv\Scripts\python -m mindmap.app.main --check                  # headless self-test (deps, bundled data, contract values)
 .venv\Scripts\python -m mindmap.app.main --screenshot out.png     # capture first frames and exit (CI smoke)
-.venv\Scripts\python -m mindmap.app.main --assets DIR             # queue every *.glb in DIR (grid layout)
+.venv\Scripts\python -m mindmap.app.main --assets DIR             # queue every *.glb/*.ply/*.splat in DIR (grid layout)
 .venv\Scripts\python -m mindmap.app.main tmp\scene200.json --perf 150   # render N frames, print perf stats, exit
 .venv\Scripts\python -m mindmap.app.main monkeyPaw.json --export-html viewer.html  # headless HTML viewer export, then exit
 ```
@@ -55,8 +56,10 @@ QML/Quick, Network…) are excluded so the exe stays lean. `-SkipAssets` builds
 without the demo models.
 
 On another Windows 10/11 desktop the zip is all that is needed — no Python, no
-venv — but the machine still needs a GPU driver with **OpenGL 3.3 Core** (same
-requirement as running from source). The exe accepts the identical CLI above
+venv — but the machine still needs a GPU driver with **OpenGL 3.3 Core** (the
+floor; the app requests 4.3 Core and gets the best available, so splat
+captures fall back to the CPU sorter below 4.3 — same requirement as running
+from source). The exe accepts the identical CLI above
 (`MindMapApp.exe scene.json`, `--check`, `--export-html`, …). Notes: the first
 launch after copy is slower (onefile unpacks to `%TEMP%` each start), and
 unsigned-exe warnings (SmartScreen / antivirus) are expected — see §13. In a
@@ -77,13 +80,13 @@ next to the exe).
   | ‹ Back / ⌂ / Forward › (pill buttons, left end) | Walk the linked scene-file history (§6.11). They replaced the old "MindMap Example" title label — the native window title still shows it. Back/Forward disabled when there is nothing on that side; ⌂ disabled while already home. Tooltips name the target file |
   | SHADOW TOGGLE | Turns the SAO ambient-occlusion post-process on/off |
   | ADD TOPIC | Opens the Add-Topic modal |
-  | ADD GLB | Multi-file picker to import GLB models |
+  | ADD 3D | Multi-file picker to import GLB models and Gaussian splat captures (`.glb` `.ply` `.splat`) |
   | IMAGES | Opens the standalone Image Gallery window (§6.12); if the current topic/asset selection owns images, the gallery opens pre-filtered to it |
   | SAVE | Save scene → `scene.json` file dialog |
   | LOAD | Load scene → file dialog (opens to the web corpus folder) |
   | OUTLINER | Toggles the Scene Outliner window (§2, "Scene Outliner") |
 - **Native menu bar** (replaces the web app's blue floating-button rail, D25):
-  - **File**: Save Scene… `Ctrl+S` · Load Scene… `Ctrl+O` · Go Back `Alt+Left` / Scene Home `Alt+Home` / Go Forward `Alt+Right` (§6.11) · Add GLB Assets… `Ctrl+I` · **Export HTML Viewer…** `Ctrl+Shift+H` (§6.13) · Exit `Ctrl+Q`
+  - **File**: Save Scene… `Ctrl+S` · Load Scene… `Ctrl+O` · Go Back `Alt+Left` / Scene Home `Alt+Home` / Go Forward `Alt+Right` (§6.11) · Add 3D Assets… `Ctrl+I` (GLB + splats, §7) · **Export HTML Viewer…** `Ctrl+Shift+H` (§6.13) · Exit `Ctrl+Q`
   - **Edit**: Undo `Ctrl+Z` · Redo `Ctrl+Shift+Z` · Add Topic… `Ctrl+T` · Duplicate `Ctrl+D` · Delete · Focus Selection `Ctrl+F` · Edit Text · Topic Color · **Attach Images…** `Ctrl+Shift+I` (`i`) (§6.12) · **Sub-Scene (open/create)** `Ctrl+Shift+O` (§6.10)
   - **Transform**: Translate/Rotate/Scale gizmo · Local/World space toggle · Gizmo Bigger `Ctrl++` · Gizmo Smaller `Ctrl+-` · Gizmo Size Reset `Ctrl+0`
   - **View** (checkable, kept in sync with keyboard state): Camera Home `Ctrl+H` · Show Link Helpers `Ctrl+L` · Select/Edit Mode `Ctrl+E` · Screen-Space Panning `Ctrl+Shift+S` · Shadow Toggle (SAO) `Ctrl+A` · **Image Gallery…** `Ctrl+Shift+G` (§6.12) · **Scene Outliner** `Ctrl+G` (the checkmark mirrors the window state — closing it from its own title bar unticks it too)
@@ -94,8 +97,8 @@ next to the exe).
   - **TextPanel** — label editor with transform sliders (§6.6).
 - **ProgressOverlay**: floating animated wheel during scene loads, with staged
   labels ("Decoding scene data" → "Building N topics" → "Restoring skyline" →
-  "Queueing N GLB assets" → "Scene built").
-- **Drag & drop**: drop `.glb` files anywhere on the window to import them (§7); drop **image** files (png/jpg/jpeg/gif/bmp/webp/tif) to attach them to the selected topic/asset with tags (§6.12).
+  "Queueing N 3D assets" → "Scene built").
+- **Drag & drop**: drop `.glb`/`.ply`/`.splat` files anywhere on the window to import them (§7); drop **image** files (png/jpg/jpeg/gif/bmp/webp/tif) to attach them to the selected topic/asset with tags (§6.12).
 - **Image Gallery** (`app/gallery.py`) — the standalone picture viewer; full
   description in §6.12. Opened via the IMAGES header button or
   **View ▸ Image Gallery…** `Ctrl+Shift+G`; it is a separate top-level window
@@ -111,7 +114,7 @@ next to the exe).
     outliner can be **maximized into a dedicated outline screen**.
   - Groups: **TOPICS** — nested along the link direction (parent → children),
     so linked topics break down like the mind map actually is;
-    **GLB ASSETS** — one row per model, with `· loading` / `· failed` /
+    **3D ASSETS** — one row per model (GLB or splat capture), with `· loading` / `· failed` /
     `· hidden` state suffixes; **SKYLINE** — the three filler clusters, and a
     cluster lists its cubes lazily when expanded (a 1500-cube skyline costs
     nothing until opened).
@@ -554,12 +557,12 @@ only: **no edit features** (no gizmo, popups, undo, header buttons).
 
 ---
 
-## 7. GLB assets
+## 7. GLB assets & Gaussian splats
 
-(`viewport_assets.py`, `assets/`, `AssetImportDialog`)
+(`viewport_assets.py`, `viewport_splats.py`, `assets/`, `AssetImportDialog`)
 
-- **Import**: `ADD GLB` button (multi-select) · drag-and-drop `.glb` onto the
-  window · `--assets DIR` CLI · `"assets"` manifest inside `scene.json` ·
+- **Import**: `ADD 3D` button (multi-select) · drag-and-drop `.glb`/`.ply`/`.splat`
+  onto the window · `--assets DIR` CLI · `"assets"` manifest inside `scene.json` ·
   `MINDMAP_ADDGLB` env. Placed at the insertion marker.
 - **Per-file import prompt**: attach a Light?, add a Text label (+text),
   Brightness slider 0.5×–2.5×. Cancel keeps defaults — import never blocks.
@@ -580,6 +583,49 @@ only: **no edit features** (no gizmo, popups, undo, header buttons).
 - **Legacy self-heal** (D23): files saved by an early buggy build carrying a
   baked-in ground lift are detected and stripped on load ("auto-healed N
   legacy asset lift(s)" in the status bar).
+
+### 7.1 Gaussian splat captures (`.ply` / `.splat`)
+
+(`app/viewport_splats.py`, `assets/splat.py`, `render/splatsort.py`,
+`render/splatgpu.py`, shaders `VERT_SPLAT`/`FRAG_SPLAT`)
+
+- **What**: 3D Gaussian Splatting captures — photoreal point-cloud "photos"
+  rendered as depth-sorted anisotropic gaussians (EWA splatting, full SH
+  bands 0–3). Import the same way as GLBs (`ADD 3D`, drop, `--assets`,
+  `MINDMAP_ADDGLB`); manifest entries are distinguished by
+  `"kind": "splat"` (auto-detected from the `.ply`/`.splat` extension).
+- **Formats**: standard 3DGS binary `.ply` (INRIA/Postshot layout, full or
+  DC-only SH) and antimatter15 `.splat` (32 B records, or legacy 16 B ones
+  rendered as isotropic spheres). Y-down captures are auto-flipped upright
+  and origin-normalized at decode; `f_rest` stays in the capture frame so
+  view-dependent colour matches the source renderer. (`.ksplat`/`.spz`
+  remain future options — every exporter toolchain round-trips through the
+  two supported containers.)
+- **Entity parity**: splats are full asset entities — click-select, gizmo
+  move/rotate/scale, `d` duplicate, `Delete`, titles (`t`), image
+  attachments (§6.12), optional point lights (`l`), colours (`c`), sub-scene
+  links, and undo, all through the same `asset_nodes` machinery.
+- **Pipeline**: streamed decode with a per-frame byte budget (a gigabyte PLY
+  never blocks the UI; ~0.3 s for a 395 k-splat capture), SHA1 dedupe,
+  VRAM-budgeted LRU cache of GPU texture packs (RGBA32F core / RGBA16F shape
+  + SH, texel-fetch instanced quads — GL 3.3-safe), frustum culling per
+  node, and a **GL 4.3 compute counting-sort** re-sorting 5M splats in
+  ~3 ms/frame entirely on-device (no main-thread work, no readback; the
+  permutation is written straight into the instance order VBO). On pre-4.3
+  drivers the viewport falls back to a CPU bucket sort, re-run only while
+  the camera moves — comfortable to ~1.5M splats. Benchmark harness:
+  `scripts/bench_splat_sort.py` (`splat_sort_ms` / `splat_draw_ms` perf
+  keys; 5M on an RTX 2060: 3.3 ms sort / 15.2 ms draw / 353 ms CPU-fallback).
+- **Paint order (supersedes D-b)**: splats draw AFTER all opaque passes
+  (ground, fillers, GLB assets, topics, links, text) and before the gizmo —
+  depth-tested, alpha-blended, no depth write. A splat cloud therefore
+  blends OVER models behind it, while a nearer model/text occludes the
+  splats correctly (matches three.js transparent-object ordering). The scene
+  render target carries a second color attachment recording accumulated splat
+  coverage; the SAO composite fades occlusion out there, so ambient-occlusion
+  shadows never streak across splat surfaces.
+- **Selection visual**: splats have no mesh to silhouette, so the selection
+  stroke traces their oriented AABB box instead of a snug hull (§13).
 
 ---
 
@@ -630,6 +676,11 @@ only: **no edit features** (no gizmo, popups, undo, header buttons).
   flips; true shadow maps never rendered in the original either (spec §7.11).
 - Animated glitch shader (§6.8); per-topic colored point lights in the
   Lambert pass.
+- **Gaussian splat pass** (§7.1): instanced quad + texelFetch shader pair,
+  alpha-blended and depth-tested without depth write, painted AFTER all
+  opaque geometry; its coverage attachment (scene RT index 1) makes the SAO
+  composite skip splat pixels, so GLB/text/SAO no longer float over clouds
+  that are nearer (supersedes the original D-b ordering).
 - Device-pixel-ratio-aware render targets, resize handling, frame-grab
   support (`--screenshot`).
 
@@ -644,7 +695,9 @@ only: **no edit features** (no gizmo, popups, undo, header buttons).
   transforms, color overrides, light state, outgoing links), filler cube
   layout, and the additive `assets` manifest. **Byte-shape-faithful** to the
   deployed web app (verified by a 15-test round-trip corpus): the web app can
-  load files this app saves, and vice versa.
+  load files this app saves, and vice versa. Asset entries now carry a
+  `"kind"` key (`"glb"` default when absent — old files load unchanged, web
+  still ignores the whole list): `"splat"` entries are Gaussian captures (§7.1).
 - **LOAD** (File menu, LOAD button, CLI argument): staged, timer-driven
   rebuild with the floating progress wheel; detach gizmo → decode → topics →
   links → fillers → asset queue → selection re-arm → GL-safe rebuild
@@ -703,7 +756,7 @@ the tree forwards every press to the keymap/menu chain first (§2).
 | `Ctrl+Enter` | (inside text popup) commit text / create topic |
 | `Esc` | (inside text popup) close + revert un-applied preview |
 | `Ctrl+S` / `Ctrl+O` | Save / Load scene |
-| `Ctrl+I` | Add GLB assets |
+| `Ctrl+I` | Add 3D assets (GLB models + Gaussian splat captures) |
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / Redo |
 | `Ctrl+T` / `Ctrl+D` / `Ctrl+F` | Add Topic / Duplicate / Focus |
 | `Ctrl+Shift+O` | Sub-Scene (menu twin of `o`) |
@@ -832,6 +885,24 @@ viewport keys even when the gallery is open beside the 3D view.
   `mindmap.render.widget` for a future UI. The header's "MindMap Example"
   title label was replaced (2026-12-06) by the scene navigation pills
   (§6.11); the native window title is unchanged.
+- **Splat quirks & gaps (§7.1)**: splats never write depth, so splat-vs-splat
+  ordering across DIFFERENT captures follows node centroids (one instanced
+  pass each) — deeply interpenetrating clouds can sort imperfectly; splats
+  cast no SAO onto OTHER objects (they receive none, via the coverage
+  attachment, but the AO depth pass stays opaque-only); the selection stroke
+  on a splat is its AABB box, not a snug silhouette; the HTML viewer export
+  SKIPS splat entries (the static viewer has no splat renderer yet — models,
+  text and images still export); the GL 4.3 compute sorter is used when the
+  driver provides it, otherwise a CPU bucket sort gates on camera movement
+  (~15 ms at 1M splats — big captures stay interactive but re-sort less
+  often below 4.3). Legacy 16-byte `.splat`
+  files carry no shape data and render as uniform tiny spheres.
+- **moderngl texture dtypes (trap, 2026-12-13)**: `dtype="u1"` is an INTEGER
+  GPU texture (R8UI/RGBA8UI) — a `sampler2D` reads it as **0** (you would need
+  `usampler2D`); `dtype="f1"` is the UNORM byte texture that samples as float.
+  The splat-coverage attachment shipped once as u1 and the SAO-fade silently
+  no-op'd. Rules of thumb: CPU-readable ≠ shader-readable; gate new render
+  targets with a shader-sampling test, never a `tex.read()` test.
 - **Not wired**: USDZ export/import existed latently in the web bundle and is
   not exposed here.
 - **Known gaps** (PLAN §7): framing-matched SSIM harness (Phase 13),
@@ -862,6 +933,7 @@ viewport keys even when the gallery is open beside the 3D view.
 | Scene back/home/forward history + header pills (§6.11) | `src/mindmap/app/scenenav.py` |
 | Undo/redo snapshots | `src/mindmap/app/history.py` |
 | GLB pipeline | `src/mindmap/app/viewport_assets.py`, `src/mindmap/assets/` |
+| Gaussian splats: decode / sort / GPU draw / scene pass | `src/mindmap/assets/splat.py`, `src/mindmap/render/splatsort.py` (CPU oracle), `src/mindmap/render/splatsort_gpu.py` (GL 4.3 compute), `src/mindmap/render/splatgpu.py`, `src/mindmap/app/viewport_splats.py`, shaders in `app/shaders.py` (`VERT_SPLAT`/`FRAG_SPLAT`); spike `scripts/diag_splat_standalone.py`, bench `scripts/bench_splat_sort.py` |
 | Scene codec (`scene.json`) | `src/mindmap/io/scene_json.py` |
 | Staged loading + progress wheel | `src/mindmap/app/loading.py` |
 | Camera, tweens, gizmo, SAO, text geometry | `src/mindmap/render/` |

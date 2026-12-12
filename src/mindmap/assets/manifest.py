@@ -44,7 +44,20 @@ def default_layout(paths, per_row=10, spacing=320.0) -> list:
 
 
 def scan(folder) -> list:
-    return glob.glob(str(Path(folder) / "*.glb"))
+    """Every loadable asset file in a folder: GLBs + Gaussian splats."""
+    out = []
+    for pat in ("*.glb", "*.ply", "*.splat"):
+        out += glob.glob(str(Path(folder) / pat))
+    return sorted(out)
+
+
+def entry_kind(file, e=None) -> str:
+    """'splat' | 'glb' — explicit manifest field wins; otherwise sniffed from
+    the extension (splat plan D-a: additive 'kind' key, web loaders ignore it)."""
+    k = str((e or {}).get("kind") or "").lower()
+    if k in ("glb", "splat"):
+        return k
+    return "splat" if str(file).lower().endswith((".ply", ".splat")) else "glb"
 
 
 def _xyz(v, default=(0.0, 0.0, 0.0)):
@@ -90,6 +103,7 @@ def normalize(entries) -> list:
         entry = {
             "file": e["file"],
             "name": e.get("name") or Path(e["file"]).stem,
+            "kind": entry_kind(e["file"], e),               # D-a: "glb" | "splat"
             "transform": {"position": _xyz(tr.get("position")),
                           "rotation": _xyz(tr.get("rotation")),
                           "scale": [float(s) for s in scale]},

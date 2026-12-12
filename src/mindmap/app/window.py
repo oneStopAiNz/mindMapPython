@@ -84,7 +84,7 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
         for label, slot in (
             ("SHADOW TOGGLE", self.act_shadow_toggle),
             ("ADD TOPIC", self.act_add_topic),
-            ("ADD GLB", self.act_add_glb),
+            ("ADD 3D", self.act_add_glb),
             ("IMAGES", self.act_gallery),
             ("SAVE", self.act_save),
             ("LOAD", self.act_load),
@@ -418,7 +418,9 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
     def act_add_glb(self):
         last = getattr(self, "_last_asset_dir", None) or str(Path.home())
         files, _ = QFileDialog.getOpenFileNames(
-            self, "Import GLB assets", last, "GLB models (*.glb)")
+            self, "Import 3D assets", last,
+            "3D assets (*.glb *.ply *.splat);;GLB models (*.glb);"
+            "Gaussian splats (*.ply *.splat)")
         if not files:
             return
         self._last_asset_dir = str(Path(files[0]).parent)

@@ -138,6 +138,15 @@ class OutlineMixin:
         self._cube_vao_mask.render(moderngl.TRIANGLES)
 
     def _mask_asset(self, ctx, node, used):
+        if node.get("kind") == "splat":
+            # splats have no mesh parts: stroke their oriented-world AABB box
+            # (slightly loose, honest for a point cloud, zero extra geometry)
+            if node.get("center") is None:
+                return
+            self.p_mask["u_model"].write(mb(trs(
+                position=node["center"], scale=[2.0 * v for v in node["half"]])))
+            self._cube_vao_mask.render(moderngl.TRIANGLES)
+            return
         payload = self._asset_payloads.get(node.get("sha"))
         if payload is None:
             return

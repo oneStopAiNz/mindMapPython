@@ -98,6 +98,12 @@ class AssetBaker:
         payload = None
         if self._provider is not None:
             payload = self._provider(path)
+        if payload is None and Path(path).suffix.lower() in (".ply", ".splat"):
+            # the static HTML viewer has no splat renderer yet (known gap):
+            # skip quietly, do not quarantine the whole file set
+            self._by_path[key] = None
+            self._log(f"html-export: skipped splat {path.name}")
+            return None
         if payload is None:
             try:
                 payload = load_payload(str(path))

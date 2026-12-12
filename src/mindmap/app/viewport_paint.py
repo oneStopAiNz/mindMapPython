@@ -4,8 +4,11 @@ Split out of app/viewport.py; composed into Viewport. The original paintGL
 threads shared uniform state through consecutive draw passes (p_basic's
 u_mvp/u_camera_pos are set once and reused by link/axis/wireframe), so the
 sections below must keep the web-order: ground -> lights -> fillers -> assets
--> topics -> links/axis/wire -> text -> gizmo -> post chain. (The Phase-10
-radial widget draw was retired — D26.)
+-> topics -> links/axis/wire -> text -> splats -> gizmo -> post chain.
+(Splats moved AFTER the opaque passes: they are depth-tested and blend over
+whatever is behind them; the splat coverage attachment tells the SAO
+composite to skip their pixels — supersedes the original D-b ordering.
+The Phase-10 radial widget draw was retired — D26.)
 """
 
 from __future__ import annotations
@@ -159,6 +162,10 @@ class PaintMixin:
         self._ensure_rt(w, h)
         self._rt_fbo.use()
         ctx.clear(*WORLD.background, 1.0, depth=1.0)
+        # ctx.clear fills every attachment with the same colour; the splat
+        # coverage channel must start at zero.
+        self._rt_cov_clear.clear(color=(0.0, 0.0, 0.0, 0.0))
+        self._rt_fbo.use()
         proj = perspective(CAMERA.fov, w / h, CAMERA.near, CAMERA.far)
         eye = self.camera.position()
         view = look_at(eye, self.camera.target)
@@ -179,6 +186,10 @@ class PaintMixin:
         self._paint_topic_boxes(mvp)
         self._paint_link_overlay(ctx, mvp, cam_np)
         self._paint_text_labels(ctx, mvp, cam_np)
+        # ---- Gaussian splats (splat plan): opaque-first, splats blend over ---
+        # everything they are nearer than (depth-tested, no depth write); the
+        # coverage attachment tells the SAO composite to skip those pixels.
+        self._paint_splats(mvp, view, eye)
         self._paint_gizmo(ctx, eye, mvp)
         # selection silhouette mask (stroke added in the post chain)
         self._paint_selection_mask(ctx, w, h, mvp)

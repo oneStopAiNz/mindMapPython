@@ -9,7 +9,8 @@ the 3D view changes until you click a row.
 Tree model
     TOPICS      nested by link direction (parent -> children), so a topic with
                 linked children breaks down exactly like a mind-map outline.
-    GLB ASSETS  one row per imported model; "· loading / · failed / · hidden"
+    3D ASSETS   one row per imported model (GLB or Gaussian splat);
+                "· loading / · failed / · hidden"
                 suffix states ride along, the row itself stays named.
     SKYLINE     the filler clusters; cluster rows expand lazily into cubes
                 (a 1500-cube skyline costs nothing until someone opens it).
@@ -328,8 +329,8 @@ class OutlinePanel(QWidget):
             if t.get("uid") not in seen:
                 add_topic((idx, t), g)
 
-        # ---- GLB assets ------------------------------------------------------
-        g = self._group_row(tree, "GLB Assets", len(assets), "asset")
+        # ---- 3D assets (GLB + splats) -----------------------------------------
+        g = self._group_row(tree, "3D Assets", len(assets), "asset")
         for i, n in enumerate(assets):
             state = n.get("state")
             suffix = ("" if state == "ready"

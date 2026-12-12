@@ -201,7 +201,7 @@ def gui(scene: str | None = None, screenshot: str | None = None,
             targets = [t for t in vp.topics if t["uid"] in wanted]
         for t in targets:
             t["light_off"] = True
-    addglb = os.environ.get("MINDMAP_ADDGLB")      # ';'-separated paths (CI for the ADD GLB button)
+    addglb = os.environ.get("MINDMAP_ADDGLB")      # ';'-separated paths (CI for the ADD 3D button; accepts .glb/.ply/.splat)
     if addglb:
         win.viewport.add_asset_paths([f for f in addglb.split(";") if f.strip()])
     label = os.environ.get("MINDMAP_ASSET_LABEL")   # Phase 13 CI: attach text + light
@@ -215,6 +215,7 @@ def gui(scene: str | None = None, screenshot: str | None = None,
         def _do_select():
             vp = win.viewport
             vp._asset_pump(budget=200)
+            vp._splat_pump(budget=64 << 20)
             i = int(sel_asset)
             if i < len(vp.asset_nodes) and vp.asset_nodes[i]["state"] == "ready":
                 node = vp.asset_nodes[i]
@@ -261,7 +262,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("scene", nargs="?", help="scene.json to open at launch")
     ap.add_argument("--check", action="store_true", help="headless self-test")
     ap.add_argument("--screenshot", metavar="PNG", help="capture viewport and exit (CI smoke)")
-    ap.add_argument("--assets", metavar="DIR", help="queue every *.glb in DIR (grid layout)")
+    ap.add_argument("--assets", metavar="DIR",
+                    help="queue every *.glb/*.ply/*.splat in DIR (grid layout)")
     ap.add_argument("--perf", type=int, default=0, metavar="N",
                     help="render N frames with queued assets, print perf stats, exit")
     ap.add_argument("--export-html", metavar="OUT",

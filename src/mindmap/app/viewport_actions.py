@@ -38,7 +38,8 @@ class ActionsMixin:
         if any(t.get("glitch") for t in self.topics):
             self._u_time += TOPIC.animated_shader_u_time_step   # web: u_time += .01/frame
             anim = True
-        if self._asset_queue or self.perf_frames:
+        if (self._asset_queue or self.perf_frames or self._splat_queue
+                or self._splat_decoders):
             anim = True            # keep the pump / perf loop running
         if anim:
             self.tweens.tick(dt)
@@ -294,10 +295,13 @@ class ActionsMixin:
             dup["uid"] = str(uuid.uuid4())
             dup["transform"]["position"][0] += 160.0
             self.asset_nodes.append(dup)
-            if src["file"] in self._asset_files:
+            if dup["kind"] == "splat":
+                self._splat_requeue_or_ready(dup)
+            elif src["file"] in self._asset_files:
                 self._asset_mark_ready(dup, self._asset_files[src["file"]])
             else:
                 self._asset_queue.append(src["file"])
+            self._asset_pending_sync()
             self.asset_manifest = self.nodes_to_manifest()
             self._set_selection("asset", dup, None, None, adapter=TransformAdapter(dup))
             self.update()
@@ -435,7 +439,7 @@ class ActionsMixin:
         yield (0.55, "Restoring skyline" if healed else "Rebuilding filler skyline")
 
         n_assets = self.set_assets(st.get("assets", []))
-        yield (0.70, f"Queueing {n_assets} GLB assets" if n_assets else "No GLB assets")
+        yield (0.70, f"Queueing {n_assets} 3D assets" if n_assets else "No 3D assets")
 
         self.pose_hist = PoseHistory()
         self.tour_last = None

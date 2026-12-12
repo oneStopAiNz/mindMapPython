@@ -194,8 +194,12 @@ class HistoryMixin:
         # after an import) — re-queue its file so the loader finishes it
         for node in self.asset_nodes:
             f = node.get("file")
-            if node.get("state") != "ready" and f and f not in self._asset_queue:
-                self._asset_queue.append(f)
+            if node.get("state") != "ready" and f:
+                if node.get("kind") == "splat":
+                    self._splat_enqueue(f)
+                elif f not in self._asset_queue:
+                    self._asset_queue.append(f)
+        self._asset_pending_sync()
         # text meshes cache by uid; every entry may now be stale. Buffers are
         # QUEUED for release, not released here (context is not current, D24).
         for _m0, vb, nb in list(getattr(self, "_text_cache", {}).values()):

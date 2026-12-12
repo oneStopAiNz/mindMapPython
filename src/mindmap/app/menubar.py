@@ -27,7 +27,7 @@ MOUSE_ROWS = (
     ("Double-click node", "fly to it"),
     ("Double-click ground", "move insertion marker"),
     ("Shift+click", "multi-select (2 topics -> 'l' links them)"),
-    ("Drag .glb onto window", "import asset(s)"),
+    ("Drag .glb/.ply/.splat onto window", "import asset(s)"),
     ("Drag images onto window", "attach to the selected topic/asset "
                                 "(with tags) — or the Unsorted gallery"),
 )
@@ -110,7 +110,7 @@ def install_menus(window) -> dict:
     add(m, "Go &Forward\t Alt+Right", window.act_nav_forward,
         shortcut="Alt+Right")
     m.addSeparator()
-    add(m, "Add &GLB Assets…", window.act_add_glb, shortcut="Ctrl+I")
+    add(m, "Add 3D &Assets…", window.act_add_glb, shortcut="Ctrl+I")
     m.addSeparator()
     # self-sustaining read-only viewer: scenes + sub-scenes + GLB data inline
     add(m, "Export &HTML Viewer…", window.act_export_html,

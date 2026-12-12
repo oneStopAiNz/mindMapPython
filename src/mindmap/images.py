@@ -55,14 +55,16 @@ def is_image_path(path) -> bool:
 
 
 def split_supported(paths) -> tuple:
-    """Drag-drop routing helper: split a path list into (images, glbs, other)."""
+    """Drag-drop routing helper: split a path list into (images, models, other).
+    models = GLB meshes + Gaussian splat captures (.ply/.splat) — the viewport
+    loader sorts those apart by manifest kind."""
     images, glbs, other = [], [], []
     for p in paths or []:
         s = str(p)
         low = s.lower()
         if is_image_path(s):
             images.append(s)
-        elif low.endswith(".glb"):
+        elif low.endswith((".glb", ".ply", ".splat")):
             glbs.append(s)
         else:
             other.append(s)

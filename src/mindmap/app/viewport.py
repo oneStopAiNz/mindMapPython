@@ -13,6 +13,7 @@ setup and the Qt event handlers. The rest arrives via mixins:
     bootscene.py       boot topics/links/fillers data (parity-spec §6)
     shaders.py         the GLSL program set
     viewport_assets.py GLB asset manifest/pump/cache/draw (Phase 12)
+    viewport_splats.py Gaussian splat pump/cache/draw pass (splat plan M3)
     viewport_pick.py   ray-picking + selection state
     viewport_outline.py selection outlines (snug box edges + asset hull rims)
     viewport_paint.py  paintGL sections + dynamic/filler geometry rebuilds
@@ -38,9 +39,9 @@ from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from mindmap.app.bootscene import boot_fillers, boot_links, boot_topics
 from mindmap.app.shaders import (FRAG_BASIC, FRAG_GLITCH, FRAG_GROUND,
                                  FRAG_LAMBERT, FRAG_MASK, FRAG_SEL_OUTLINE,
-                                 FRAG_TEXT, FRAG_TEX, VERT_BASIC, VERT_GLITCH,
-                                 VERT_GROUND, VERT_LAMBERT, VERT_MASK,
-                                 VERT_TEX)
+                                 FRAG_SPLAT, FRAG_TEXT, FRAG_TEX, VERT_BASIC,
+                                 VERT_GLITCH, VERT_GROUND, VERT_LAMBERT,
+                                 VERT_MASK, VERT_SPLAT, VERT_TEX)
 from mindmap.app.history import HistoryMixin
 from mindmap.app.viewport_actions import ActionsMixin
 from mindmap.app.viewport_assets import AssetMixin
@@ -48,6 +49,7 @@ from mindmap.app.viewport_outline import OutlineMixin
 from mindmap.app.viewport_paint import PaintMixin
 from mindmap.app.viewport_pick import PickMixin
 from mindmap.app.viewport_postfx import PostFxMixin
+from mindmap.app.viewport_splats import SplatMixin
 from mindmap.assets.gpu_cache import GpuCache
 from mindmap.entities import TopicEntity
 from mindmap.render.camera import OrbitCamera
@@ -65,12 +67,13 @@ __all__ = [
     "VERT_LAMBERT", "FRAG_LAMBERT", "FRAG_TEXT", "VERT_BASIC", "FRAG_BASIC",
     "VERT_GROUND", "FRAG_GROUND", "VERT_GLITCH", "FRAG_GLITCH",
     "VERT_TEX", "FRAG_TEX", "VERT_MASK", "FRAG_MASK", "FRAG_SEL_OUTLINE",
+    "VERT_SPLAT", "FRAG_SPLAT",
     "_cube_geometry", "_box_edges", "_catmull", "_arrow",
 ]
 
 
-class Viewport(AssetMixin, PostFxMixin, PaintMixin, OutlineMixin, PickMixin,
-               ActionsMixin, HistoryMixin, QOpenGLWidget):
+class Viewport(SplatMixin, AssetMixin, PostFxMixin, PaintMixin, OutlineMixin,
+               PickMixin, ActionsMixin, HistoryMixin, QOpenGLWidget):
     # Every selection flip (pick click, outliner row, undo restore) funnels
     # through _set_selection, which emits this — app/outliner.py syncs on it.
     selection_changed = Signal()
@@ -83,7 +86,12 @@ class Viewport(AssetMixin, PostFxMixin, PaintMixin, OutlineMixin, PickMixin,
         load_state()/load_boot_scene() fill it in afterwards."""
         super().__init__(parent)
         fmt = QSurfaceFormat()
-        fmt.setVersion(3, 3)
+        # 4.3 requested (GLSL 430 compute: GPU splat re-sort, splat plan M4).
+        # Qt picks the CLOSEST supported format, so a 3.3-era driver still
+        # gets its 3.3 core context; viewport_splats probes the ACTUAL version
+        # at runtime and falls back to the CPU sorter. All shaders remain
+        # #version 330 and work on every core profile >= 3.3.
+        fmt.setVersion(4, 3)
         fmt.setProfile(QSurfaceFormat.CoreProfile)
         QSurfaceFormat.setDefaultFormat(fmt)
         self.on_status = on_status or (lambda msg: None)
@@ -124,6 +132,15 @@ class Viewport(AssetMixin, PostFxMixin, PaintMixin, OutlineMixin, PickMixin,
         self._asset_files = {}        # path -> sha, avoids re-parsing known files
         self._asset_queue = []
         self._asset_gpu = GpuCache(4 * 1024 ** 3, self._asset_alloc, self._asset_free)
+        # ---- Gaussian splat subsystem (splat plan M3) — kind=="splat" entries
+        # ride asset_nodes; payloads/GPU records live in these caches instead.
+        self._splat_payloads = {}
+        self._splat_files = {}
+        self._splat_queue = []
+        self._splat_decoders = {}
+        self._splat_sort = {}         # id(node) -> (mvp snapshot, order u4)
+        self._gpu_sorter = None       # GpuSplatSorter once GL context exists
+        self._splat_gpu = GpuCache(4 * 1024 ** 3, self._splat_alloc, self._splat_free)
         self._frame_no = 0
         self._asset_draws_budget = 0
         self.asset_stats = {"loaded": 0, "quarantined": [], "drawn_parts": 0,
@@ -156,7 +173,7 @@ class Viewport(AssetMixin, PostFxMixin, PaintMixin, OutlineMixin, PickMixin,
         except Exception:
             import traceback
             from pathlib import Path as _P0
-            _P0.home.joinpath("mm_initgl_error.txt").write_text(traceback.format_exc())
+            _P0.home().joinpath("mm_initgl_error.txt").write_text(traceback.format_exc())
             raise
         finally:
             self._gl_current = False
@@ -195,10 +212,16 @@ class Viewport(AssetMixin, PostFxMixin, PaintMixin, OutlineMixin, PickMixin,
         self.p_hblur["uDepth"].value = 1
         self.p_comp["uColor"].value = 0
         self.p_comp["uMask"].value = 1
+        self.p_comp["uCov"].value = 2
         self._quad_buf = quad
         # textured-draw program for GLB assets (Phase 12). The radial widget
         # (Phase 10) that used to sit here is retired — see mindmap.render.widget.
         self.p_tex = self.ctx.program(vertex_shader=VERT_TEX, fragment_shader=FRAG_TEX)
+        # gaussian splat program set (splat plan M2) — SplatGpu records share it
+        self.p_splat = self.ctx.program(vertex_shader=VERT_SPLAT,
+                                        fragment_shader=FRAG_SPLAT)
+        self._gpu_sorter = None
+        self._splat_init_gl()          # GL 4.3 probe for the compute sorter
         v, n = _cube_geometry()
         self._geo["cube_vbo"] = self.ctx.buffer(v.tobytes())
         self._geo["cube_nbo"] = self.ctx.buffer(n.tobytes())
