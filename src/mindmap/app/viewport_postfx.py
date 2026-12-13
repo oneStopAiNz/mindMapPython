@@ -146,6 +146,7 @@ class PostFxMixin:
             if self._perf_count >= self.perf_frames:
                 stats = dict(self.asset_stats)
                 stats.update(cache=self._asset_gpu.stats(),
+                             splat_cache=self._splat_gpu.stats(),
                              frame_ms_avg=round(self._perf_ms / self._perf_count, 3),
                              frames=self._perf_count,
                              visible_nodes=len(self.asset_nodes))

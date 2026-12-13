@@ -21,7 +21,7 @@ Primary sources: `docs/parity-spec.md` (historical recovery record),
 .venv\Scripts\python -m mindmap.app.main                          # interactive GUI (default boot map)
 .venv\Scripts\python -m mindmap.app.main scene.json              # open a scene file at launch
 .venv\Scripts\python -m mindmap.app.main --check                  # headless self-test (deps, bundled data, contract values)
-.venv\Scripts\python -m mindmap.app.main --screenshot out.png     # capture first frames and exit (CI smoke)
+.venv\Scripts\python -m mindmap.app.main --screenshot out.png     # wait for asset loads (GLB+splat) to drain, capture, exit (CI smoke)
 .venv\Scripts\python -m mindmap.app.main --assets DIR             # queue every *.glb/*.ply/*.splat in DIR (grid layout)
 .venv\Scripts\python -m mindmap.app.main tmp\scene200.json --perf 150   # render N frames, print perf stats, exit
 .venv\Scripts\python -m mindmap.app.main monkeyPaw.json --export-html viewer.html  # headless HTML viewer export, then exit
@@ -616,6 +616,9 @@ only: **no edit features** (no gizmo, popups, undo, header buttons).
   the camera moves — comfortable to ~1.5M splats. Benchmark harness:
   `scripts/bench_splat_sort.py` (`splat_sort_ms` / `splat_draw_ms` perf
   keys; 5M on an RTX 2060: 3.3 ms sort / 15.2 ms draw / 353 ms CPU-fallback).
+  Oversized quads (e.g. a capture scaled far beyond its native size) are
+  capped adaptively at 12.5% of viewport height, which suppresses the
+  needle-fringe sparse export shells show when blown up.
 - **Paint order (supersedes D-b)**: splats draw AFTER all opaque passes
   (ground, fillers, GLB assets, topics, links, text) and before the gizmo —
   depth-tested, alpha-blended, no depth write. A splat cloud therefore

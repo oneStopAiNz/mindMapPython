@@ -96,9 +96,9 @@
     "semantic_hash": ""
   },
   "src/mindmap/app/main.py": {
-    "mtime": 1797069542.7016256,
-    "seen": 1797070319.0703325,
-    "ast_hash": "79e1d7054f084702ffa065dd6ebd5707",
+    "mtime": 1797079242.949026,
+    "seen": 1797079553.0969985,
+    "ast_hash": "4c82c1d8eb5fad77da4f710be674e85a",
     "semantic_hash": ""
   },
   "src/mindmap/app/menubar.py": {
@@ -144,9 +144,9 @@
     "semantic_hash": ""
   },
   "src/mindmap/app/viewport_postfx.py": {
-    "mtime": 1797076380.1959035,
-    "seen": 1797078277.539883,
-    "ast_hash": "39b55224eef749b43b2a3a490a998f39",
+    "mtime": 1797079474.135502,
+    "seen": 1797079553.0969985,
+    "ast_hash": "c4f9d26dbd25943864b25cc2487af6c4",
     "semantic_hash": ""
   },
   "src/mindmap/app/window.py": {
@@ -772,9 +772,9 @@
     "semantic_hash": ""
   },
   "Functions.md": {
-    "mtime": 1797078175.0539453,
-    "seen": 1797078277.539883,
-    "ast_hash": "e5853a74cf56664a1e7828e0756938ce",
+    "mtime": 1797079493.1530817,
+    "seen": 1797079553.0969985,
+    "ast_hash": "64d770e507328b071420daf15d4898c9",
     "semantic_hash": ""
   },
   "src/mindmap/app/subscene.py": {
@@ -1036,9 +1036,9 @@
     "semantic_hash": ""
   },
   "tests/unit/test_splat_render.py": {
-    "mtime": 1797076539.9484928,
-    "seen": 1797078277.539883,
-    "ast_hash": "294ab23090373977ed9effb44d50a862",
+    "mtime": 1797079091.9553277,
+    "seen": 1797079553.0969985,
+    "ast_hash": "4308652f3c7270c39fce94357f5f2ae9",
     "semantic_hash": ""
   },
   "tests/unit/test_splatsort.py": {
@@ -1048,9 +1048,9 @@
     "semantic_hash": ""
   },
   "src/mindmap/app/viewport_splats.py": {
-    "mtime": 1797077540.417289,
-    "seen": 1797078277.539883,
-    "ast_hash": "2f57dc303d2b576630c57dae0d29efe9",
+    "mtime": 1797079031.9270532,
+    "seen": 1797079553.0969985,
+    "ast_hash": "48450a342aaecd6ec049927af5d6c9ea",
     "semantic_hash": ""
   },
   "tests/unit/test_splat_integration.py": {
@@ -1075,6 +1075,12 @@
     "mtime": 1797077610.262257,
     "seen": 1797078277.539883,
     "ast_hash": "d75769ac90a574a91ab5f4ae544e3138",
+    "semantic_hash": ""
+  },
+  "chars/bakersAvCrowds.json": {
+    "mtime": 1797078368.2451952,
+    "seen": 1797078880.9035275,
+    "ast_hash": "16c6f0119a4c065ea8582f5b08a5b883",
     "semantic_hash": ""
   }
 }

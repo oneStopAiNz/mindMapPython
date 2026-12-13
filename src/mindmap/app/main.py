@@ -227,6 +227,9 @@ def gui(scene: str | None = None, screenshot: str | None = None,
         Path(screenshot).parent.mkdir(parents=True, exist_ok=True)
 
         def snap():
+            # capture once the async loaders are drained (GLB + splat pumps);
+            # Qt throttles repaints for unfocused windows, so a fixed timer
+            # can fire mid-decode and miss a just-dropped large asset.
             def done(path, ok):
                 if ok:
                     print(f"[screenshot] {path}")
@@ -234,9 +237,20 @@ def gui(scene: str | None = None, screenshot: str | None = None,
                 else:
                     print(f"[screenshot] FAILED to write {path}")
                     app.exit(2)
-            win.viewport.grab_next(screenshot, done)
+
+            def attempt():
+                rep = win.viewport.asset_report()
+                if rep["pending"] == 0 or attempt.left <= 0:
+                    if rep["pending"]:
+                        print(f"[screenshot] capturing with {rep['pending']} "
+                              f"asset loads still pending")
+                    win.viewport.grab_next(screenshot, done)
+                attempt.left -= 1
+                QTimer.singleShot(250, attempt)
+            attempt.left = 100          # up to ~25 s for huge captures
+            attempt()
         QTimer.singleShot(1800, snap)
-        QTimer.singleShot(8000, lambda: (print("[screenshot] TIMEOUT - no frame painted"), app.exit(4)))
+        QTimer.singleShot(45000, lambda: (print("[screenshot] TIMEOUT - no frame painted"), app.exit(4)))
 
     export_env = os.environ.get("MINDMAP_EXPORT")
     if export_env:

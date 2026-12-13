@@ -29,6 +29,14 @@ from mindmap.render.splatgpu import SplatGpu
 from mindmap.spec_constants import CAMERA
 
 SPLAT_PUMP_BYTES = 6 << 20        # per-frame decode budget (~6 MB)
+_EMA_ALPHA = 0.15                 # perf rolling average weight
+
+
+def _ema(prev, sample: float) -> float:
+    """Exponential moving average; seeds from the first sample."""
+    if prev is None:
+        return float(sample)
+    return float(prev) * (1.0 - _EMA_ALPHA) + float(sample) * _EMA_ALPHA
 
 
 class SplatMixin:
@@ -157,6 +165,7 @@ class SplatMixin:
         """Pass AFTER all opaque geometry (revised D-b): depth-tested blend
         over what is behind, nearer opaque clips, coverage channel fades the
         SAO composite. Gizmo/mask/post run after this pass."""
+        import time as _t
         self._splat_pump()
         nodes = [x for x in self.asset_nodes
                  if x.get("kind") == "splat" and x["state"] == "ready"
@@ -176,6 +185,11 @@ class SplatMixin:
         focal = 0.5 * vh / np.tan(np.radians(CAMERA.fov) / 2.0)
         drawn = 0
         frame = getattr(self, "_frame_no", 0)
+        _sort_ms = _draw_ms = 0.0
+        # adaptive quad cap: a splat's screen blob stays bounded relative to
+        # the viewport, killing the "needle fringe" oversized quads produce at
+        # extreme node scales while leaving normal (few-px) quads untouched
+        max_radius = float(np.clip(0.125 * vh, 48.0, 512.0))
         for i in order_i:
             if not vis[i]:
                 continue
@@ -194,6 +208,7 @@ class SplatMixin:
             stale = cache is None or resort_needed(mvp, cache[0]) \
                 or getattr(rec, "_last_owner", None) != id(node)
             if stale:
+                t0 = _t.perf_counter()
                 ordr = None
                 if self._gpu_sorter is not None:          # device-only (M4)
                     self._gpu_sorter.sort_into(
@@ -205,15 +220,24 @@ class SplatMixin:
                     rec._last_order = ordr
                 self._splat_sort[id(node)] = (np.array(mvp, "f4"), ordr)
                 rec._last_owner = id(node)
+                _sort_ms += (_t.perf_counter() - t0) * 1000.0
             else:
                 ordr = cache[1]
                 if ordr is not None and \
                         getattr(rec, "_last_order", None) is not ordr:
                     rec.update_order(ordr)
                     rec._last_order = ordr
-            rec.draw(view, mvp, M, (vw, vh), (focal, focal), eye)
+            t1 = _t.perf_counter()
+            rec.draw(view, mvp, M, (vw, vh), (focal, focal), eye,
+                     max_radius=max_radius)
+            _draw_ms += (_t.perf_counter() - t1) * 1000.0
             drawn += 1
-        self.asset_stats["splat_drawn"] = drawn
+        # rolling averages surfaced through --perf (viewport_postfx collects
+        # asset_stats into the perf row; keys match bench_splat_sort.py)
+        st = self.asset_stats
+        st["splat_sort_ms"] = round(_ema(st.get("splat_sort_ms"), _sort_ms), 2)
+        st["splat_draw_ms"] = round(_ema(st.get("splat_draw_ms"), _draw_ms), 2)
+        st["splat_drawn"] = drawn
         # prune sort caches of nodes that no longer exist
         live = {id(n) for n in self.asset_nodes}
         for k in [k for k in self._splat_sort if k not in live]:

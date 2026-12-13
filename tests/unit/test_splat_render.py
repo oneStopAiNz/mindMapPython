@@ -150,6 +150,34 @@ def test_splats_blend_over_opaque_behind_them(scene):
     assert center[2] < 140, f"cube bleeding through splat: {center}"
 
 
+def test_two_captures_draw_with_shared_and_distinct_payloads(scene):
+    """M5: two overlapping splat payloads on one RT — distinct payloads get
+    their own SplatGpu; the SAME payload reused by two nodes must survive the
+    shared order-buffer ownership dance without GL errors."""
+    ctx, w, h = scene["ctx"], scene["w"], scene["h"]
+    from mindmap.render.matrix import trs
+    from mindmap.render.splatgpu import SplatGpu
+    from mindmap.render.splatsort import sort_depths, sort_order
+    other = dict(scene["payload"])          # second node, same rows is fine
+    sg2 = SplatGpu(ctx, scene["sg"].prog, other)
+    view, vp, focal, eye = (scene["view"], scene["vp"], scene["focal"],
+                            scene["eye"])
+    mA = trs(position=(0.5, 0.0, 0.0))
+    mB = trs(position=(-0.5, 0.0, 0.5))
+    for sg, M in ((scene["sg"], mA), (sg2, mB), (scene["sg"], mB)):
+        ordr = sort_order(sort_depths(other["center"], M, view))
+        sg.update_order(ordr)
+        sg.draw(view, vp, M, (w, h), focal, eye)
+        assert ctx.error == "GL_NO_ERROR"
+    arr = scene["px"]()
+    cy = h // 2
+    band = arr[cy - 30:cy + 30, 200:440, :3].reshape(-1, 3)
+    # interpenetrating clouds must both rasterise through the overlap window
+    assert int((band.sum(axis=1) > 30).sum()) > 1000
+    assert sg2.gpu_bytes > 0
+    sg2.release()
+
+
 def test_nearer_opaque_still_occludes_splats(scene):
     """The other half: a cube IN FRONT depth-rejects splat fragments — no
     colour AND no coverage may leak over it."""
