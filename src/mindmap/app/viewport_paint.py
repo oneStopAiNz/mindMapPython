@@ -134,6 +134,28 @@ class PaintMixin:
                 self.p_basic, self._geo["arrows_pin_vbo"], "in_position")
 
     # ------------------------------------------------------------------ painting
+    def _apply_fog_uniform(self):
+        """View ▸ Black Fog: one float gates the exp2 depth fog in the six
+        fragment programs that apply it (topics, text, links/arrows, ground,
+        GLB textures, splats). Written from paintGL only — the context must be
+        current (D24) — and skipped while unchanged. Programs that never
+        receive it (diag scripts) get the GL default 0.0 = fog ON, so the
+        original look is untouched."""
+        off = 0.0 if getattr(self, "fog_enabled", True) else 1.0
+        if off == getattr(self, "_fog_off_applied", None):
+            return
+        self._fog_off_applied = off
+        for p in (self.p_lambert, self.p_text, self.p_basic, self.p_ground,
+                  self.p_tex, self.p_splat):
+            p["u_fog_off"].value = off
+
+    def set_fog(self, enabled: bool) -> bool:
+        """Flip the black fog; the paint pass applies the uniforms, then
+        updates. Returns the new state (menu checkables sync on it)."""
+        self.fog_enabled = bool(enabled)
+        self.update()
+        return self.fog_enabled
+
     def grab_next(self, path, on_done):
         """Save the next painted frame (GL-side; grabFramebuffer() is unreliable
         for QOpenGLWidget from timers)."""
@@ -171,6 +193,7 @@ class PaintMixin:
         view = look_at(eye, self.camera.target)
         mvp = (proj @ view)
         cam_np = np.array(eye, "f4")
+        self._apply_fog_uniform()
         if getattr(self, "_links_dirty", False):
             self._rebuild_dynamic()
 

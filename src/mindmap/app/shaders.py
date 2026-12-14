@@ -35,6 +35,7 @@ in vec3 v_world;
 in vec3 v_normal;
 uniform vec3 u_color;
 uniform vec3 u_camera_pos;
+uniform float u_fog_off;        // View ▸ Black Fog: 1.0 defeats the exp2 fog
 uniform float uEm;
 uniform int uPlCount;
 uniform vec3 uPlPos[24];
@@ -67,7 +68,7 @@ void main() {{
     vec3 base = u_color * (0.55 + 0.45 * max(dot(N, vec3(0.2, 1.0, 0.4)), 0.0));
     vec3 outc = base * col + u_color * uEm;
     float depth = length(v_world - u_camera_pos);
-    float fog = 1.0 - exp(-FOG_DENSITY * FOG_DENSITY * depth * depth);
+    float fog = (1.0 - exp(-FOG_DENSITY * FOG_DENSITY * depth * depth)) * (1.0 - u_fog_off);
     frag = vec4(mix(outc, FOG_COLOR, fog), 1.0);
 }}
 """
@@ -83,6 +84,7 @@ in vec3 v_world;
 in vec3 v_normal;
 uniform vec3 u_color;
 uniform vec3 u_camera_pos;
+uniform float u_fog_off;        // View ▸ Black Fog: 1.0 defeats the exp2 fog
 uniform float uEm;
 uniform float uSpec;
 uniform float uShin;
@@ -135,7 +137,7 @@ void main() {{
     }}
     outc += spec * fres * uSpec;
     float depth = length(v_world - u_camera_pos);
-    float fog = 1.0 - exp(-FOG_DENSITY * FOG_DENSITY * depth * depth);
+    float fog = (1.0 - exp(-FOG_DENSITY * FOG_DENSITY * depth * depth)) * (1.0 - u_fog_off);
     frag = vec4(mix(outc, FOG_COLOR, fog), 1.0);
 }}
 """
@@ -156,10 +158,11 @@ FRAG_BASIC = f"""
 in vec3 v_world;
 uniform vec3 u_color;
 uniform vec3 u_camera_pos;
+uniform float u_fog_off;        // View ▸ Black Fog: 1.0 defeats the exp2 fog
 out vec4 frag;
 void main() {{
     float depth = length(v_world - u_camera_pos);
-    float fog = 1.0 - exp(-{WORLD.fog_density_exp2} * {WORLD.fog_density_exp2} * depth * depth);
+    float fog = (1.0 - exp(-{WORLD.fog_density_exp2} * {WORLD.fog_density_exp2} * depth * depth)) * (1.0 - u_fog_off);
     frag = vec4(mix(u_color, vec3(0.0), fog), 1.0);
 }}
 """
@@ -179,6 +182,7 @@ FRAG_GROUND = f"""
 #version 330
 in vec3 v_world;
 uniform vec3 u_camera_pos;
+uniform float u_fog_off;        // View ▸ Black Fog: 1.0 defeats the exp2 fog
 out vec4 frag;
 void main() {{
     float cell = 48.0;
@@ -187,7 +191,7 @@ void main() {{
     vec3 base = vec3(0.012, 0.010, 0.13);
     vec3 col = mix(base, vec3(0.08, 0.55, 0.95), line * 0.85);
     float depth = length(v_world - u_camera_pos);
-    float fog = 1.0 - exp(-{WORLD.fog_density_exp2} * {WORLD.fog_density_exp2} * depth * depth);
+    float fog = (1.0 - exp(-{WORLD.fog_density_exp2} * {WORLD.fog_density_exp2} * depth * depth)) * (1.0 - u_fog_off);
     frag = vec4(mix(col, vec3(0.0), fog), 1.0);
 }}
 """
@@ -291,6 +295,7 @@ in vec3 v_normal;
 in vec2 v_uv;
 uniform vec3 u_color;
 uniform vec3 u_camera_pos;
+uniform float u_fog_off;        // View ▸ Black Fog: 1.0 defeats the exp2 fog
 uniform sampler2D uTex;
 uniform int uUseTex;
 uniform int uPlCount;
@@ -323,7 +328,7 @@ void main() {{
     }}
     vec3 outc = albedo * (col * 0.7 + 0.18);
     float depth = length(v_world - u_camera_pos);
-    float fog = 1.0 - exp(-FOG_DENSITY * FOG_DENSITY * depth * depth);
+    float fog = (1.0 - exp(-FOG_DENSITY * FOG_DENSITY * depth * depth)) * (1.0 - u_fog_off);
     frag = vec4(mix(outc, vec3(0.0), fog), alpha);
 }}
 """
@@ -538,6 +543,7 @@ in float v_alpha;
 in float v_fogd;
 layout(location = 0) out vec4 frag;
 layout(location = 1) out vec4 fragCov;   // RT coverage channel: SAO skips these
+uniform float u_fog_off;        // View ▸ Black Fog: 1.0 defeats the exp2 fog
 const vec3 FOG_COLOR = vec3({WORLD.fog_color[0]}, {WORLD.fog_color[1]}, {WORLD.fog_color[2]});
 const float FOG_DENSITY = {WORLD.fog_density_exp2};
 
@@ -550,7 +556,7 @@ void main() {{
     float al = min(0.99, v_alpha * exp(max(power, -12.0)));
     if (al < 0.004) discard;
     vec3 outc = max(v_col, 0.0);
-    float fog = 1.0 - exp(-FOG_DENSITY * FOG_DENSITY * v_fogd * v_fogd);
+    float fog = (1.0 - exp(-FOG_DENSITY * FOG_DENSITY * v_fogd * v_fogd)) * (1.0 - u_fog_off);
     outc = mix(outc, FOG_COLOR, fog);
     frag = vec4(outc, al);
     // Coverage channel: written as vec4(1,0,0,1) — under SRC_ALPHA blend the

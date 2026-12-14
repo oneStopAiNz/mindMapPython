@@ -29,96 +29,19 @@ having to notify anyone.
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QKeyCombination, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap, QKeySequence
+from PySide6.QtGui import QColor, QFont, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QDockWidget, QHBoxLayout, QTreeWidget, QTreeWidgetItem,
-    QVBoxLayout, QWidget, QLabel,
+    QApplication, QDockWidget, QHeaderView, QHBoxLayout, QTreeWidget,
+    QTreeWidgetItem, QVBoxLayout, QWidget, QLabel,
 )
 
-# The dock paints itself dark-on-dark to match the shell; the tree rows carry
-# per-kind colour as their 8px bullet.
-OUTLINER_QSS = """
-QDockWidget#outlinerDock { color: #9db3c8; font-weight: 600; }
-QDockWidget#outlinerDock::title {
-    background: #1b1e23; padding: 5px 10px;
-    border-bottom: 1px solid #26292f;
-}
-QDockWidget#outlinerDock::close-button:hover,
-QDockWidget#outlinerDock::float-button:hover { background: #2f7bff; border-radius: 3px; }
-#outlinerPanel, #outlinerPanel QWidget { background: #14161a; }
-QTreeWidget#outlineTree {
-    background: #14161a; color: #d7dce2; border: none; outline: none;
-    font-size: 13px; padding: 4px 6px;
-}
-QTreeWidget#outlineTree::item:hover { background: #1d2530; border-radius: 4px; }
-QTreeWidget#outlineTree::item:selected { background: #24405f; color: #eaf2ff;
-                                         border-radius: 4px; }
-QTreeWidget#outlineTree::branch { background: transparent; }
-QScrollBar:vertical { background: #14161a; width: 8px; }
-QScrollBar::handle:vertical { background: #2a3038; border-radius: 4px; min-height: 24px; }
-QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
-#outlineFoot { color: #6f7b88; font-size: 11px; padding: 3px 10px 5px 10px; }
-"""
-
-TYPE_COLORS = {"topic": "#5d9cec", "asset": "#58c97b", "filler": "#8b939c",
-               "cluster": "#6b7480", "group": None}
-
-# Tree item payloads: R_DESC carries the selection descriptor tuple,
-# R_POP marks an expanded-out (filled) skyline cluster.
-R_DESC = Qt.UserRole
-R_POP = Qt.UserRole + 1
-
-_KIND_LABEL = {"topic": "Topic", "asset": "Asset", "filler": "Cube",
-               "cluster": "Skyline"}
-
-_DOT_CACHE: dict[str, QIcon] = {}
-
-
-def _dot_icon(hexcolor: str) -> QIcon:
-    icon = _DOT_CACHE.get(hexcolor)
-    if icon is None:
-        pix = QPixmap(12, 12)
-        pix.fill(Qt.transparent)
-        p = QPainter(pix)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(hexcolor))
-        p.drawEllipse(2, 2, 8, 8)
-        p.end()
-        icon = QIcon(pix)
-        _DOT_CACHE[hexcolor] = icon
-    return icon
-
-
-def one_line(value) -> str:
-    """Collapsed, stripped display text (asset labels carry author newlines)."""
-    return " ".join(str(value or "").split())
-
-
-def _count(n: int, word: str) -> str:
-    return f"{n} {word if n == 1 else word + 's'}"
-
-
-def display_name(text, kind: str, ordinal: int) -> str:
-    """Assigned text wins; otherwise the node type plus a scene ordinal."""
-    label = one_line(text)
-    if label:
-        return label
-    return f"{_KIND_LABEL.get(kind, kind.title())} {int(ordinal)}"
-
-
-def scene_signature(vp) -> tuple:
-    """Cheap identity of everything the tree displays — the poll compares
-    this and rebuilds only when something actually changed."""
-    topics = tuple((t.get("uid"), one_line(t.get("message")))
-                   for t in getattr(vp, "topics", ()))
-    links = tuple(sorted((str(l.get("a")), str(l.get("b")))
-                         for l in getattr(vp, "links", ())))
-    assets = tuple((n.get("uid"), n.get("name"), one_line(n.get("message")),
-                    n.get("state"), bool(n.get("visible", True)))
-                   for n in getattr(vp, "asset_nodes", ()))
-    fillers = tuple(len(c.get("cubes") or ()) for c in getattr(vp, "fillers", ()))
-    return (topics, links, assets, fillers)
+# Presentation data + pure helpers live in outline_data.py (re-exported here so
+# every existing `from mindmap.app.outliner import ...` keeps working).
+from mindmap.app.outline_data import (
+    OUTLINER_QSS, SEEK_BADGE_COLOR, TYPE_COLORS, R_DESC, R_POP, _KIND_LABEL,
+    _dot_icon, count_label as _count, display_name, one_line, scene_signature,
+    topic_badge,
+)
 
 
 def _trigger_menu_chord(mw, e) -> bool:
@@ -198,11 +121,16 @@ class OutlinePanel(QWidget):
         self.tree = _OutlineTree(self)
         self.tree.setObjectName("outlineTree")
         self.tree.setHeaderHidden(True)
-        self.tree.setColumnCount(1)
+        # column 0 = name (+ tree indentation/bullet); column 1 = the orange
+        # seek badge for video-distill topics (§6.14). Header hidden but sized.
+        self.tree.setColumnCount(2)
         self.tree.setIndentation(14)
         self.tree.setSelectionBehavior(QTreeWidget.SelectRows)
         self.tree.setUniformRowHeights(True)
         self.tree.setAnimated(True)
+        hdr = self.tree.header()
+        hdr.setSectionResizeMode(0, QHeaderView.Stretch)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.tree.currentItemChanged.connect(self._on_current_changed)
         self.tree.itemActivated.connect(self._on_item_activated)
         self.tree.itemExpanded.connect(self._on_expanded)
@@ -212,7 +140,7 @@ class OutlinePanel(QWidget):
         row.setContentsMargins(0, 0, 0, 0)
         self.count_label = QLabel("", self)
         self.count_label.setObjectName("outlineFoot")
-        hint = QLabel("click = select · dbl-click = fly", self)
+        hint = QLabel("click = select · dbl-click = fly · ▶ = seek video", self)
         hint.setObjectName("outlineFoot")
         row.addWidget(self.count_label)
         row.addStretch(1)
@@ -263,7 +191,7 @@ class OutlinePanel(QWidget):
         return it
 
     def _row(self, parent, text: str, desc: tuple, kind: str, *,
-             tip: str = "", muted: bool = False) -> QTreeWidgetItem:
+             tip: str = "", muted: bool = False, badge: str = "") -> QTreeWidgetItem:
         it = QTreeWidgetItem(parent, [text])
         icon = TYPE_COLORS.get(kind)
         if icon:
@@ -276,6 +204,16 @@ class OutlinePanel(QWidget):
             f.setItalic(True)
             it.setFont(0, f)
             it.setForeground(0, QColor("#6b7480"))
+        if badge:
+            # §6.14: the seek badge lives in column 1, painted orange so a
+            # seekable topic stands out; selecting the row still spans both.
+            it.setText(1, badge)
+            it.setForeground(1, QColor(SEEK_BADGE_COLOR))
+            fb = QFont(it.font(1))
+            fb.setBold(True)
+            it.setFont(1, fb)
+            if tip:
+                it.setToolTip(1, tip)
         self._index[desc] = it
         return it
 
@@ -310,11 +248,13 @@ class OutlinePanel(QWidget):
                 return None                      # link cycle guard
             seen.add(uid)
             pos = t.get("pos", ())
+            badge = topic_badge(t)
             tip = (f"uid  {uid}\nmessage  {one_line(t.get('message')) or '(none)'}"
-                   f"\npos  {' '.join(f'{float(v):.0f}' for v in pos) if pos else '-'}")
+                   f"\npos  {' '.join(f'{float(v):.0f}' for v in pos) if pos else '-'}"
+                   + (f"\nvideo  double-click / v to seek  {badge}" if badge else ""))
             row = self._row(parent_item,
                             display_name(t.get("message"), "topic", i + 1),
-                            ("topic", uid), "topic", tip=tip)
+                            ("topic", uid), "topic", tip=tip, badge=badge)
             for cu in kids.get(uid, ()):
                 ct = by_uid.get(cu)
                 if ct is not None:

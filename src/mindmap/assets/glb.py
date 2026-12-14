@@ -21,6 +21,16 @@ class AssetError(RuntimeError):
         self.path, self.kind, self.detail = path, kind, detail
 
 
+# SHA1s of the byte-identical placeholder GLBs ai/stubglb.py writes until a
+# real text-to-3D model replaces them (deterministic mesh, so every stub file
+# shares one hash). tests/unit/test_stub_quarantine.py pins this: if trimesh's
+# exporter changes the bytes, that test fails and the new hash goes here.
+# Loading these would put a flat pedestal slab flush on y=0 — visible ground
+# clipping — so they quarantine like any bad file: outliner shows "failed",
+# the node never renders.
+STUB_SHA1 = frozenset({"2ebac8049f423e7f4a7114e93c228f755db25725"})
+
+
 def file_sha1(path) -> str:
     h = hashlib.sha1()
     with open(path, "rb") as f:
@@ -39,10 +49,14 @@ def _has_draco(path) -> bool:
 
 def load_payload(path) -> dict:
     """Return {"sha", "file", "parts": [...], "tris", "bytes_cpu"} or raise
-    AssetError with kind in {not-found, parse, draco-required}."""
+    AssetError with kind in {not-found, stub, parse, draco-required}."""
     p = Path(path)
     if not p.exists():
         raise AssetError(str(p), "not-found")
+    sha = file_sha1(p)
+    if sha in STUB_SHA1:
+        raise AssetError(str(p), "stub",
+                         "placeholder pedestal — replace with the real model")
     if _has_draco(p):
         try:
             import fast_draco  # noqa: F401
@@ -123,5 +137,5 @@ def load_payload(path) -> dict:
         })
     if not parts:
         raise AssetError(str(p), "parse", "no geometry")
-    return {"sha": file_sha1(p), "file": str(p), "parts": parts,
+    return {"sha": sha, "file": str(p), "parts": parts,
             "tris": int(tri_count), "bytes_cpu": int(est)}

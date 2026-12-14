@@ -77,7 +77,9 @@ class SplatMixin:
                         self._asset_mark_ready(node, sha)
                 continue
             try:
-                self._splat_decoders[path] = SplatDecoder(path)
+                # scene-relative manifest paths resolve against the opened
+                # scene's folder, exactly like GLBs (AssetMixin._asset_source)
+                self._splat_decoders[path] = SplatDecoder(self._asset_source(path))
             except AssetError as e:
                 self.asset_stats["quarantined"].append(str(e))
                 self._splat_fail(path)

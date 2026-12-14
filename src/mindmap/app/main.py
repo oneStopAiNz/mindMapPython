@@ -151,6 +151,10 @@ def gui(scene: str | None = None, screenshot: str | None = None,
     win = MainWindow(boot_scene=scene is None)
     win.show()
 
+    # headless/CI video distill: MINDMAP_VIDEO_IMPORT=<video>[;<out.json>] runs
+    # the full pipeline at boot, then opens the generated scene (app/videoimport.py)
+    win._maybe_auto_import_video()
+
     if scene:
         import os
         def _boot_fallback():

@@ -19,6 +19,7 @@ setup and the Qt event handlers. The rest arrives via mixins:
     viewport_paint.py  paintGL sections + dynamic/filler geometry rebuilds
     viewport_postfx.py render targets, SAO chain, present blit, grab, perf
     viewport_actions.py camera tweens, map edits, scene save/load
+    viewport_relayout.py Edit ▸ Re-Arrange Map (§6.15)
 
 (Phase 10's viewport_widget.py — the radial floating-button UI — was retired
 whole; its Qt-free layout/pick helpers remain in mindmap.render.widget for a
@@ -49,6 +50,7 @@ from mindmap.app.viewport_outline import OutlineMixin
 from mindmap.app.viewport_paint import PaintMixin
 from mindmap.app.viewport_pick import PickMixin
 from mindmap.app.viewport_postfx import PostFxMixin
+from mindmap.app.viewport_relayout import RelayoutMixin
 from mindmap.app.viewport_splats import SplatMixin
 from mindmap.assets.gpu_cache import GpuCache
 from mindmap.entities import TopicEntity
@@ -73,7 +75,7 @@ __all__ = [
 
 
 class Viewport(SplatMixin, AssetMixin, PostFxMixin, PaintMixin, OutlineMixin,
-               PickMixin, ActionsMixin, HistoryMixin, QOpenGLWidget):
+               PickMixin, RelayoutMixin, ActionsMixin, HistoryMixin, QOpenGLWidget):
     # Every selection flip (pick click, outliner row, undo restore) funnels
     # through _set_selection, which emits this — app/outliner.py syncs on it.
     selection_changed = Signal()
@@ -124,7 +126,13 @@ class Viewport(SplatMixin, AssetMixin, PostFxMixin, PaintMixin, OutlineMixin,
         self.tour_last = None
         self.axis_marker = [0.0, 0.0]
         self.sao_enabled = True
+        self.fog_enabled = True       # View ▸ Black Fog (§9): exp2 depth fog
         self._u_time = 0.0
+        # ---- video-distill seek (§6.14): source path + scene folder (set on load)
+        self.source_video = ""
+        self.scene_dir = ""
+        self.video_seek = True
+        self._hover_seek_uid = None          # §6.14 hover-hint de-dupe
         # ---- GLB asset subsystem (Phase 12)
         self.asset_manifest = []
         self.asset_nodes = []
@@ -305,6 +313,9 @@ class Viewport(SplatMixin, AssetMixin, PostFxMixin, PaintMixin, OutlineMixin,
         if self.select_mode and self.gizmo.visible and self._drag is None:
             o, d = self._ray(x, y)
             self.gizmo.hover = self.gizmo.pick(o, d, np.array(self.camera.position()))
+            hint = self.hover_hint(x, y)          # §6.14 seekable-topic status cue
+            if hint:
+                self.on_status(hint)
             self.update()
         if not self._drag:
             return
@@ -346,10 +357,50 @@ class Viewport(SplatMixin, AssetMixin, PostFxMixin, PaintMixin, OutlineMixin,
                      else f"{key.get('a')} -> {key.get('b')}" if kind == "link"
                      else key)
             self.on_status(f"fly-to {label}")
+            # a video-distill topic carries a source timestamp (§6.14): double-click
+            # ALSO seeks the player there (non-destructive; fly still happens).
+            # pick() returns ("topic", uid) — resolve the entity to read its time.
+            if kind == "topic" and getattr(self, "video_seek", True):
+                node = self._topic(key)
+                tsec = node.get("time") if node is not None else None
+                if tsec is not None:
+                    self.seek_source_video(tsec)
         else:
             o, d = self._ray(e.position().x(), e.position().y())
             if self.move_marker_to_ground(o, d):
                 self.on_status("insertion marker moved (Add Topic will place here)")
+
+    def seek_source_video(self, seconds):
+        """Open the scene's source video at `seconds` (video-distill maps only).
+        Returns the launch result dict, or {opened:False} when unconfigured."""
+        v = getattr(self, "source_video", "") or ""
+        if not v:
+            return {"opened": False, "message": "this scene has no source video"}
+        import os as _os
+        from mindmap.ai import videojump
+        path = v if _os.path.isabs(v) else _os.path.join(
+            getattr(self, "scene_dir", "") or ".", v)
+        res = videojump.launch(path, float(seconds))
+        self.on_status("video: " + res["message"])
+        return res
+
+    def hover_hint(self, x, y) -> str | None:
+        """§6.14: while hovering a seekable video-distill topic, return a status
+        hint. De-duped by uid so the ~60 Hz move stream re-fires only on change;
+        returns None otherwise (caller leaves the bar alone)."""
+        node = None
+        sel = self.pick(x, y)
+        if sel and sel[0] == "topic":
+            node = self._topic(sel[1])
+        tsec = node.get("time") if node is not None else None
+        uid = node.get("uid") if tsec is not None else None
+        if uid == getattr(self, "_hover_seek_uid", None):
+            return None
+        self._hover_seek_uid = uid
+        if uid is None:
+            return None
+        from mindmap.ai.timecode import format_tc
+        return f"seekable video topic [{format_tc(tsec)}] — double-click to play"
 
     def wheelEvent(self, e):
         self.camera.wheel_dolly(e.angleDelta().y() * -1)

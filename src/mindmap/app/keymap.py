@@ -57,6 +57,17 @@ SPEC_BINDINGS: tuple[Binding, ...] = (
             note="app addition (2026-12-10): attach image file(s) + tags to "
                  "the selected topic/asset (store: assets/images/<uid>.* + "
                  "<uid>.json; no selection -> the Unsorted gallery shelf)"),
+    Binding("v", "jump_video",
+            note="app addition (2026-12-14): on a video-distill topic, open the "
+                 "source video at this topic's timestamp (§6.14); double-click "
+                 "does the same automatically"),
+    Binding("F12", "toggle_fullscreen",
+            note="app addition (2026-12-14): viewport-only fullscreen — hides "
+                 "menu bar, header strip, status bar and outliner dock; F12 "
+                 "again (or Esc) restores them"),
+    Binding("Escape", "exit_fullscreen",
+            note="app addition: leaves F12 fullscreen; no-ops in windowed "
+                 "mode (the focused text popup consumes its own Esc first)"),
     Binding("PageDown", "tour_child_back", when=("selected_topic_has_links",)),
     Binding("PageUp", "tour_child_forward", when=("selected_topic_has_links",),
             note="quirk: index double-advances after PageDown (spec §7.2)"),
@@ -69,6 +80,10 @@ SPEC_BINDINGS: tuple[Binding, ...] = (
 )
 
 GLOBAL_KEYS = {b.key for b in SPEC_BINDINGS if "text_popup_open" not in b.when}
+
+# Keys that bypass the popup-suppression guard: fullscreen must stay
+# escapable (Esc) and re-toggleable (F12) even while a popup panel is open.
+NEVER_SUPPRESSED = {"F12", "Escape"}
 
 
 @dataclass
@@ -94,7 +109,7 @@ class Keymap:
             if "text_popup_open" in b.when:
                 if not popup or not ctrl:
                     continue
-            elif popup:
+            elif popup and b.key not in NEVER_SUPPRESSED:
                 continue  # global handler suppressed while popup open (spec §4)
             if "gizmo_enabled" in b.when and not self.state["gizmo_enabled"]:
                 continue

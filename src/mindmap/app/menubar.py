@@ -28,6 +28,7 @@ MOUSE_ROWS = (
     ("Double-click ground", "move insertion marker"),
     ("Shift+click", "multi-select (2 topics -> 'l' links them)"),
     ("Drag .glb/.ply/.splat onto window", "import asset(s)"),
+    ("Drag a video (.mp4/.mkv/…) onto window", "transcribe + distill into a new map"),
     ("Drag images onto window", "attach to the selected topic/asset "
                                 "(with tags) — or the Unsorted gallery"),
 )
@@ -53,11 +54,14 @@ def _action_labels() -> dict:
         "open_or_create_subscene": "sub-scene: open linked scene or create one "
                                    "for the selected topic/asset",
         "attach_images": "attach image(s) + tags to the selected topic/asset",
+        "jump_video": "open the source video at the selected topic's timestamp",
         "tour_child_back": "child tour back",
         "tour_child_forward": "child tour forward",
         "pose_prev": "previous recorded pose",
         "pose_next": "next recorded pose",
         "commit_text": "commit text (inside popup, Ctrl)",
+        "toggle_fullscreen": "viewport-only fullscreen (chrome hidden)",
+        "exit_fullscreen": "leave fullscreen (F12 mode only)",
     }
     return labels
 
@@ -111,6 +115,9 @@ def install_menus(window) -> dict:
         shortcut="Alt+Right")
     m.addSeparator()
     add(m, "Add 3D &Assets…", window.act_add_glb, shortcut="Ctrl+I")
+    # local Ollama distill: video/audio → transcribed topic map (app/videoimport.py)
+    add(m, "&Import Video → Mind Map…", window.act_import_video,
+        shortcut="Ctrl+Shift+V")
     m.addSeparator()
     # self-sustaining read-only viewer: scenes + sub-scenes + GLB data inline
     add(m, "Export &HTML Viewer…", window.act_export_html,
@@ -129,6 +136,12 @@ def install_menus(window) -> dict:
     add(m, "&Duplicate\t d", window.act_duplicate, shortcut="Ctrl+D")
     add(m, "&Delete\t Del", window.act_delete)
     add(m, "&Focus Selection\t f", window.act_focus, shortcut="Ctrl+F")
+    # spread the map + de-overlap bounding boxes: video-time sibling/tour order,
+    # or scene order kept (pure de-overlap) — §6.15
+    add(m, "Re-Arrange &Map\t by video time",
+        lambda: window.act_rearrange(True), shortcut="Ctrl+R")
+    add(m, "Re-Arrange Map\t scene order",
+        lambda: window.act_rearrange(False), shortcut="Ctrl+Shift+R")
     m.addSeparator()
     add(m, "Edit &Text\t t", window.act_text)
     add(m, "Topic &Color\t c", window.act_color)
@@ -137,6 +150,8 @@ def install_menus(window) -> dict:
         shortcut="Ctrl+Shift+I")
     add(m, "Sub-&Scene (open/create)\t o", window.act_subscene,
         shortcut="Ctrl+Shift+O")
+    add(m, "&Jump to Video Point\t v", window.act_jump_video,
+        shortcut="Ctrl+Shift+B")
 
     # ---- Transform: gizmo modes + the new size shortcuts (D25) ---------------
     m = bar.addMenu("&Transform")
@@ -154,6 +169,9 @@ def install_menus(window) -> dict:
     # ---- View: the transferred blue FAB-rail functions -------------------------
     m = bar.addMenu("&View")
     add(m, "Camera &Home", window.act_home, shortcut="Ctrl+H")
+    toggles["fullscreen"] = add(m, "&Fullscreen Viewport\tF12",
+                                window.act_toggle_fullscreen, checkable=True,
+                                shortcut="F12", checked=window.isFullScreen())
     m.addSeparator()
     toggles["link_helpers"] = add(m, "Show Link &Helpers", window.act_link_helpers,
                                   checkable=True, shortcut="Ctrl+L",
@@ -167,6 +185,8 @@ def install_menus(window) -> dict:
     toggles["shadow"] = add(m, "Shadow Toggle (&SAO)", window.act_shadow_toggle,
                             checkable=True, shortcut="Ctrl+A",
                             checked=vp.sao_enabled)
+    toggles["fog"] = add(m, "Black &Fog", window.act_fog, checkable=True,
+                         shortcut="Ctrl+B", checked=vp.fog_enabled)
     add(m, "Image &Gallery…", window.act_gallery, shortcut="Ctrl+Shift+G")
     # Scene outliner: the dock's own toggle-view action keeps its checkmark in
     # sync whichever way visibility changed (menu, OUTLINER button, window X).

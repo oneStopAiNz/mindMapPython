@@ -224,6 +224,11 @@ class SceneOpenMixin:
         Mixed into MainWindow (window.py) — needs viewport/loading/set_status."""
         name = Path(path).name
         prev = getattr(self, "scene_path", None)
+        # Anchor the scene folder BEFORE the build starts: the paint-time asset
+        # pump resolves relative manifest files (assets/x.glb from web saves)
+        # against it, and video seek does too (§6.14) — setting this only in
+        # done() left every scene-relative asset not-found during the load.
+        self.viewport.scene_dir = str(Path(path).resolve().parent)
 
         def done(n):
             # The scene on disk now matches the viewport: remember where, so

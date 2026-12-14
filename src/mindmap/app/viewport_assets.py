@@ -131,6 +131,24 @@ class AssetMixin:
         self.update()
         return len(self.asset_nodes)
 
+    def _asset_source(self, path):
+        """On-disk location for a manifest ``file`` string. Absolute paths and
+        cwd-relative ones load as-is; scene.json manifests from the web store
+        RELATIVE files (``assets/x.glb`` next to the scene), so fall back to
+        the opened scene's folder (viewport.scene_dir) — same contract as the
+        HTML exporter (htmlexport/bake._resolve_asset_file) and §6.14 video
+        seeking. Returns the first candidate that exists, else the raw path so
+        load_payload still raises a meaningful ``not-found``."""
+        p = Path(path)
+        if p.is_absolute() or p.exists():
+            return path
+        scene_dir = getattr(self, "scene_dir", "") or ""
+        if scene_dir:
+            cand = Path(scene_dir) / path
+            if cand.exists():
+                return str(cand)
+        return path
+
     def _asset_pump(self, budget=2):
         """Drain up to `budget` file loads per frame (keeps UI interactive)."""
         n = 0
@@ -144,7 +162,7 @@ class AssetMixin:
                         self._asset_mark_ready(node, sha)
                 continue
             try:
-                payload = load_payload(path)
+                payload = load_payload(self._asset_source(path))
             except AssetError as e:
                 self.asset_stats["quarantined"].append(str(e))
                 for node in self.asset_nodes:

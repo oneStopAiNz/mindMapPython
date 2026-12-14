@@ -404,6 +404,7 @@ class ActionsMixin:
             "fillers": self.fillers,
             "assets": self.nodes_to_manifest() if self.asset_nodes
                       else getattr(self, "asset_manifest", []),
+            "video": getattr(self, "source_video", "") or "",
         }
         return encode_scene(state)
 
@@ -414,6 +415,8 @@ class ActionsMixin:
         chunks instead of freezing on one long synchronous call. Consuming it
         to exhaustion leaves exactly the state load_state() produces."""
         st = decode_scene(d)
+        self.source_video = st.get("video", "") or ""   # §6.14 seek target
+        self._hover_seek_uid = None
         self.camera.set_state(st["camera"]["position"], st["target"])
         yield (0.15, "Decoding scene data")
 

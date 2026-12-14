@@ -24,6 +24,10 @@ Verified against the real corpus (tests/compat/corpus):
   * Additive-only extension: topic "subscene" (path string) and asset
     "subscene" carry the 'o' sub-scene link (app only; the web never reads
     them, and the frozen topic key order holds while the link is empty).
+  * Additive-only extension: topic "time" (seconds, float) and the top-level
+    "video" (path string) carry the video-distill seek point (§6.14) — a
+    double-click on a stamped topic opens the source video there. The web
+    ignores both; the frozen topic key order holds when "time" is absent.
 """
 
 from __future__ import annotations
@@ -32,6 +36,16 @@ import json
 import math
 
 BOX_Y_OFFSET = -20.0
+
+
+def _num_or_none(v):
+    """Coerce a stored number (or numeric string) to float, else None."""
+    if v is None or v == "":
+        return None
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
 
 
 # --------------------------------------------------------------------- helpers
@@ -137,6 +151,7 @@ def decode_scene(d: dict) -> dict:
         "camera": {"position": _uv3(cam.get("position")),
                    "rotation": _ueuler(cam.get("rotation"))},
         "target": _uv3((d.get("target") or {}).get("position")),
+        "video": str(d.get("video") or ""),
         "topics": [], "links": [], "fillers": [], "assets": d.get("assets") or [],
     }
     for t in d.get("topics", []):
@@ -171,6 +186,9 @@ def decode_scene(d: dict) -> dict:
             "text_rotation": _uv3((t.get("textMesh") or {}).get("rotation")),
             # additive: sub-scene file linked with 'o' (app only, web ignores)
             "subscene": str(t.get("subscene") or ""),
+            # additive: source-video timestamp in seconds (video distill, §6.14);
+            # the web ignores it entirely — double-click here seeks the player.
+            "time": _num_or_none(t.get("time")),
         })
         for l in t.get("links", []) or []:
             hp = l.get("helperPosition")
@@ -248,6 +266,9 @@ def encode_scene(state: dict) -> dict:
             # additive-only (app's 'o' sub-scene link); the frozen web key
             # order above holds whenever the link is absent or empty.
             entry["subscene"] = str(t["subscene"])
+        if t.get("time") is not None:
+            # additive-only (video distill seek point, §6.14)
+            entry["time"] = float(t["time"])
         topic_payload.append(entry)
     out = {
         "fillers": [{"gridPoint": c["gridPoint"], "colors": list(c["colors"]),
@@ -262,6 +283,8 @@ def encode_scene(state: dict) -> dict:
     }
     if state.get("assets"):
         out["assets"] = state["assets"]          # additive-only, web ignores it
+    if state.get("video"):
+        out["video"] = str(state["video"])       # additive-only: source video path
     return out
 
 

@@ -28,6 +28,7 @@ from mindmap.app.color_popup import ColorPopupMixin
 from mindmap.app.dialogs import (AddTopicDialog, AssetImportDialog, ColorPanel,
                                  TextPanel)
 from mindmap.app.export_html import ExportHtmlMixin
+from mindmap.app.fullscreen import FullscreenMixin
 from mindmap.app.images_ui import ImageUIMixin
 from mindmap.app.keymap import Keymap
 from mindmap.app.loading import ProgressOverlay, SceneOpenMixin
@@ -37,7 +38,9 @@ from mindmap.app.scenenav import NAV_QSS, SceneNavMixin
 from mindmap.app.slides import PanelSlider
 from mindmap.app.subscene import SubSceneMixin
 from mindmap.app.text_popup import TextPopupMixin
+from mindmap.app.videoimport import VideoImportMixin, is_video_path
 from mindmap.app.viewport import Viewport
+from mindmap.app.viewport_relayout import RelayoutUIMixin
 from mindmap import images
 
 HEADER_QSS = """
@@ -56,7 +59,8 @@ QStatusBar { background: #1e1e1e; color: #9ab; }
 
 
 class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
-                 ColorPopupMixin, SubSceneMixin, ImageUIMixin, ExportHtmlMixin):
+                 ColorPopupMixin, SubSceneMixin, ImageUIMixin, ExportHtmlMixin,
+                 VideoImportMixin, RelayoutUIMixin, FullscreenMixin):
     def __init__(self, boot_scene=True):
         """boot_scene=False: start empty (CLI scene-file mode, main.py) — the
         default map is never built, and open_scene() streams into the
@@ -77,6 +81,7 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
         # ---- header ----------------------------------------------------------
         header = QWidget()
         header.setObjectName("header")
+        self.header = header           # kept for fullscreen hide/restore (F12)
         hb = QHBoxLayout(header)
         hb.setContentsMargins(0, 4, 8, 4)
         self.install_nav_buttons(hb)   # "‹ Back / Forward ›" scene pills
@@ -85,6 +90,7 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
             ("SHADOW TOGGLE", self.act_shadow_toggle),
             ("ADD TOPIC", self.act_add_topic),
             ("ADD 3D", self.act_add_glb),
+            ("IMPORT VIDEO", self.act_import_video),
             ("IMAGES", self.act_gallery),
             ("SAVE", self.act_save),
             ("LOAD", self.act_load),
@@ -96,6 +102,10 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
                 b.setToolTip("Image gallery — tag search, slideshow, "
                              "fullscreen; press i on a topic/asset to "
                              "attach pictures")
+            if label == "IMPORT VIDEO":
+                b.setToolTip("Transcribe a video with a local Ollama model and "
+                             "crystallise its topics into a new mind map "
+                             "(with 3D-asset stubs + prompts)")
             hb.addWidget(b)
         vbox.addWidget(header)
 
@@ -121,6 +131,12 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
         self._slider = PanelSlider()
         self._slide_timer = QTimer(self)
         self._slide_timer.timeout.connect(self._slide_step)
+        self._fullscreen = False           # F12 borderless mode active (app/fullscreen.py)
+        self._fs_hidden = ()               # widgets hidden while in fullscreen
+        self._fs_backend_name = "qt"       # win32 | qt | native (chosen at enter)
+        self._fs_win32 = None              # (hwnd, style, placement) to restore
+        self._qt_saved = None              # (flags, geometry, was_maximized)
+        self._fs_was_max = False           # native-path maximized restore
 
         # ---- floating scene-progress wheel (above the sliding panels) ---------
         self.loading = ProgressOverlay(self.viewport)
@@ -129,6 +145,8 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
         # None for an unsaved boot scene). Drives the 'o' sub-scene folder
         # naming + relative link resolution (app/subscene.py).
         self.scene_path = None
+        self._video_thread = None          # running video→map QThread (videoimport.py)
+        self._video_worker = None
 
         # ---- scene outliner dock (View menu / OUTLINER button; starts hidden,
         # first open spawns it as its own window beside us — app/outliner.py) --
@@ -236,11 +254,27 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
             "apply_animated_shader": self.act_glitch,
             "open_or_create_subscene": self.act_subscene,
             "attach_images": self.act_attach_images,
+            "jump_video": self.act_jump_video,
             "tour_child_back": lambda: self.act_tour("down"),
             "tour_child_forward": lambda: self.act_tour("up"),
             "pose_prev": self.viewport.pose_prev,
             "pose_next": self.viewport.pose_next,
+            "toggle_fullscreen": self.act_toggle_fullscreen,
+            "exit_fullscreen": self.act_exit_fullscreen,
         })
+
+    def act_jump_video(self):
+        """'v': open the source video at the selected topic's timestamp (§6.14)."""
+        vp = self.viewport
+        t = vp._topic(vp.selected_uid)
+        if t is None:
+            self.set_status("v: select a video-distill topic first")
+            return
+        tsec = t.get("time")
+        if tsec is None:
+            self.set_status("v: this topic has no video timestamp")
+            return
+        vp.seek_source_video(tsec)
 
     def act_glitch(self):
         t = self.viewport.apply_glitch()
@@ -318,6 +352,10 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
             key = "PageUp"
         elif e.key() in (Qt.Key_PageDown,):
             key = "PageDown"
+        elif e.key() == Qt.Key_F12:
+            key = "F12"          # viewport-only fullscreen toggle
+        elif e.key() == Qt.Key_Escape:
+            key = "Escape"       # leave F12 fullscreen
         elif key == "" and e.key() in (Qt.Key_BracketLeft, Qt.Key_BracketRight):
             key = "[" if e.key() == Qt.Key_BracketLeft else "]"
         if not key:
@@ -344,6 +382,12 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
         on = self.viewport.set_sao(not self.viewport.sao_enabled)
         self._sync_menu("shadow", on)
         self.set_status(f"SAO ambient occlusion {'ON' if on else 'OFF'} (composer pass 1)")
+
+    def act_fog(self):
+        """View ▸ Black Fog (Ctrl+B): gate the exp2 depth fog everywhere."""
+        on = self.viewport.set_fog(not self.viewport.fog_enabled)
+        self._sync_menu("fog", on)
+        self.set_status(f"black fog {'ON' if on else 'OFF'}")
 
     def act_add_topic(self):
         dlg = AddTopicDialog(self)
@@ -459,17 +503,20 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
     # ------------------------------------------------------------- drag & drop
     def dragEnterEvent(self, e):
         urls = e.mimeData().urls() if e.mimeData().hasUrls() else []
-        pics, models, _ = images.split_supported(
+        pics, models, rest = images.split_supported(
             (u.toLocalFile() for u in urls))
-        if pics or models:
+        if pics or models or any(is_video_path(p) for p in rest):
             e.acceptProposedAction()
 
     def dropEvent(self, e):
-        pics, models, _ = images.split_supported(
-            (u.toLocalFile() for u in e.mimeData().urls()))
-        if not (pics or models):
+        urls = [u.toLocalFile() for u in e.mimeData().urls()] if e.mimeData().hasUrls() else []
+        pics, models, rest = images.split_supported(urls)
+        video = next((p for p in rest if is_video_path(p)), None)
+        if not (pics or models or video):
             return
         e.acceptProposedAction()
+        if video:           # a dropped video starts the distill import
+            self.act_import_video(video)
         if models:
             n = self._prompt_asset_import(models)
             self._post_asset_status(f"{n} asset nodes queued via drop")

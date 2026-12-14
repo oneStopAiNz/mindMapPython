@@ -36,7 +36,27 @@ CI/automation boot environment variables: `MINDMAP_GIZMO=translate|rotate|scale`
 `MINDMAP_EXPORT=out.html` (GUI boot exports the LIVE viewport to a
 self-sustaining HTML viewer after load, prints `[export-html]`, then exits —
 the env hooks above are reflected in the exported file exactly as in the
-window).
+window),
+`MINDMAP_VIDEO_IMPORT=video.mp4[;out.json]` (GUI boot runs the full video →
+mind-map distill at startup, then opens the generated scene — see §6.14),
+`MINDMAP_FS_NATIVE=1` (F12 fullscreen uses the legacy native
+`showFullScreen()` path instead of the default borderless window),
+`MINDMAP_FS_QT=1` (forces the Qt-flags borderless backend, which recreates the
+platform window — A/B knob), `MINDMAP_FS_INSET=0` (make the F12 mode cover
+every pixel again — the default leaves a 1px bottom row free so the driver's
+geometric fullscreen detection never fires), `MINDMAP_FS_MPO=0` (skip the
+per-window `DWMWA_MPO_PREFERENCE=NEVER` attribute — see §2, the Windows
+HDR/colour-flip fix).
+
+Local-AI environment variables (video distill, §6.14): `MINDMAP_OLLAMA_URL`
+(chat/distill server, default `http://127.0.0.1:11434`), `MINDMAP_OLLAMA_TIMEOUT`
+(seconds per request, default 600), `MINDMAP_FFMPEG=path` (override ffmpeg
+discovery), and the ASR backend selectors `MINDMAP_ASR_BACKEND`
+(`auto|ollama|openai-compat|faster-whisper`), `MINDMAP_ASR_URL` /
+`MINDMAP_ASR_KEY` / `MINDMAP_ASR_MODEL` (OpenAI-compatible endpoint) and
+`MINDMAP_FW_MODEL` / `MINDMAP_FW_DEVICE` / `MINDMAP_FW_COMPUTE`
+(local faster-whisper). For the double-click video jump: `MINDMAP_PLAYER`
+(path or command to a seekable player; else mpv → vlc → ffplay are discovered).
 
 When a scene file is given on the command line, the default boot map is never
 built; the file streams in through a floating **progress wheel** instead, and a
@@ -81,24 +101,63 @@ next to the exe).
   | SHADOW TOGGLE | Turns the SAO ambient-occlusion post-process on/off |
   | ADD TOPIC | Opens the Add-Topic modal |
   | ADD 3D | Multi-file picker to import GLB models and Gaussian splat captures (`.glb` `.ply` `.splat`) |
+  | IMPORT VIDEO | Transcribe a video/audio file with a local Ollama model and crystallise its topics into a brand-new mind map (§6.14) |
   | IMAGES | Opens the standalone Image Gallery window (§6.12); if the current topic/asset selection owns images, the gallery opens pre-filtered to it |
   | SAVE | Save scene → `scene.json` file dialog |
   | LOAD | Load scene → file dialog (opens to the web corpus folder) |
   | OUTLINER | Toggles the Scene Outliner window (§2, "Scene Outliner") |
 - **Native menu bar** (replaces the web app's blue floating-button rail, D25):
-  - **File**: Save Scene… `Ctrl+S` · Load Scene… `Ctrl+O` · Go Back `Alt+Left` / Scene Home `Alt+Home` / Go Forward `Alt+Right` (§6.11) · Add 3D Assets… `Ctrl+I` (GLB + splats, §7) · **Export HTML Viewer…** `Ctrl+Shift+H` (§6.13) · Exit `Ctrl+Q`
-  - **Edit**: Undo `Ctrl+Z` · Redo `Ctrl+Shift+Z` · Add Topic… `Ctrl+T` · Duplicate `Ctrl+D` · Delete · Focus Selection `Ctrl+F` · Edit Text · Topic Color · **Attach Images…** `Ctrl+Shift+I` (`i`) (§6.12) · **Sub-Scene (open/create)** `Ctrl+Shift+O` (§6.10)
+  - **File**: Save Scene… `Ctrl+S` · Load Scene… `Ctrl+O` · Go Back `Alt+Left` / Scene Home `Alt+Home` / Go Forward `Alt+Right` (§6.11) · Add 3D Assets… `Ctrl+I` (GLB + splats, §7) · **Import Video → Mind Map…** `Ctrl+Shift+V` (§6.14) · **Export HTML Viewer…** `Ctrl+Shift+H` (§6.13) · Exit `Ctrl+Q`
+  - **Edit**: Undo `Ctrl+Z` · Redo `Ctrl+Shift+Z` · Add Topic… `Ctrl+T` · Duplicate `Ctrl+D` · Delete · Focus Selection `Ctrl+F` · **Re-Arrange Map** `Ctrl+R` (by video time) / **scene order** `Ctrl+Shift+R` (§6.15) · Edit Text · Topic Color · **Attach Images…** `Ctrl+Shift+I` (`i`) (§6.12) · **Sub-Scene (open/create)** `Ctrl+Shift+O` (§6.10) · **Jump to Video Point** `Ctrl+Shift+B` (`v`) (§6.14)
   - **Transform**: Translate/Rotate/Scale gizmo · Local/World space toggle · Gizmo Bigger `Ctrl++` · Gizmo Smaller `Ctrl+-` · Gizmo Size Reset `Ctrl+0`
-  - **View** (checkable, kept in sync with keyboard state): Camera Home `Ctrl+H` · Show Link Helpers `Ctrl+L` · Select/Edit Mode `Ctrl+E` · Screen-Space Panning `Ctrl+Shift+S` · Shadow Toggle (SAO) `Ctrl+A` · **Image Gallery…** `Ctrl+Shift+G` (§6.12) · **Scene Outliner** `Ctrl+G` (the checkmark mirrors the window state — closing it from its own title bar unticks it too)
+  - **View** (checkable, kept in sync with keyboard state): Camera Home `Ctrl+H` · **Fullscreen Viewport** `F12` (§2) · Show Link Helpers `Ctrl+L` · Select/Edit Mode `Ctrl+E` · Screen-Space Panning `Ctrl+Shift+S` · Shadow Toggle (SAO) `Ctrl+A` · **Black Fog** `Ctrl+B` (§9) · **Image Gallery…** `Ctrl+Shift+G` (§6.12) · **Scene Outliner** `Ctrl+G` (the checkmark mirrors the window state — closing it from its own title bar unticks it too)
   - **Help**: Mouse && Shortcuts… — a controls sheet **generated live from the keymap**, so it can never drift from actual bindings.
 - **Status bar**: every action reports there (selections, edits, imports, undo state).
+- **Fullscreen viewport mode (`F12`)** (`app/fullscreen.py`, 2026-12-14): F12
+  — or **View ▸ Fullscreen Viewport** — fills the whole display with the GL
+  viewport alone: the menu bar, header quick-action strip, status bar and the
+  Scene Outliner are hidden for the duration (whatever was open is recorded
+  and restored on exit; a maximized window returns to maximized). **Esc** (or
+  F12 again) leaves it. `F12`/`Esc` are the only keymap rows exempt from the
+  "suppressed while a popup is open" guard, so fullscreen is always
+  escapable — with focus inside the text popup, Esc closes the popup first
+  and the next Esc exits fullscreen. Scene state and the sliding popups are
+  untouched (the panels are viewport children and ride along).
+  **Borderless, detection-proofed** (colour-flip fix, 2026-12-15): the mode is
+  a frameless, always-on-top window in Qt's NORMAL window state covering the
+  monitor **minus one bottom pixel row**. `showFullScreen()` is deliberately
+  not used: three separate triggers can make a GPU/DWM stack renegotiate the
+  HDMI signal and flip an HDR-capable TV's colour mode — (1) the native
+  fullscreen window state, (2) the platform-window *recreation* that
+  `setWindowFlags()` performs on a visible window (this one survived the
+  first fix and is why it initially appeared not to work), and (3) the
+  driver's *geometric* fullscreen detection (top-most window covering the
+  monitor exactly → MPO hardware-overlay promotion → signal re-handshake).
+  The default Windows backend defeats all three: same HWND with
+  `WS_CAPTION`/`WS_THICKFRAME` stripped via `SetWindowLongW` (no recreation),
+  `SetWindowPos` to the monitor rect **minus a 1px inset**, and a
+  `DWMWA_MPO_PREFERENCE = NEVER` window attribute around the mode (best
+  effort on older Windows builds). Exit restores style + `GetWindowPlacement`
+  (normal rect or maximized). Bonus: the Qt-side
+  `QWindowsWindow::setGeometry: Unable to set geometry … margins` warning
+  came from the recreation path's frame negotiation and cannot occur here.
+  Note: an automatic "switch HDR back" safety net is not possible on affected
+  machines — this box's `QueryDisplayConfig` fails with ERROR_INVALID_PARAMETER
+  even from clean C# P/Invoke, so the app cannot read/write per-target HDR
+  state; manual recovery is **Win+A → HDR tile** if a flip ever still lands.
+  Knobs: `MINDMAP_FS_INSET=0` (full coverage — re-arms detection, only if the
+  1px sliver bothers you), `MINDMAP_FS_MPO=0` (skip the DWM attribute),
+  `MINDMAP_FS_QT=1` (Qt-flags borderless; used on non-Windows/offscreen),
+  `MINDMAP_FS_NATIVE=1` (legacy native fullscreen).
 - **Sliding overlay panels** (over the viewport, slide-in animation like the web popups):
   - **ColorPanel** — Light / Text / Box rows + Apply/Cancel (§6.4).
   - **TextPanel** — label editor with transform sliders (§6.6).
-- **ProgressOverlay**: floating animated wheel during scene loads, with staged
-  labels ("Decoding scene data" → "Building N topics" → "Restoring skyline" →
-  "Queueing N 3D assets" → "Scene built").
-- **Drag & drop**: drop `.glb`/`.ply`/`.splat` files anywhere on the window to import them (§7); drop **image** files (png/jpg/jpeg/gif/bmp/webp/tif) to attach them to the selected topic/asset with tags (§6.12).
+- **ProgressOverlay**: floating animated wheel during scene loads **and the
+  video → map distill** (§6.14), with staged labels ("Decoding scene data" →
+  "Building N topics" → "Restoring skyline" → "Queueing N 3D assets" →
+  "Scene built"; video import: "Extracting audio" → "Transcribing" →
+  "Distilling topics" → "Laying out the map" → "Writing scene.json").
+- **Drag & drop**: drop `.glb`/`.ply`/`.splat` files anywhere on the window to import them (§7); drop a **video/audio** file (mp4/mkv/mov/webm/…, wav/mp3/…) to start the Video → Mind Map import (§6.14); drop **image** files (png/jpg/jpeg/gif/bmp/webp/tif) to attach them to the selected topic/asset with tags (§6.12).
 - **Image Gallery** (`app/gallery.py`) — the standalone picture viewer; full
   description in §6.12. Opened via the IMAGES header button or
   **View ▸ Image Gallery…** `Ctrl+Shift+G`; it is a separate top-level window
@@ -113,7 +172,9 @@ next to the exe).
     While floating the frame carries minimize + maximize buttons, so the
     outliner can be **maximized into a dedicated outline screen**.
   - Groups: **TOPICS** — nested along the link direction (parent → children),
-    so linked topics break down like the mind map actually is;
+    so linked topics break down like the mind map actually is; a video-distill
+    topic that is seekable (§6.14) carries a trailing **orange** `▶ mm:ss` badge in
+    its own tree column;
     **3D ASSETS** — one row per model (GLB or splat capture), with `· loading` / `· failed` /
     `· hidden` state suffixes; **SKYLINE** — the three filler clusters, and a
     cluster lists its cubes lazily when expanded (a 1500-cube skyline costs
@@ -555,6 +616,172 @@ only: **no edit features** (no gizmo, popups, undo, header buttons).
 * Report lines list scenes/topics/assets/parts/quarantined; unresolvable or
   Draco GLBs are quarantined silently-for-viewer exactly like the app.
 
+### 6.14 Import Video → Mind Map (File ▸ `Ctrl+Shift+V` · "IMPORT VIDEO" button · drop a video)
+
+(`src/mindmap/ai/`, GUI glue `app/videoimport.py`; added 2026-12-14)
+
+Turns a **long-form video (or any audio file) into a brand-new mind map** using
+only a **local Ollama-family model** — nothing leaves the machine. Three ways in:
+the File-menu item (`Ctrl+Shift+V`), the header **IMPORT VIDEO** button, or by
+dragging a `.mp4/.mkv/.mov/.webm/.avi/…` (or `.wav/.mp3/…`) onto the window. A
+settings dialog lets you pick the transcribe + distill models (auto-detected from
+the server, defaulting to auto-detect) and the output folders.
+
+* **Pipeline** (runs in a background QThread; the existing floating progress
+  wheel shows each stage; the result opens through the normal staged loader, so
+  it behaves exactly like Load):
+  1. **Extract audio** with system `ffmpeg` → 16 kHz mono wav (`MINDMAP_FFMPEG`
+     overrides discovery; a wav already in that shape passes through untouched).
+  2. **Transcribe** with a whisper model, in ~25 s windows with a 2 s overlap;
+     overlapping words are de-duplicated. The transcript is cached to
+     `<video-stem>.transcript.json` beside the scene — **re-running skips
+     straight back to distill** (tick "re-extract" to force a fresh pass).
+  3. **Distill** with a chat model in two passes (per-window *map* → global
+     *reduce*), producing a subject name, a section → subsection → point tree,
+     typed cross-links, and one text-to-3D prop per section. The chat request
+     always sends **`think: false`** to Ollama so hybrid-thinking models
+     (qwen3 / qwen3.5, deepseek-r1) answer directly instead of spending the
+     token budget on reasoning and truncating the JSON; servers that reject
+     the field are retried without it. Local models emit
+     broken JSON constantly, so all output goes through a salvage parser
+     (fence-stripping, balanced-brace scan, trailing-comma repair) and a
+     validator that **clamps sizes and drops unusable parts** rather than
+     failing the run. If the *reduce* pass yields nothing usable (common with
+     ≤1.5B models) the importer **falls back to building the map directly from
+     the topics the map pass extracted** — a long video always yields a scene,
+     never silent nothing. Prefer a **larger chat model** (3–8B) for richer
+     hierarchy and cross-links — this machine's pick on a 6 GB card is
+     **`ollama pull qwen3.5:4b`**, which auto-detection prefers (the
+     `qwen3` token in `ollama.pick_chat` matches it first).
+  4. **Build** the map: the root is the subject, sections fan out around it,
+     subsections and points continue each wedge outward; deterministic and
+     seeded so re-distilling gives the same layout. The fan uses fixed radii
+     that ignore label extents, so a dense long-form video arrives condensed
+     and overlapping — **Edit ▸ Re-Arrange Map** (`Ctrl+R`, §6.15) tidies it.
+* **Typed relations as connector topics.** The app's link record has no label
+  field, so a reason/causality/consequence/attribute edge becomes **its own
+  small coloured topic** (e.g. `causes`, `because`, `leads to`,
+  `contrasts with`, `exemplifies`, `has attribute`) linked `A → connector → B`.
+  This rides the existing arrow machinery untouched — arrows are draggable,
+  gizmo-able, undoable, and the whole thing stays web-compatible (no new scene
+  keys). Each relation kind has a reserved accent colour so causality reads
+  differently from the branch palette.
+* **Output location:** a new folder **`analysis/`** beside the video (or beside
+  the current scene if one is open) holds `<subject>.json` + the transcript
+  cache, where **`<subject>` is the distilled name lower-cased and joined by
+  underscores** (`Marine Ecosystem Restoration` →
+  `marine_ecosystem_restoration.json`).
+* **Timestamps + double-click to jump.** Every section/subsection/point topic is
+  matched back to the transcript (by keyword overlap, `ai/timecode.py` — the chat
+  model is not trusted for times) and gets an additive per-topic `"time"`
+  (seconds); the scene stores the source file under an additive top-level
+  `"video"` (relative to the scene, absolute fallback). **Double-clicking a
+  stamped topic flies the camera AND opens the video at that moment**; pressing
+  **`v`** (or Edit ▸ *Jump to Video Point* `Ctrl+Shift+B`) seeks without moving
+  the camera. The seek uses the first available CLI-seekable player
+  (`MINDMAP_PLAYER` → mpv → vlc → ffplay, discovered on PATH and in common
+  install dirs); with none found it opens the file with the OS default handler
+  and reports the `mm:ss` to seek by hand. **Discoverability:** a seekable topic gets an **orange** `▶ mm:ss` badge in its own **Scene Outliner** column (tooltip notes the seek) and a `seekable video topic [mm:ss] — double-click to play` status hint on hover. Unstamped topics (and the root) behave
+  exactly as before — pure fly-to.
+* **Asset stubs + prompts (§7):** each section prop also writes a placeholder
+  GLB and a `<slug>.prompt.txt` **right beside it** in `analysis/assets/`, so
+  you can generate the real model later and drop it on top of the same
+  filename with zero scene edits.
+* **Point-light budget:** the viewport carries ~24 lights, so root/sections/
+  subsections get them first and points/connectors never do.
+* **Headless / CI:** `MINDMAP_VIDEO_IMPORT=video.mp4;out.json` runs the whole
+  flow at GUI boot then opens the scene; `mindmap.ai.pipeline.run(video, …)`
+  is the Qt-free entry the tests drive directly.
+
+**Transcription backends (pluggable, `src/mindmap/ai/asr.py`).** Ollama is not a
+reliable ASR host in 2026 (the official whisper entry was retired and stock
+Ollama can't run the community weights), so the importer lets you choose the
+transcriber in the dialog, and every backend returns the same timestamped
+segments the distiller consumes:
+
+* **faster-whisper** *(recommended, fully local)* — runs Whisper **large-v3 /
+  turbo / distil** on your GPU or CPU via CTranslate2, ~4× faster than the
+  original with VAD + real segment timestamps. Optional dependency:
+  `pip install faster-whisper`; `MINDMAP_FW_MODEL` / `MINDMAP_FW_DEVICE=auto|cuda|cpu`.
+* **OpenAI-compatible server / API** — any host that speaks
+  `POST /v1/audio/transcriptions` (OpenAI `whisper-1`/`gpt-4o-transcribe`, **Groq**
+  `whisper-large-v3-turbo`, Deepgram/AssemblyAI-compat, or a local
+  **speaches / LocalAI / xOllama / faster-whisper-api** server). Pure stdlib; set
+  the URL, optional key and model in the dialog or `MINDMAP_ASR_URL` /
+  `MINDMAP_ASR_KEY` / `MINDMAP_ASR_MODEL`.
+* **Ollama whisper** *(kept as the zero-config default)* — still tried via
+  `/api/generate` when an actually-runnable audio model is present.
+* **auto** — picks the strongest that exists: OpenAI-compat URL → installed
+  faster-whisper → Ollama.
+
+The **distill (chat) step always runs on your local Ollama chat model**, so only
+the speech→text hop varies. Verified end-to-end on this machine: a synthesized
+lecture narration → faster-whisper (CUDA) transcript → `gemma3:1b` distill → a
+loaded scene. Auto-detection (`ollama.pick_chat`) prefers the qwen3 family, so
+`ollama pull qwen3.5:4b` (fits a 6 GB RTX 2060, ~3.4 GB) becomes the default
+distiller and markedly improves hierarchy and cross-link quality over ≤3B
+models. Better local accuracy than plain Whisper is available via the
+WhisperX / **NVIDIA Parakeet·Canary** families too — expose one through any
+OpenAI-compatible endpoint and it works with zero code change. See §13.
+
+### 6.15 Re-Arrange Map (Edit ▸ `Ctrl+R` · `Ctrl+Shift+R`)
+
+(`src/mindmap/render/relayout.py` pure + Qt-free, `src/mindmap/app/viewport_relayout.py` glue; added 2026-12-14)
+
+One command **re-lays-out the whole map** so topic **bounding boxes never
+overlap**, and re-organises neighbourhoods **by source-video time order** —
+the cure for the condensed, overlapping fan a fresh distill lands in (§6.14).
+Works on any scene, not just video maps.
+
+* **What counts as a bounding box:** each topic's ground footprint is
+  `max(box width, estimated 3D label width)` × box depth + padding, swept by
+  the box's Y-spin. Label width uses the real `helvetiker_bold` metrics
+  (`TypeFace.metrics`, via `face_label_width`) once the font is loaded, else a
+  per-character heuristic; long note walls are capped so one topic can't
+  shatter the layout. Props use their loaded AABB when the pump finished,
+  otherwise their transform scale.
+* **Time order = narration order:** siblings around every parent are sorted by
+  their **effective time** — own `time` when stamped, else the earliest time in
+  the subtree, else unstamped (sorted last, in creation order). The wedge
+  layout fans them out in that order, and the **link list is re-sorted to
+  match**, so the `PageDown`/`PageUp` child tour walks the map in the order
+  topics were introduced in the video. Unstamped scenes (boot map, hand-made
+  trees) keep their existing order — the sort is stable.
+* **Timestamp-agnostic on request:** *Re-Arrange Map — scene order*
+  (`Ctrl+Shift+R`) runs the identical de-overlap machinery with `use_time`
+  off: sibling order, link order and the PageDown tour stay exactly as the
+  scene stored them (only positions change) — for when the map's own ordering
+  is intentional and it just needs breathing room.
+* **The algorithm** (deterministic: the same scene always re-lays-out
+  identically): a **radial-wedge seed** allocates each subtree an angular
+  slice by leaf count and a ring radius wide enough to fit the children's
+  boxes along the arc; then **iterative AABB push-apart** — earlier-introduced
+  topics hold their ground, later ones get pushed, the root is pinned;
+  **compaction rounds** pull the spread back toward the root (as tight as the
+  no-overlap rule allows, keeping the map within practical touring range)
+  while the push-apart repairs the
+  new contacts; a final **exponential scale-out** is a guaranteed fallback —
+  pair distances grow while footprints don't, so a zero-overlap state is
+  mathematically reachable.
+* **Section placeholder props ride along** (§6.14): tree2scene paints a
+  section and its GLB stub the same colour hue, so each prop is re-seated on
+  its section's bearing, radially outside the topic extent, and kept clear of
+  every topic box. Props with no hue match (manual imports, splats) are
+  **left exactly where they are**.
+* **XZ only.** Heights, box sizes, colours, lights, text transforms, link
+  *sets*, `spawn` (the web entrance animation position) and the `scene.json`
+  schema are untouched; a topic's stored `text_position` (if any) travels with
+  its box so saved/HTML-exported labels stay seated. Moved assets get their
+  culling/pick AABB recomputed and the manifest folded, and all arrows rebuild
+  from the new positions (auto-midpoint ones; a dragged anchor keeps its spot,
+  exactly like after a gizmo move).
+* **One undo step:** positions, link order and asset transforms restore as a
+  single `Ctrl+Z`; an empty scene is a recorded no-op. The camera tweens
+  home afterwards and the status bar reports how much moved.
+* **Menu + shortcut:** Edit ▸ *Re-Arrange Map* `Ctrl+R` (by video time) and
+  *Re-Arrange Map — scene order* `Ctrl+Shift+R` (menu-bar Ctrl-chords per D25
+  — bare `r` still arms the scale gizmo).
+
 ---
 
 ## 7. GLB assets & Gaussian splats
@@ -571,7 +798,8 @@ only: **no edit features** (no gizmo, popups, undo, header buttons).
   repeated save→load cycles keep assets exactly in place, D21), SHA1 geometry
   dedupe, VRAM-budgeted LRU GPU cache with cooldown + CPU-retained re-upload,
   per-frame camera-frustum culling (200-asset scene ≈16 ms/frame, 41 drawn /
-  159 culled). Bad/Draco files are **quarantined**, reported in the status bar.
+  159 culled). Bad/Draco files — and un-replaced text-to-3D **stubs** (§7.2,
+  `assets.glb.STUB_SHA1`) — are **quarantined**, reported in the status bar.
 - **Interactive** (D20): click-select (silhouette stroke, §4/§9), gizmo move/
   rotate/scale, double-click fly-to, `d` duplicate, `Delete` remove, `c`
   colors, `t` label, `l` light — everything a topic can do.
@@ -630,6 +858,30 @@ only: **no edit features** (no gizmo, popups, undo, header buttons).
 - **Selection visual**: splats have no mesh to silhouette, so the selection
   stroke traces their oriented AABB box instead of a snug hull (§13).
 
+### 7.2 Text-to-3D asset **stubs** + prompt sidecars (video distill, §6.14)
+
+(`src/mindmap/ai/stubglb.py`)
+
+When the distilled map wants a 3D object for a section but no model exists yet,
+the importer writes a pair into `analysis/assets/`:
+
+- **`<slug>.glb`** — a deterministic low-poly placeholder (a base slab + a
+  marker post + a small icosphere). The scene still loads and lays out with it
+  referenced in the manifest, but the viewer **quarantines it as `stub`**:
+  `assets.glb.STUB_SHA1` recognizes the byte-identical placeholder, so the
+  node lands in "error" — shown **"· failed" and muted** in the outliner and
+  never rendered (the pedestal's base slab sits flush on y=0 and would clip
+  the ground plane). Replace the file and it loads for real.
+- **`<slug>.prompt.txt`** — the **text-to-3D generation prompt** sitting right
+  next to the stub, with the asset name, source video, section context and
+  mesh guidance (watertight, Y-up, origin-centred, ~2 m).
+
+The manifest references the model by **filename**, so when you generate the
+real model later you **overwrite the same `<slug>.glb`** and it appears in the
+scene with zero edits (SHA1 dedupe treats the swap as a new file). An existing
+`.glb` is **never overwritten** — only the sidecar is refreshed — so a real
+drop-in survives a re-import.
+
 ---
 
 ## 8. Camera & navigation
@@ -677,6 +929,15 @@ only: **no edit features** (no gizmo, popups, undo, header buttons).
   spiral + depth-limited gaussian blur, params verbatim: intensity 0.009,
   bias −0.122, scale 3.78, kernel radius 12.87). This is what SHADOW TOGGLE
   flips; true shadow maps never rendered in the original either (spec §7.11).
+- **Black Fog (View ▸ `Ctrl+B`)** — the scene's black `FogExp2` depth fade
+  (density 0.002, `spec_constants.WORLD.fog_density_exp2`) can be switched off
+  and back on through a single `u_fog_off` uniform gate carried by every
+  fog-applying fragment program (topic boxes, 3D text, links/arrows, ground
+  grid, GLB textures, splats) — no shader rebuild, applied from `paintGL`
+  (`viewport_paint.py`). Off = distant objects keep full brightness, handy
+  when surveying a wide re-arranged map (§6.15); on = the original look.
+  It is a **render setting**: never an undo step and not stored in
+  `scene.json` (resets to on each launch).
 - Animated glitch shader (§6.8); per-topic colored point lights in the
   Lambert pass.
 - **Gaussian splat pass** (§7.1): instanced quad + texelFetch shader pair,
@@ -704,13 +965,22 @@ only: **no edit features** (no gizmo, popups, undo, header buttons).
 - **LOAD** (File menu, LOAD button, CLI argument): staged, timer-driven
   rebuild with the floating progress wheel; detach gizmo → decode → topics →
   links → fillers → asset queue → selection re-arm → GL-safe rebuild
-  (makeCurrent discipline, D24).
+  (makeCurrent discipline, D24). Asset manifest paths that are **relative**
+  (web saves use `assets/x.glb`) resolve against the **opened scene file's
+  folder** first, then the process cwd — same rule as `subscene` links, HTML
+  export and video seek — so a scene folder moved anywhere on disk still
+  loads its GLBs/splats instead of showing "· failed" in the outliner.
 - **Healing**: legacy saves with missing/empty fillers regenerate the skyline
   (D21/D22); legacy asset lift signatures are stripped (D23).
 - **`subscene` links** (§6.10): topics carry an optional additive `"subscene"`
   key after `uid` (never emitted when unlinked, so the frozen web topic shape
   is untouched); asset manifest entries carry `"subscene"` too. Paths are
   stored relative to the scene file's directory.
+- **Video seek** (§6.14): a topic may carry an additive `"time"` (seconds float)
+  after `uid`/`subscene`, and the document an additive top-level `"video"` path
+  (relative to the scene). Both are emitted ONLY when present, so the frozen web
+  top-level order (`fillers, topics, camera, target`) and topic key order are
+  preserved for every non-distill scene; the old web app ignores them harmlessly.
 - **Image attachments** (§6.12) do NOT live in `scene.json`: the pictures are
   files under `assets/images/` (the GLB folder's sibling; `MINDMAP_IMAGES_DIR`
   relocates) named by uid, and each uid has a matching `<uid>.json` sidecar
@@ -735,7 +1005,9 @@ only: **no edit features** (no gizmo, popups, undo, header buttons).
 ## 11. Keyboard reference
 
 Bare keys route through `app/keymap.py`; Ctrl-chords route through the menu
-bar (D25). Global keys are suppressed while a popup panel is open. They also
+bar (D25). Global keys are suppressed while a popup panel is open — except
+`F12` / `Esc`, which always reach the fullscreen toggle so the mode is never a
+trap (§2). They also
 keep working when the **Scene Outliner** tree holds focus — docked or floating
 the tree forwards every press to the keymap/menu chain first (§2).
 
@@ -754,17 +1026,23 @@ the tree forwards every press to the keymap/menu chain first (§2).
 | `m` | Apply animated glitch shader to selected topic |
 | `o` | Sub-scene: open linked scene of selected topic/asset, or create one (asks name) |
 | `i` | Attach image file(s) + tags to the selected topic/asset (assets/images uid + sidecar; §6.12) |
+| `v` | Video-distill topics: open the source video at this topic's timestamp (§6.14) |
 | `PageDown` / `PageUp` | Tour linked children back / forward |
 | `[` / `]` | Camera pose history prev / next |
 | `Ctrl+Enter` | (inside text popup) commit text / create topic |
-| `Esc` | (inside text popup) close + revert un-applied preview |
+| `F12` | Toggle **fullscreen viewport mode** — whole display, chrome hidden (§2) |
+| `Esc` | (inside text popup) close + revert un-applied preview · exit fullscreen mode (§2) |
 | `Ctrl+S` / `Ctrl+O` | Save / Load scene |
 | `Ctrl+I` | Add 3D assets (GLB models + Gaussian splat captures) |
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / Redo |
 | `Ctrl+T` / `Ctrl+D` / `Ctrl+F` | Add Topic / Duplicate / Focus |
+| `Ctrl+R` | Re-Arrange Map — spread the map, zero bounding-box overlaps, video-time order (§6.15) |
+| `Ctrl+Shift+R` | Re-Arrange Map — scene order: same de-overlap, timestamps ignored (§6.15) |
 | `Ctrl+Shift+O` | Sub-Scene (menu twin of `o`) |
+| `Ctrl+Shift+B` | Jump to Video Point (menu twin of `v`, §6.14) |
 | `Ctrl+Shift+I` | Attach Images… (menu twin of `i`) |
 | `Ctrl+Shift+H` | Export HTML Viewer… — self-sustaining read-only viewer (§6.13) |
+| `Ctrl+Shift+V` | Import Video → Mind Map… — local Ollama transcript → new scene (§6.14) |
 | `Ctrl+Shift+G` | Open the Image Gallery window (§6.12) |
 | `Alt+Left` / `Alt+Right` | Scene file back / forward — header pills (§6.11) |
 | `Alt+Home` | Scene file home — the session's first opened/saved scene (§6.11) |
@@ -773,6 +1051,7 @@ the tree forwards every press to the keymap/menu chain first (§2).
 | `Ctrl+E` | Toggle select/edit mode |
 | `Ctrl+Shift+S` | Toggle screen-space panning |
 | `Ctrl+A` | Toggle SAO "shadow" |
+| `Ctrl+B` | Toggle black depth fog on/off (render setting, §9) |
 | `Ctrl+G` | Toggle the Scene Outliner window (§2) |
 | `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Gizmo bigger / smaller / reset |
 
@@ -788,7 +1067,7 @@ viewport keys even when the gallery is open beside the 3D view.
 |---|---|
 | Left-click | Select object (edit mode ON) — incl. **link arrows** |
 | Shift+left-click | Multi-select last two picks **and** set the active one (outline/gizmo follow) → `l` links topics |
-| Double-click object | Fly to it (1500 ms, pose recorded) |
+| Double-click object | Fly to it (1500 ms, pose recorded); **video-distill topics also seek the source video to their timestamp** (§6.14) |
 | Double-click link arrow | Release its anchor to the auto midpoint (undoable); unpinned → normal fly |
 | Double-click ground | Move insertion marker + fly |
 | Left-drag | Pan |
@@ -797,6 +1076,7 @@ viewport keys even when the gallery is open beside the 3D view.
 | Wheel | Dolly |
 | Gizmo drag | Move/rotate/scale with live link-curve rebuild |
 | Drag `.glb` onto window | Import asset(s) |
+| Drag a video/audio file onto window | Start the Video → Mind Map import (§6.14) |
 | Drag image files onto window | Attach to the selected topic/asset with a tag prompt (no selection → Unsorted shelf, §6.12) |
 | Gallery: wheel | Zoom the canvas at the cursor |
 | Gallery: drag on canvas | Pan (scroll-hand) |
@@ -806,6 +1086,17 @@ viewport keys even when the gallery is open beside the 3D view.
 
 ## 13. Deliberate quirks, retired features & known gaps
 
+- **F12 fullscreen & external-display colour flips (§2)**: the app avoids all
+  three renegotiation triggers (native fullscreen state, platform-window
+  recreation, geometric fullscreen detection — 1px bottom inset by default +
+  `DWMWA_MPO_PREFERENCE=NEVER`). On the affected dev box even clean C#
+  `QueryDisplayConfig` fails with ERROR_INVALID_PARAMETER, so an automatic
+  HDR-state restore is impossible — prevention is the mechanism. If a display
+  still flips, the remaining switches are OS-side: Settings ▸ System ▸
+  Display ▸ Graphics ▸ *Optimizations for windowed games* off, Auto HDR off,
+  and (advanced, MS-documented MPO workaround) `HKLM\SYSTEM\CurrentControlSet\
+  Control\GraphicsDrivers` DWORD `OverlayTestMode=5` + reboot. Quick manual
+  recovery without opening Settings: **Win+A → HDR tile** off/on.
 - **Replicated web quirks** (unless noted): unused Add-Topic intensity slider
   (§3.3); axis-marker-substituted topic placement at x/z = 0 (§7.5); PageUp
   tour double-advance (§7.2); "delete-then-create" keyboard topic path
@@ -900,6 +1191,27 @@ viewport keys even when the gallery is open beside the 3D view.
   (~15 ms at 1M splats — big captures stay interactive but re-sort less
   often below 4.3). Legacy 16-byte `.splat`
   files carry no shape data and render as uniform tiny spheres.
+- **Video distill gaps (2026-12-14, §6.14)**: *ASR is environment-dependent.*
+  Stock Ollama in 2026 has **no runnable whisper** — the official library entry
+  was retired and community weights (`mannix/whisper:large-v3-turbo`) need the
+  **xOllama** engine or another server exposing OpenAI
+  `/v1/audio/transcriptions`. `Client.transcribe` therefore probes three real
+  request shapes and raises one clear, actionable error naming all three when
+  none work; the chat **distill** path runs on any normal Ollama chat model.
+  Small local models also return imperfect JSON and often **drop the typed
+  relations** or return **zero topics on some windows** — the validator keeps
+  the tree and skips what is unusable, and a failed *reduce* now **falls back to
+  assembling the map straight from the surviving map-pass topics**, so a weak
+  chat model yields a flatter but real map instead of failing. Only a chat model
+  that returns nothing at all across every window errors (now surfaced in a
+  modal, not a 2-second flash). Use a larger model for richer structure — the
+  auto-detected pick on this 6 GB machine is `qwen3.5:4b` (chat calls send
+  `think: false` so reasoning tokens never truncate the JSON). Relations are realised as **connector topics**
+  (there is no link-label field, and adding one would break web round-trip);
+  they look like ordinary boxes and are freely editable — retitle or recolour
+  them, they stay plain topics. The distill run is **one-shot, not undoable**
+  (it replaces the scene via the normal loader); tweak the result with the usual
+  edit keys afterwards.
 - **moderngl texture dtypes (trap, 2026-12-13)**: `dtype="u1"` is an INTEGER
   GPU texture (R8UI/RGBA8UI) — a `sampler2D` reads it as **0** (you would need
   `usampler2D`); `dtype="f1"` is the UNORM byte texture that samples as float.
@@ -920,7 +1232,7 @@ viewport keys even when the gallery is open beside the 3D view.
 |---|---|
 | App entry / CLI | `src/mindmap/app/main.py` |
 | Exe packaging: spec, launcher, icon, build script | `packaging/` (`mindmapapp.spec`, `launcher.py`, `version.txt`), `scripts/build_exe.ps1`, `scripts/make_icon.py` |
-| Window shell, popups, actions | `src/mindmap/app/window.py` (+ popup glue `color_popup.py`, `text_popup.py`) |
+| Window shell, popups, actions | `src/mindmap/app/window.py` (+ popup glue `color_popup.py`, `text_popup.py`, fullscreen mode `fullscreen.py`) |
 | Scene Outliner dock (element tree, float/dock/maximize) | `src/mindmap/app/outliner.py` |
 | Menu bar + controls sheet | `src/mindmap/app/menubar.py` |
 | Keyboard registry | `src/mindmap/app/keymap.py` |
@@ -928,10 +1240,12 @@ viewport keys even when the gallery is open beside the 3D view.
 | Selection stroke (silhouette mask + post edge) | `src/mindmap/app/viewport_outline.py`, `app/shaders.py` (`FRAG_SEL_OUTLINE`), `viewport_postfx.py` |
 | Link curves + draggable arrow anchors | `src/mindmap/render/procedural.py` (`link_anchor`), `src/mindmap/render/sceneops.py` (`LinkHelperAdapter`), `viewport_paint.py` (`_rebuild_dynamic`) |
 | Edits: add/delete/duplicate, **links**, tours, camera api | `src/mindmap/app/viewport_actions.py` |
+| **Re-Arrange Map (§6.15)**: timestamp order + no-overlap layout | pure algorithm `src/mindmap/render/relayout.py` (seed wedges → AABB relax → compact → scale-out), viewport action + window helper `src/mindmap/app/viewport_relayout.py`, tests `tests/unit/test_relayout.py` |
 | Sub-scenes (`o`): seed, folder naming, link persistence | `src/mindmap/app/subscene.py` |
 | HTML viewer export: scenes/assets/textures packing, payload, viewer | `src/mindmap/htmlexport/` (`collect.py`, `build.py`, `bake.py`, `pack.py`, `style.py` + `static/*.js`), GUI glue `src/mindmap/app/export_html.py`, CLI `--export-html` / `MINDMAP_EXPORT` |
 | Image attachments: uid store, sidecar tags, search | `src/mindmap/images.py` (Qt-free), `src/mindmap/app/images_ui.py` |
 | Image Gallery window: filter, thumbnails, tag chips | `src/mindmap/app/gallery.py`, `src/mindmap/app/gallery_tags.py` |
+| **Video → Mind Map (§6.14)**: full flow + models | `src/mindmap/ai/` (`ollama.py` client, `audio.py` ffmpeg+chunking, `asr.py` pluggable transcribers, `distill.py` map/reduce+salvage, `tree2scene.py` plan→scene, `timecode.py` transcript→topic timestamps, `stubglb.py` stub GLB+prompt sidecar, `videojump.py` player seek, `pipeline.py` orchestration), GUI glue `src/mindmap/app/videoimport.py` (dialog + QThread), viewport double-click/hover seek in `src/mindmap/app/viewport.py` (`seek_source_video`, `hover_hint`), outliner `▶ mm:ss` badge (orange, column 1) in `src/mindmap/app/outliner.py` + pure helpers `src/mindmap/app/outline_data.py`, CLI/env `MINDMAP_VIDEO_IMPORT` |
 | Gallery zoom/pan canvas, attach tag dialog | `src/mindmap/app/image_canvas.py`, `app/dialogs.py` (`AttachImagesDialog`) |
 | Scene back/home/forward history + header pills (§6.11) | `src/mindmap/app/scenenav.py` |
 | Undo/redo snapshots | `src/mindmap/app/history.py` |
@@ -940,5 +1254,6 @@ viewport keys even when the gallery is open beside the 3D view.
 | Scene codec (`scene.json`) | `src/mindmap/io/scene_json.py` |
 | Staged loading + progress wheel | `src/mindmap/app/loading.py` |
 | Camera, tweens, gizmo, SAO, text geometry | `src/mindmap/render/` |
+| **Black Fog toggle (§9, View ▸ `Ctrl+B`)** | state `fog_enabled` in `app/viewport.py`, `set_fog`/`_apply_fog_uniform` in `app/viewport_paint.py`, `u_fog_off` gate in the six fog programs of `app/shaders.py`, menu + action `app/menubar.py`/`app/window.py` |
 | Tuning constants | `src/mindmap/spec_constants.py` |
 | Historical web spec | `docs/parity-spec.md` |

@@ -9,7 +9,7 @@ guards, popup suppression, and the actions the app promises to answer.
 
 import pytest
 
-from mindmap.app.keymap import SPEC_BINDINGS, GLOBAL_KEYS, Keymap
+from mindmap.app.keymap import NEVER_SUPPRESSED, SPEC_BINDINGS, GLOBAL_KEYS, Keymap
 
 # actions the app must always answer (the web inheritance + D25 additions)
 EXPECTED_ACTIONS = {
@@ -18,8 +18,10 @@ EXPECTED_ACTIONS = {
     "duplicate_selected", "delete_selected", "toggle_select_mode",
     "focus_selection", "light_or_link", "open_color_popup", "open_text_popup",
     "apply_animated_shader", "open_or_create_subscene", "attach_images",
+    "jump_video",
     "tour_child_back", "tour_child_forward",
     "pose_prev", "pose_next", "commit_text",
+    "toggle_fullscreen", "exit_fullscreen",
 }
 
 
@@ -37,6 +39,32 @@ def test_attach_images_key_bound():
     assert [b.key for b in rows] == ["i"]
     assert rows[0].when == ()               # guards live in the handler
     assert "i" in GLOBAL_KEYS               # suppressed while a popup is open
+
+
+def test_jump_video_key_bound():
+    """App addition (2026-12-14): bare 'v' seeks the source video to the
+    selected video-distill topic's timestamp (§6.14)."""
+    rows = [b for b in SPEC_BINDINGS if b.action == "jump_video"]
+    assert [b.key for b in rows] == ["v"]
+    assert "v" in GLOBAL_KEYS               # suppressed while a popup is open
+
+
+def test_fullscreen_keys_bound():
+    """App addition (2026-12-14): F12 = viewport-only fullscreen, Esc exits."""
+    rows = {b.action: b for b in SPEC_BINDINGS
+            if b.action in ("toggle_fullscreen", "exit_fullscreen")}
+    assert rows["toggle_fullscreen"].key == "F12"
+    assert rows["exit_fullscreen"].key == "Escape"
+    # they bypass popup suppression so fullscreen is always escapable
+    assert NEVER_SUPPRESSED == {"F12", "Escape"}
+    km = Keymap()
+    hits = []
+    km.handlers["toggle_fullscreen"] = lambda: hits.append("toggle")
+    km.handlers["exit_fullscreen"] = lambda: hits.append("exit")
+    km.state["show_text_popup"] = True
+    assert km.dispatch("Escape") == "exit_fullscreen"
+    assert km.dispatch("F12") == "toggle_fullscreen"
+    assert hits == ["exit", "toggle"]
 
 
 def test_every_expected_action_is_bound():
@@ -59,7 +87,7 @@ def test_no_key_maps_to_two_different_actions():
         assert seen.setdefault(b.key, b.action) == b.action, f"key clash: {b.key}"
 
 
-@pytest.mark.parametrize("key", sorted(GLOBAL_KEYS - {"Enter"}))
+@pytest.mark.parametrize("key", sorted(GLOBAL_KEYS - {"Enter"} - NEVER_SUPPRESSED))
 def test_global_keys_suppressed_while_popup_open(key):
     km = Keymap()
     called = []
