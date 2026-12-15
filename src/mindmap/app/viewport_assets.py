@@ -60,7 +60,7 @@ class AssetMixin:
         for d in self._splat_decoders.values():
             d.close()
         self._splat_decoders = {}
-        self._splat_sort = {}
+        self._splat_sort_invalidate(discard=True)
         self.asset_stats["healed"] = []
         seen_files = {None: set(), "splat": set()}
         for e in self.asset_manifest:

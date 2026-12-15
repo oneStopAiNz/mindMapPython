@@ -110,7 +110,7 @@ next to the exe).
   - **File**: Save Scene… `Ctrl+S` · Load Scene… `Ctrl+O` · Go Back `Alt+Left` / Scene Home `Alt+Home` / Go Forward `Alt+Right` (§6.11) · Add 3D Assets… `Ctrl+I` (GLB + splats, §7) · **Import Video → Mind Map…** `Ctrl+Shift+V` (§6.14) · **Export HTML Viewer…** `Ctrl+Shift+H` (§6.13) · Exit `Ctrl+Q`
   - **Edit**: Undo `Ctrl+Z` · Redo `Ctrl+Shift+Z` · Add Topic… `Ctrl+T` · Duplicate `Ctrl+D` · Delete · Focus Selection `Ctrl+F` · **Re-Arrange Map** `Ctrl+R` (by video time) / **scene order** `Ctrl+Shift+R` (§6.15) · **Camera Clipping Planes…** (§6.16) · Edit Text · Topic Color · **Attach Images…** `Ctrl+Shift+I` (`i`) (§6.12) · **Sub-Scene (open/create)** `Ctrl+Shift+O` (§6.10) · **Jump to Video Point** `Ctrl+Shift+B` (`v`) (§6.14)
   - **Transform**: Translate/Rotate/Scale gizmo · Local/World space toggle · Gizmo Bigger `Ctrl++` · Gizmo Smaller `Ctrl+-` · Gizmo Size Reset `Ctrl+0`
-  - **View** (checkable, kept in sync with keyboard state): Camera Home `Ctrl+H` · **Fullscreen Viewport** `F12` (§2) · Show Link Helpers `Ctrl+L` · Select/Edit Mode `Ctrl+E` · Screen-Space Panning `Ctrl+Shift+S` · **Free Zoom** (§8) · Shadow Toggle (SAO) `Ctrl+A` · **Black Fog** `Ctrl+B` (§9) · **Image Gallery…** `Ctrl+Shift+G` (§6.12) · **Scene Outliner** `Ctrl+G` (the checkmark mirrors the window state — closing it from its own title bar unticks it too)
+  - **View** (checkable, kept in sync with keyboard state): Camera Home `Ctrl+H` · **Fullscreen Viewport** `F12` (§2) · Show Link Helpers `Ctrl+L` · Select/Edit Mode `Ctrl+E` · Screen-Space Panning `Ctrl+Shift+S` · **Free Zoom** (§8) · Shadow Toggle (SAO) `Ctrl+A` · **Black Fog** `Ctrl+B` (§9) · **Splat Detail ▸ Full / Balanced / Fast / Adaptive 60 / Adaptive 120** radio (§7.1) · **Image Gallery…** `Ctrl+Shift+G` (§6.12) · **Scene Outliner** `Ctrl+G` (the checkmark mirrors the window state — closing it from its own title bar unticks it too)
   - **Help**: Mouse && Shortcuts… — a controls sheet **generated live from the keymap**, so it can never drift from actual bindings.
 - **Status bar**: every action reports there (selections, edits, imports, undo state).
 - **Fullscreen viewport mode (`F12`)** (`app/fullscreen.py`, 2026-12-14): F12
@@ -902,17 +902,119 @@ adjustable **live** through a small modeless dialog (`app/clipping.py`).
   move/rotate/scale, `d` duplicate, `Delete`, titles (`t`), image
   attachments (§6.12), optional point lights (`l`), colours (`c`), sub-scene
   links, and undo, all through the same `asset_nodes` machinery.
-- **Pipeline**: streamed decode with a per-frame byte budget (a gigabyte PLY
-  never blocks the UI; ~0.3 s for a 395 k-splat capture), SHA1 dedupe,
+- **Pipeline**: streamed decode with a per-frame budget — bytes **and** wall
+  clock (`SPLAT_PUMP_BYTES` 6 MB, `SPLAT_PUMP_GRAIN` 1 MB steps,
+  `SPLAT_PUMP_MS` 8 ms), so a gigabyte PLY streams at frame rate instead of
+  eating the paint; ~0.3 s for a 395 k-splat capture. SHA1 dedupe, a
   VRAM-budgeted LRU cache of GPU texture packs (RGBA32F core / RGBA16F shape
-  + SH, texel-fetch instanced quads — GL 3.3-safe), frustum culling per
-  node, and a **GL 4.3 compute counting-sort** re-sorting 5M splats in
-  ~3 ms/frame entirely on-device (no main-thread work, no readback; the
-  permutation is written straight into the instance order VBO). On pre-4.3
-  drivers the viewport falls back to a CPU bucket sort, re-run only while
-  the camera moves — comfortable to ~1.5M splats. Benchmark harness:
-  `scripts/bench_splat_sort.py` (`splat_sort_ms` / `splat_draw_ms` perf
-  keys; 5M on an RTX 2060: 3.3 ms sort / 15.2 ms draw / 353 ms CPU-fallback).
+  + SH, texel-fetch instanced quads — GL 3.3-safe), frustum culling per node,
+  and a **GL 4.3 compute counting-sort (deterministic, two-level)** re-sorting 5M splats entirely
+  on-device (no main-thread work; the permutation is written straight into
+  the instance order VBO; the survivor count goes straight into an indirect
+  draw command, so no readback is needed). The launcher requests a GL 4.3
+  core context (`app/main.py`), so the compute sorter is active on any driver
+  that provides it. On pre-4.3 drivers the viewport falls back to a CPU
+  bucket sort, re-run only while the camera moves.
+- **Per-frame visibility cull (splat plan M6)**: the counting sort's minmax
+  pass doubles as a visibility prep. Each splat is tested against the camera —
+  near plane, alpha cut, its own capped screen radius against the frustum with
+  a radius-sized margin (`SPLAT_MARGIN`, generous enough for the quad corner
+  reach, so nothing that paints is dropped) and a sub-pixel floor
+  (`SPLAT_MIN_PX`) — and survivors are packed at the head of the order buffer
+  in far-first order while the tail keeps the `CULL_SLOT` sentinel (-1), which
+  `VERT_SPLAT` rejects with one integer compare *before* any texture fetch.
+  Roughly half of a capture sits behind the viewer at any moment, so those
+  instances stop costing anything; the same mask runs in the numpy sorter, so
+  the CPU fallback gets it too (`splatsort.visible_mask`, also the GPU
+  oracle). `asset_stats["splat_drawn"]` counts nodes drawn.
+- **Instance compaction (F1, step 1)**: the scan dispatch writes the survivor
+  total straight into the `instanceCount` of a per-node DrawArraysIndirect
+  command (`buf_cmd`), and the draw is issued with `render_indirect`, so the
+  GPU sizes the draw itself. There is no CPU readback and no stale cap: the
+  draw uses exactly the survivors of the sort that produced the order. Slots
+  past the survivor head are CULL_SLOT sentinels anyway. The CPU-sort path
+  writes the same command with its exact `kept_count()`.
+- **Sort hysteresis (step 1)**: a node is re-sorted only when the eye has
+  turned more than 1° or moved more than 1% of its distance from the node
+  (`splatsort.view_resort_needed`). Small orbit steps reuse the order. The
+  cull is padded by 2° of screen slack (`pad_px`, both sorters), so splats
+  that enter the frame during the reused interval are still kept. Measured
+  with `scripts/bench_splat_fps.py splat_scene.json` on an RTX 2060 (GL 4.3,
+  harness 1280×760): static 20.6 → 20.0 ms; orbit p50 35.7 → 24.1 ms, p95
+  37.8 → 36.1 ms.
+- **Attribute pre-pass + slim vertex program (F3) — currently OFF in the app**:
+  the app draws every splat with the fat vertex program, because the slim
+  path reads screen positions baked in at sort time and does not follow the
+  camera between re-sorts (the orbit shimmer/lag fixed in the step below). The
+  pre-pass and `VERT_SPLAT_ATTR` remain in the code, unused. Original F3
+  design: with the compute sorter
+  active, the prep dispatch also evaluates the whole per-splat pipeline —
+  clip pos, 3D→2D covariance conic, eigen quad basis, **full SH-3
+  view-dependent colour**, alpha, fog distance — once per splat in coalesced
+  linear order, packing 4× RGBA32F per splat into a lazily-allocated attr
+  texture (`render/splatattr.py`, +64 B/splat counted in `gpu_bytes`). The
+  draw then uses the slim `VERT_SPLAT_ATTR`: four texelFetches and a corner
+  offset per vertex — no per-vertex `inverse()`, no covariance maths, no SH
+  sum, none of it repeated ×4 per quad — while `FRAG_SPLAT` is shared
+  unchanged (pixels, the coverage attachment, fog and the HTML-export
+  shader contract all hold; a GPU test renders one cloud through both
+  programs and gates the difference). Pre-4.3 drivers and the exporter keep
+  the fat vertex program verbatim. Attrs refresh with every re-sort, so a
+  record's first paint after upload forces a sort before the slim path is
+  trusted (`_attr_valid`, part of the staleness test).
+- **View ▸ Splat detail (F2/F4)**: exclusive radio submenu — *Full detail*
+  (0.35 px, the shipped look and the default), *Balanced (1 px)*, *Fast
+  (2 px)*, *Adaptive 60 fps*, *Adaptive 120 fps*. The live gate
+  `viewport.splat_min_px` feeds both sorters' cull (`u_min_px` on the GPU,
+  `visible_mask(min_px=…)` on the CPU), so the survivor head — and with it
+  the survivor head — and with it the draw. Adaptive modes start at Full and
+  step the gate ×1.35 (clamped to 0.35–4 px) from an EMA of the survivor
+  totals whenever that EMA leaves a ±25% deadband around a drawn-splat budget
+  (2.4M / 1.1M). The controller reads the survivor counts back from the GPU
+  only in the adaptive modes, once every 8 paints (fixed modes never read
+  back), and steps at most once per 2 samples (~16 paints). The first
+  controller's ±8%-every-frame chase made every gate step re-force a
+  full-payload draw frame during drags (burst-lag; regression-tested). The
+  budget labels are sizing targets for current hardware, not guarantees on
+  older GPUs. Switching modes drops the per-node sort snapshots so the next
+  paint re-sorts at the new gate; `asset_stats` gains `splat_kept` (adaptive
+  modes only) / `splat_min_px`.
+- **Dispatch barriers (M6 bug fix)**: the compute passes communicate through
+  SSBOs, and shader writes to an SSBO are *not* coherent with the next
+  dispatch unless the app calls `glMemoryBarrier`. Without it the scan read a
+  half-written histogram and the scatter silently lost a third of the splats
+  (reproduced: it passed on the first sort and degraded on the 2nd..nth).
+  `splatsort_gpu._barrier` resolves the entry point the same way
+  `render/splatgpu.py` resolves `glDepthMask` (wglGetProcAddress / libGL) and
+  runs it between the four dispatches; drivers without it fall back to a sync.
+- **Streamed VRAM upload (M6)**: a 5M capture is ~850 MB of textures. Packing
+  and uploading that in one paint measured a **2.06 s frozen frame** on load.
+  `SplatGpu` now allocates each texture on the slice that first writes it and
+  uploads row-blocks within `SPLAT_UPLOAD_BYTES` / `SPLAT_UPLOAD_MS` (8 ms)
+  per paint; the record reports `ready` only when every row landed, and a
+  not-ready record draws nothing (so no half-cloud appears). The same 2.06 s
+  hitch measured 317 ms after the change, spread over ~10 invisible frames.
+- **Exact robust stats in one pass (M6)**: the payload's hard bbox plus the
+  p1/p50/p99 markers come from a single `np.partition` per axis
+  (`splat._bbox_and_percentiles`) instead of three full strided reductions —
+  same numbers (verified against `np.percentile`), 473 ms → 136 ms on the
+  last decode step of a 5M capture.
+- Benchmark harness: `scripts/bench_splat_sort.py`
+  (`splat_sort_ms` / `splat_draw_ms` perf keys; 5M synthetic on an RTX 2060:
+  ~4 ms sort incl. the attr pre-pass / 15.2 ms draw / 353 ms CPU-fallback).
+  End-to-end scene timing with the whole viewport pipeline:
+  `scripts/bench_splat_fps.py`, which runs the real `Viewport` offscreen
+  through `QWidget.grab()` — no window on the desktop.
+  Measured there on an RTX 2060 at 1600×832 with the 5M `piazzo` capture plus
+  a 395 k dragon in view — before F1/F3 → after (same-day baselines first):
+  **static 25.97 → 19.99 ms (38.5 → 50.0 fps); orbit Full detail
+  29.25 → 25.6 ms (34.2 → 39 fps), with an in-process interleaved A/B
+  confirming old-fat-uncapped 28.7 → new 27.0; Balanced 24.2 (41 fps),
+  Fast 17.3 (58 fps), Adaptive 120 14.6 ms (68 fps, gate settled at 2.3 px
+  with ~1.0M survivors)**. The residual cost is the GPU's blend-raster
+  throughput: at ~5.5 ns per drawn quad the pass is primitive-rate-bound,
+  which is exactly why the detail dials (fewer quads) rather than the
+  shaders are the fps levers on mid-range hardware.
   Oversized quads (e.g. a capture scaled far beyond its native size) are
   capped adaptively at 12.5% of viewport height, which suppresses the
   needle-fringe sparse export shells show when blown up.
@@ -1173,6 +1275,39 @@ viewport keys even when the gallery is open beside the 3D view.
 
 ## 13. Deliberate quirks, retired features & known gaps
 
+- **GPU splat order (exact, deterministic)**: the GPU sort is now an exact
+  LSD radix sort on the full 32-bit depth (`render/splatsort_passes.py`, three
+  stable 11-bit passes). The earlier 1024-bucket sort put splats within one
+  depth bucket in index order, so on flat walls and ground (many near-equal
+  depths) blend order flipped whenever the bucket edges moved, which showed as
+  flicker on big orbits. Ties keep index order, the same camera always gives
+  the same picture, and the order matches a depth sort (no tolerance needed).
+  Cost: the depth-ordered draw reads splat data in scattered memory order, and
+  the fat vertex program is the path in use. Measured on the RTX 2060 at 5M
+  splats (the numbers vary with other GPU load): static roughly 22 → 43 ms.
+  The attribute (slim) path could recover much of that but shows frame spikes
+  in testing, so it stays off.
+- **Splat draw order lags a turn (step 1)**: the draw order is reused until
+  the eye turns more than 1° or moves more than 1% of its distance (§7.1
+  hysteresis). Within that band a splat that just entered view can appear
+  up to one re-sort late; the 2° cull pad covers the stale visibility set
+  but the depth order within a sub-degree turn is not refreshed. Adaptive
+  detail reads survivor counts every 8 paints, so after a big view change it
+  takes ~1–2 s to settle (gate steps are cooldown-limited, §7.1). Sustained hard-drag stress on the RTX 2060
+  dev box (1600×832, direction reversals): Adaptive-120 settles to px ≈ 3.9
+  / 1.1M survivors at p50 18.2 ms, p95 30.2, worst 31.8 — no full-payload
+  frames at all (the pre-fix controller produced one per gate step).
+- **Splat draw order is bucketed, so a still frame jitters (known gap)**: both
+  sorters place splats into 1024 depth buckets and leave the order *inside* a
+  bucket to atomic-scatter races. At capture scale a bucket is 2.6–3.5 units
+  wide, so re-sorting the identical camera twice already changes ~22% of pixels
+  by more than 8/255 (measured on the 5M `piazzo` capture). Anything that moves
+  the depth range — the M6 cull, zooming, another capture in view — therefore
+  changes the picture by about as much as the jitter itself, which is why "did
+  the cull drop something visible?" cannot be settled by a screenshot diff.
+  Narrowing the range sharpens the image (finer buckets); a stable order would
+  need a per-bucket radix pass, which is not implemented.
+
 - **F12 fullscreen & external-display colour flips (§2)**: the app avoids all
   three renegotiation triggers (native fullscreen state, platform-window
   recreation, geometric fullscreen detection — 1px bottom inset by default +
@@ -1352,7 +1487,7 @@ viewport keys even when the gallery is open beside the 3D view.
 | Scene back/home/forward history + header pills (§6.11) | `src/mindmap/app/scenenav.py` |
 | Undo/redo snapshots | `src/mindmap/app/history.py` |
 | GLB pipeline | `src/mindmap/app/viewport_assets.py`, `src/mindmap/assets/` |
-| Gaussian splats: decode / sort / GPU draw / scene pass / HTML export | `src/mindmap/assets/splat.py`, `src/mindmap/render/splatsort.py` (CPU oracle), `src/mindmap/render/splatpack.py` (shared texel packers), `src/mindmap/render/splatsort_gpu.py` (GL 4.3 compute), `src/mindmap/render/splatgpu.py`, `src/mindmap/app/viewport_splats.py`, shaders in `app/shaders.py` (`VERT_SPLAT`/`FRAG_SPLAT`); viewer twin `src/mindmap/htmlexport/static/mm-splat.js`; spike `scripts/diag_splat_standalone.py`, bench `scripts/bench_splat_sort.py`, e2e smoke `scripts/smoke_export_splat.py` |
+| Gaussian splats: decode / sort / GPU draw / scene pass / HTML export | `src/mindmap/assets/splat.py` (streaming decoder, robust stats in `_bbox_and_percentiles`), `src/mindmap/render/splatsort.py` (CPU oracle + `visible_mask`/`CULL_SLOT`/`kept_count`), `src/mindmap/render/splatpack.py` (shared texel packers), `src/mindmap/render/splatsort_gpu.py` (GL 4.3 compute sort + M6 cull + barriers + indirect draw count, F1), `src/mindmap/render/splatsort_passes.py` (deterministic GPU sort passes: group histogram, column scan, in-group bitonic scatter), `src/mindmap/render/splatattr.py` (F3 prep-dispatch attribute chunks + `attr_cpu` oracle), `src/mindmap/render/splatgpu.py` (textures incl. attr, streamed upload, slim/fat indirect draw), `src/mindmap/render/splatshaders.py` (`VERT_SPLAT`/`FRAG_SPLAT`/`VERT_SPLAT_ATTR`), `src/mindmap/app/viewport_splats.py` (pump, cull params, draw pass, View ▸ Splat detail F2/F4 + adaptive LOD); viewer twin `src/mindmap/htmlexport/static/mm-splat.js` + the GLSL in `mm-shaders.js`; spike `scripts/diag_splat_standalone.py`, bench `scripts/bench_splat_sort.py`, scene FPS `scripts/bench_splat_fps.py`, e2e smoke `scripts/smoke_export_splat.py`; tests `tests/unit/test_splat_cull.py`, `test_splat_sort_gpu.py`, `test_splat_render.py`, `test_splat_attr.py` (F1/F3 GPU gates), `test_splat_integration.py` (detail modes/menu/adaptive) |
 | Scene codec (`scene.json`) | `src/mindmap/io/scene_json.py` |
 | Staged loading + progress wheel | `src/mindmap/app/loading.py` |
 | Camera, tweens, gizmo, SAO, text geometry | `src/mindmap/render/` |

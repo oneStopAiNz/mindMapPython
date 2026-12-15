@@ -19,6 +19,7 @@ composite can skip splat pixels (revised D-b, see plan log).
 from __future__ import annotations
 
 import math
+import time
 
 import numpy as np
 
@@ -27,12 +28,40 @@ from mindmap.assets.glb import AssetError
 from mindmap.assets.splat import SplatDecoder
 from mindmap.app.viewport_assets import ASSET_IMPORT_SCALE
 from mindmap.render.matrix import trs
-from mindmap.render.splatsort import resort_needed, sort_depths, sort_order
+from mindmap.render.splatsort import (kept_count, sort_depths, sort_order,
+                                      view_resort_needed, visible_mask)
 from mindmap.render.splatgpu import SplatGpu
 from mindmap.spec_constants import CAMERA
 
 SPLAT_PUMP_BYTES = 6 << 20        # per-frame decode budget (~6 MB)
+SPLAT_PUMP_GRAIN = 1 << 20        # step() chunk within that budget (~3 ms each)
+SPLAT_PUMP_MS = 8.0               # .. and the wall-clock cap on that decode
+SPLAT_UPLOAD_BYTES = 16 << 20     # per-frame texture pack+upload ceiling
+SPLAT_UPLOAD_MS = 8.0             # .. and the wall-clock cap on that slice
 _EMA_ALPHA = 0.15                 # perf rolling average weight
+
+# M6 per-frame visibility cull (see render/splatsort_gpu). A splat smaller
+# than this on screen cannot cover a pixel the neighbouring splats do not
+# already cover, so it is dropped from the draw order entirely. Kept well
+# under 1 px: distant surfaces are made of sub-pixel splats and must not
+# thin out.
+SPLAT_MIN_PX = 0.35
+SPLAT_ALPHA_CUT = 0.008           # must match SplatGpu.draw's default
+SPLAT_NEAR = 0.05                 # view-space depth gate, same as VERT_SPLAT
+# Frustum allowance, in splat radii. VERT_SPLAT's quad corner is
+# in_corner.x*e1*u1 + in_corner.y*e2*u2 with u1 ⟂ u2, so a splat whose CENTRE
+# is up to sqrt(e1^2+e2^2) <= 1.42 radii outside the frustum still paints
+# inside it. 2.0 covers that plus the +0.3 low-pass slack, and the pixel
+# cull-vs-no-cull comparison in the lab goes flat at it.
+SPLAT_MARGIN = 2.0
+# Sort hysteresis (step 1): the draw order is reused until the eye has turned
+# more than SORT_ANGLE_DEG or moved more than SORT_POS_FRAC of its node
+# distance. The cull is padded by SORT_PAD_DEG of screen slack so the reused
+# visibility set still covers the stale view.
+SPLAT_SORT_ANGLE_DEG = 1.0
+SPLAT_SORT_POS_FRAC = 0.01
+SPLAT_SORT_PAD_DEG = 2.0
+SPLAT_KEPT_EVERY = 8              # adaptive modes: survivor readback cadence
 
 # Import auto-fit: capture units are arbitrary (0.4-unit dragon vs 736-unit
 # piazza), so the shared 100.0 entry scale is meaningless for splats. A
@@ -41,6 +70,43 @@ _EMA_ALPHA = 0.15                 # perf rolling average weight
 # topic spacings, so every capture reads at the same size.
 SPLAT_FIT_EXTENT = 280.0
 SPLAT_FIT_LIMIT = (0.02, 5000.0)  # sane node-scale band for fit results
+
+# View ▸ Splat detail (F2): mode map, budgets and the adaptive controller live
+# in app/viewport_splat_lod.py (module-size rule); SplatLodMixin is composed
+# into the Viewport. SPLAT_MIN_PX above stays the shipped "full" gate.
+
+
+def splat_cull_params(rec, mvp, model, view, focal_px, viewport_px, max_radius,
+                      min_px=SPLAT_MIN_PX, cam_pos=(0.0, 0.0, 0.0), attr=None):
+    """The camera bundle GpuSplatSorter.sort_into needs (M6). `mvp @ model` is
+    the full local->clip matrix; viewport/focal/max_radius match the quad maths
+    in VERT_SPLAT so the cull and the raster can never disagree. The shape
+    texture carries each splat's own sigma, which is what the radius uses.
+
+    `min_px` is the live sub-pixel gate (View ▸ Splat detail). Passing an
+    `attr` texture adds the F3 pre-pass bundle: the model matrix, its CPU-side
+    inverse-transpose (the per-vertex `inverse(mat3(u_model))` the slim path
+    must not repeat), the SH texture and the world eye position. A singular
+    node scale silently degrades to the attr-less (fat) path for that sort."""
+    M = np.asarray(model, "f8")
+    pad_px = float(focal_px[0]) * math.tan(math.radians(SPLAT_SORT_PAD_DEG))
+    out = {"mvp": np.asarray(mvp, "f8") @ M,
+           "shape_tex": rec.tex_shape, "w_shape": rec.w_shape,
+           "viewport": viewport_px, "focal": focal_px,
+           "near": SPLAT_NEAR, "alpha_cut": SPLAT_ALPHA_CUT,
+           "max_radius": max_radius, "min_px": min_px,
+           "margin": SPLAT_MARGIN, "pad_px": pad_px}
+    if attr is not None:
+        A = M[:3, :3]
+        try:
+            it = np.transpose(np.linalg.inv(A)).astype("f4")
+        except np.linalg.LinAlgError:
+            return out                    # degenerate scale: no attrs this sort
+        out.update(attr=attr, w_attr=rec.w_attr,
+                   model=np.asarray(model, "f4"), model_it=it,
+                   sh_tex=rec.tex_sh, w_sh=rec.w_sh, has_sh=rec.has_sh,
+                   cam_pos=tuple(float(v) for v in cam_pos))
+    return out
 
 
 def splat_fit_scale(payload) -> float:
@@ -60,7 +126,9 @@ def _ema(prev, sample: float) -> float:
 
 class SplatMixin:
     """Viewport splat pipeline; needs self.asset_nodes/_asset_* attrs,
-    self._splat_* state (app/viewport.py) and self.p_splat."""
+    self._splat_* state (app/viewport.py), self.p_splat and the
+    SplatLodMixin detail knobs (app/viewport_splat_lod.py, composed first).
+    """
 
     # ------------------------------------------------------------------ queue
     def _splat_enqueue(self, path: str):
@@ -80,10 +148,15 @@ class SplatMixin:
         self._splat_enqueue(f)
         return False
 
-    def _splat_pump(self, budget: int = SPLAT_PUMP_BYTES):
+    def _splat_pump(self, budget: int = SPLAT_PUMP_BYTES, ms=None):
         """Advance streaming decoders (and start queued files) within a byte
-        budget. Payload completion flips matching pending nodes to ready."""
+        budget. Payload completion flips matching pending nodes to ready.
+
+        `ms` caps the wall-clock cost of one call — the paint path passes it so
+        a gigabyte PLY streams at frame rate; the CI/tool callers that want a
+        full drain in one go leave it None."""
         started = 0
+        deadline = float("inf") if ms is None else time.perf_counter() + ms / 1000.0
         while self._splat_queue and started < 3:      # stagger file opens
             path = self._splat_queue.pop(0)
             if path in self._splat_files:
@@ -105,20 +178,27 @@ class SplatMixin:
                 continue
             started += 1
         for path in list(self._splat_decoders):
-            if budget <= 0:
-                break
             d = self._splat_decoders[path]
-            step = max(1 << 18, min(SPLAT_PUMP_BYTES, budget))
-            try:
-                done = d.step(step)
-            except AssetError as e:
-                del self._splat_decoders[path]
-                d.close()
-                self.asset_stats["quarantined"].append(str(e))
-                self._splat_fail(path)
+            done = False
+            # Sub-chunked: the byte budget alone let one step() chew 6 MB (~20 ms
+            # measured on a gigabyte PLY) and blow the frame. Steps run in
+            # SPLAT_PUMP_GRAIN pieces until either the bytes or the time is gone,
+            # so streaming a big capture costs a few ms per paint.
+            while budget > 0 and time.perf_counter() < deadline:
+                step = max(SPLAT_PUMP_GRAIN, min(SPLAT_PUMP_BYTES, budget))
+                try:
+                    done = d.step(step)
+                except AssetError as e:
+                    del self._splat_decoders[path]
+                    d.close()
+                    self.asset_stats["quarantined"].append(str(e))
+                    self._splat_fail(path)
+                    done = False
+                    budget = 0
+                    break
                 budget -= step
-                continue
-            budget -= step
+                if done:
+                    break
             if not done:
                 continue
             del self._splat_decoders[path]
@@ -188,7 +268,10 @@ class SplatMixin:
 
     # -------------------------------------------------------------------- gpu
     def _splat_alloc(self, key, payload):
-        rec = SplatGpu(self.ctx, self.p_splat, payload)
+        # Slice-sized upload: a 5M capture is ~850 MB of textures and packing +
+        # writing that in one paint freezes the UI for ~1.4 s (measured).
+        rec = SplatGpu(self.ctx, self.p_splat, payload, upload_bytes=0,
+                       prog_attr=getattr(self, "p_splat_attr", None))
         return rec, rec.gpu_bytes
 
     def _splat_free(self, rec):
@@ -215,7 +298,7 @@ class SplatMixin:
         over what is behind, nearer opaque clips, coverage channel fades the
         SAO composite. Gizmo/mask/post run after this pass."""
         import time as _t
-        self._splat_pump()
+        self._splat_pump(ms=SPLAT_PUMP_MS)
         nodes = [x for x in self.asset_nodes
                  if x.get("kind") == "splat" and x["state"] == "ready"
                  and x["visible"] and x.get("center") is not None]
@@ -239,6 +322,9 @@ class SplatMixin:
         # the viewport, killing the "needle fringe" oversized quads produce at
         # extreme node scales while leaving normal (few-px) quads untouched
         max_radius = float(np.clip(0.125 * vh, 48.0, 512.0))
+        min_px = float(getattr(self, "splat_min_px", SPLAT_MIN_PX))
+        sorted_recs = []        # records (re)sorted this frame
+        eye_np = np.asarray(eye, "f8")
         for i in order_i:
             if not vis[i]:
                 continue
@@ -249,25 +335,50 @@ class SplatMixin:
             rec = self._splat_gpu.touch(node["sha"], payload, frame)
             if rec is None:
                 continue
+            if not rec.ready:
+                # still streaming to VRAM: advance one time-bounded slice this
+                # frame and ask for another paint; drawing a half-uploaded
+                # capture would show junk.
+                rec.upload(SPLAT_UPLOAD_BYTES,
+                           time.perf_counter() + SPLAT_UPLOAD_MS / 1000.0)
+                self.asset_stats["splat_upload"] = round(rec.progress(), 3)
+                self.update()
+                continue
             M = self._splat_model(node)
             cache = self._splat_sort.get(id(node))
-            # Re-sort when the camera moved for THIS node, or when another
-            # node sharing this payload last wrote the shared order buffer
-            # (multiple nodes may reference one capture -> one SplatGpu).
-            stale = cache is None or resort_needed(mvp, cache[0]) \
+            # Re-sort when the eye moved past the hysteresis gate for THIS node
+            # (view_resort_needed), or when another node sharing this payload
+            # last wrote the shared order buffer.
+            dist = float(np.linalg.norm(np.asarray(node["center"], "f8") - eye_np))
+            stale = cache is None or view_resort_needed(
+                view, cache[0], dist, SPLAT_SORT_ANGLE_DEG, SPLAT_SORT_POS_FRAC) \
                 or getattr(rec, "_last_owner", None) != id(node)
             if stale:
                 t0 = _t.perf_counter()
                 ordr = None
-                if self._gpu_sorter is not None:          # device-only (M4)
+                if self._gpu_sorter is not None:          # device-only (M4/M6)
+                    params = splat_cull_params(
+                        rec, mvp, M, view, (focal, focal), (vw, vh),
+                        max_radius, min_px=min_px, cam_pos=eye)
                     self._gpu_sorter.sort_into(
                         payload["n"], rec.tex_core, rec.w_core, M, view,
-                        rec.buf_order)
+                        rec.buf_order, params, indirect=rec.buf_cmd)
+                    sorted_recs.append(rec)
                 else:                                     # CPU bucket sorter
-                    ordr = sort_order(sort_depths(payload["center"], M, view))
+                    keep = visible_mask(
+                        payload["center"], payload["alpha"], payload["scale"],
+                        M, view, mvp, (focal, focal), (vw, vh),
+                        alpha_cut=SPLAT_ALPHA_CUT, near=SPLAT_NEAR,
+                        max_radius=max_radius, min_px=min_px,
+                        margin=SPLAT_MARGIN,
+                        pad_px=float(focal) * math.tan(math.radians(SPLAT_SORT_PAD_DEG)))
+                    ordr = sort_order(sort_depths(payload["center"], M, view),
+                                      keep)
                     rec.update_order(ordr)
                     rec._last_order = ordr
-                self._splat_sort[id(node)] = (np.array(mvp, "f4"), ordr)
+                    rec.set_draw_count(kept_count(ordr))
+                    sorted_recs.append(rec)
+                self._splat_sort[id(node)] = (np.array(view, "f8"), ordr)
                 rec._last_owner = id(node)
                 _sort_ms += (_t.perf_counter() - t0) * 1000.0
             else:
@@ -278,7 +389,7 @@ class SplatMixin:
                     rec._last_order = ordr
             t1 = _t.perf_counter()
             rec.draw(view, mvp, M, (vw, vh), (focal, focal), eye,
-                     max_radius=max_radius)
+                     max_radius=max_radius, attr=False)
             _draw_ms += (_t.perf_counter() - t1) * 1000.0
             drawn += 1
         # rolling averages surfaced through --perf (viewport_postfx collects
@@ -287,7 +398,25 @@ class SplatMixin:
         st["splat_sort_ms"] = round(_ema(st.get("splat_sort_ms"), _sort_ms), 2)
         st["splat_draw_ms"] = round(_ema(st.get("splat_draw_ms"), _draw_ms), 2)
         st["splat_drawn"] = drawn
+        st["splat_min_px"] = round(min_px, 2)
+        # F4: adaptive detail steers the gate toward the mode's budget. Survivor
+        # counts live GPU-side now; only the adaptive modes read them back, and
+        # only every SPLAT_KEPT_EVERY sorted paints, so fixed modes never stall.
+        from mindmap.app.viewport_splat_lod import SPLAT_DETAIL_ADAPTIVE
+        if sorted_recs and self.splat_detail_mode in SPLAT_DETAIL_ADAPTIVE:
+            self._splat_kept_tick += 1
+            if self._splat_kept_tick % SPLAT_KEPT_EVERY == 0:
+                kept_total = sum(self._splat_kept_read(r) for r in sorted_recs)
+                st["splat_kept"] = kept_total
+                if self._splat_lod_step(kept_total):
+                    self._splat_sort_invalidate()
         # prune sort caches of nodes that no longer exist
         live = {id(n) for n in self.asset_nodes}
         for k in [k for k in self._splat_sort if k not in live]:
             del self._splat_sort[k]
+
+    @staticmethod
+    def _splat_kept_read(rec) -> int:
+        """Survivor count the last GPU sort wrote into the record's draw
+        command (instanceCount, offset 4)."""
+        return int(np.frombuffer(rec.buf_cmd.read(size=4, offset=4), "u4")[0])

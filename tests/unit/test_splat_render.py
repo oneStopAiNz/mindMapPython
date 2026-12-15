@@ -238,6 +238,42 @@ def test_composite_fades_ao_over_coverage():
     assert ctx.error == "GL_NO_ERROR"
 
 
+def test_streamed_upload_matches_the_oneshot_upload(tmp_path):
+    """M6: a 5M capture is ~850 MB of textures, so the viewport streams it in
+    slices instead of one paint (that single paint froze the UI for ~1.4 s).
+    The slices must land byte-identical to the one-shot upload."""
+    moderngl = pytest.importorskip("moderngl")
+    from mindmap.app.shaders import FRAG_SPLAT, VERT_SPLAT
+    from mindmap.assets.splat import load_payload
+    from mindmap.render.splatgpu import SplatGpu
+
+    try:
+        ctx = moderngl.create_standalone_context()
+    except Exception:
+        pytest.skip("no standalone GL context available")
+    pl = load_payload(_write_ply(tmp_path))
+    prog = ctx.program(vertex_shader=VERT_SPLAT, fragment_shader=FRAG_SPLAT)
+    full = SplatGpu(ctx, prog, pl)
+    assert full.ready and full.progress() == 1.0
+    streamed = SplatGpu(ctx, prog, pl, upload_bytes=0)
+    assert not streamed.ready
+    streamed.draw(np.eye(4, dtype="f4"), np.eye(4, dtype="f4"),
+                  np.eye(4, dtype="f4"), (64, 48), (40.0, 40.0), (0, 0, 8))
+    assert ctx.error == "GL_NO_ERROR"          # a half-uploaded record draws nothing
+    steps = 0
+    while not streamed.upload(256):
+        steps += 1
+        assert steps < 5000, "stream never finished"
+    for a, b in ((full.tex_core, streamed.tex_core),
+                 (full.tex_shape, streamed.tex_shape),
+                 (full.tex_sh, streamed.tex_sh)):
+        assert a.read() == b.read(), "slice upload differs from the one-shot"
+    assert streamed.gpu_bytes == full.gpu_bytes
+    full.release()
+    streamed.release()
+    ctx.release()
+
+
 def test_coverage_format_is_float_backed():
     """The exact mistake, pinned: an integer-typed (u1) coverage texture
     samples as 0, which is indistinguishable from 'no splats' downstream."""

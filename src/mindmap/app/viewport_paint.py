@@ -146,8 +146,10 @@ class PaintMixin:
             return
         self._fog_off_applied = off
         for p in (self.p_lambert, self.p_text, self.p_basic, self.p_ground,
-                  self.p_tex, self.p_splat):
-            p["u_fog_off"].value = off
+                  self.p_tex, self.p_splat,
+                  getattr(self, "p_splat_attr", None)):
+            if p is not None:
+                p["u_fog_off"].value = off
 
     def set_fog(self, enabled: bool) -> bool:
         """Flip the black fog; the paint pass applies the uniforms, then

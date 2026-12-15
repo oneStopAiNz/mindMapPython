@@ -100,3 +100,51 @@ def test_gpu_sort_sort_into_vbo():
     tex.release()
     dst.release()
     ctx.release()
+
+
+def test_gpu_sort_is_deterministic_and_index_ordered_within_bucket():
+    """Deterministic GPU sort (splatsort_passes): the same input gives the same
+    permutation on every run, and splats sharing a depth bucket come out in
+    ascending index order (all-identical centres = one bucket, several groups)."""
+    ctx = _ctx430()
+    from mindmap.render.matrix import look_at
+    from mindmap.render.splatsort_gpu import GpuSplatSorter
+    n = 20_000                                       # 3 groups of 8192
+    centers = np.zeros((n, 3), "f4")
+    model = np.eye(4, dtype="f4")
+    view = look_at(np.array([0.0, 0.0, 10.0]), np.zeros(3))
+    gs = GpuSplatSorter(ctx)
+    one = gs.run_numpy(centers, model, view)
+    assert np.array_equal(one, np.arange(n, dtype="u4"))
+    rng = np.random.default_rng(11)
+    mixed = rng.uniform(-3, 3, (n, 3)).astype("f4")
+    a = gs.run_numpy(mixed, model, view)
+    b = gs.run_numpy(mixed, model, view)
+    assert np.array_equal(a, b), "same input must give the same order"
+    gs.release()
+    ctx.release()
+
+
+def test_gpu_sort_is_exact_depth_order():
+    """Exact radix sort (splatsort_passes): the permutation is in depth order
+    with no quantization, so splats on flat walls/ground never swap on bucket
+    edges. Tolerance is float32 rounding only (not a bucket width)."""
+    ctx = _ctx430()
+    from mindmap.render.matrix import look_at, trs
+    from mindmap.render.splatsort import sort_depths
+    from mindmap.render.splatsort_gpu import GpuSplatSorter
+    rng = np.random.default_rng(21)
+    n = 40_000                                       # 5 groups of 8192
+    centers = np.zeros((n, 3), "f4")
+    centers[:, 0] = rng.uniform(-300, 300, n)
+    centers[:, 2] = rng.uniform(-300, 300, n)
+    centers[:, 1] = rng.normal(0, 0.5, n)
+    model = trs(position=(0.0, 0.0, 0.0), rotation_euler=(0, 0, 0), scale=(1, 1, 1))
+    view = look_at(np.array([300.0, 40.0, 300.0]), np.zeros(3))
+    d = np.maximum(sort_depths(centers, model, view), 0.0)
+    gs = GpuSplatSorter(ctx)
+    gpu = gs.run_numpy(centers, model, view)
+    assert sorted(gpu.tolist()) == list(range(n))
+    assert np.all(np.diff(d[gpu]) <= 1e-3), "not exact far-first depth order"
+    gs.release()
+    ctx.release()

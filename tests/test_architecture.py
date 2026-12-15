@@ -26,7 +26,6 @@ SCOPED_DIRS = ("src", "tests", "scripts")
 # Pre-existing violations: path -> line count recorded when the gate was
 # added. Shrink these by splitting modules, then delete the entry.
 DEBT: dict[str, int] = {
-    "src/mindmap/app/shaders.py": 569,
     "src/mindmap/app/viewport_actions.py": 520,
     "src/mindmap/app/window.py": 560,
     "tests/unit/test_html_export.py": 559,

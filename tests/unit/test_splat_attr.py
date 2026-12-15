@@ -1,0 +1,214 @@
+"""F3 attribute pre-pass tests: the compute prep dispatch's packed draw
+attributes must agree with the numpy oracle (render/splatattr.attr_cpu), and
+the slim VERT_SPLAT_ATTR must rasterise the same picture as the fat VERT_SPLAT
+whose maths it replaces. Plus the F1 KeptRing readback contract.
+
+All GPU gates run only on a GL 4.3 context (the pre-pass is compute); the
+ring's semantics (one-sort-stale survivor count) are pinned against the
+visible_mask oracle from test_splat_cull.py's fixtures.
+"""
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import numpy as np
+import pytest
+
+pytestmark = pytest.mark.gpu
+pytest.importorskip("moderngl")
+
+from mindmap.render.matrix import look_at, perspective, trs
+from mindmap.render.splatsort import CULL_SLOT, visible_mask
+
+EYE = np.array([0.0, 2.0, 9.0])
+VIEW = look_at(EYE, np.array([0.0, 0.0, 0.0]))
+PROJ = perspective(60.0, 16 / 9, 1.0, 100.0)
+MVP = PROJ @ VIEW
+# the pre-pass and the draw MUST agree on focal/viewport (conic scales with
+# focal, the ndc offset with viewport) — same constants everywhere here.
+FOCAL = (300.0, 300.0)
+VPX = (640, 480)
+MODEL = trs(position=(0.3, -0.2, 0.5), rotation_euler=(0.1, 0.4, 0.2),
+            scale=(1.3, 1.1, 0.9))
+MAXR = 120.0
+
+
+def _ctx430():
+    moderngl = pytest.importorskip("moderngl")
+    try:
+        ctx = moderngl.create_standalone_context(require=430)
+    except Exception:
+        pytest.skip("no GL 4.3 compute context available")
+    from mindmap.render.splatsort_gpu import GpuSplatSorter
+    if not GpuSplatSorter.supported(ctx):
+        pytest.skip("driver reports < 4.3")
+    return ctx
+
+
+def _payload(rng, n, with_sh=True):
+    c = rng.uniform(-4, 4, (n, 3)).astype("f4")
+    q = rng.normal(size=(n, 4))
+    q /= np.linalg.norm(q, axis=1, keepdims=True)
+    return {"n": n, "has_sh": bool(with_sh), "center": c, "quat": q.astype("f2"),
+            "scale": np.exp(rng.uniform(-6, -3, (n, 3))).astype("f2"),
+            "color": rng.uniform(-0.5, 1.5, (n, 3)).astype("f2"),
+            "alpha": rng.uniform(0.02, 1.0, n).astype("f4"),
+            "sh": (rng.uniform(-1, 1, (n, 45)).astype("f2") if with_sh
+                   else None)}
+
+
+def _params(rec, ctx, model=MODEL, with_sh=True):
+    """cull+attr bundle exactly as viewport_splats.splat_cull_params builds it."""
+    M = np.asarray(model, "f8")
+    it = np.transpose(np.linalg.inv(M[:3, :3])).astype("f4")
+    attr = rec.ensure_attr()
+    return {"mvp": MVP @ M, "shape_tex": rec.tex_shape, "w_shape": rec.w_shape,
+            "viewport": VPX, "focal": FOCAL, "near": 0.05, "alpha_cut": 0.008,
+            "max_radius": MAXR, "min_px": 0.35, "margin": 2.0,
+            "attr": attr, "w_attr": rec.w_attr,
+            "model": np.asarray(model, "f4"), "model_it": it,
+            "sh_tex": rec.tex_sh, "w_sh": rec.w_sh, "has_sh": with_sh,
+            "cam_pos": tuple(float(v) for v in EYE)}
+
+
+@pytest.fixture()
+def sorted_attr():
+    """One 6k-splat capture sorted with the attr pre-pass; yields the record,
+    sorter, raw attr rows (n,4,4) and the numpy oracle for comparison."""
+    moderngl = pytest.importorskip("moderngl")
+    ctx = _ctx430()
+    from mindmap.app.shaders import FRAG_SPLAT, VERT_SPLAT, VERT_SPLAT_ATTR
+    from mindmap.render.splatgpu import SplatGpu
+    from mindmap.render.splatsort_gpu import GpuSplatSorter
+
+    rng = np.random.default_rng(11)
+    pl = _payload(rng, 6000)
+    prog = ctx.program(vertex_shader=VERT_SPLAT, fragment_shader=FRAG_SPLAT)
+    pa = ctx.program(vertex_shader=VERT_SPLAT_ATTR, fragment_shader=FRAG_SPLAT)
+    pa["u_tex_attr"].value = 0
+    rec = SplatGpu(ctx, prog, pl, prog_attr=pa)
+    gs = GpuSplatSorter(ctx)
+    params = _params(rec, ctx)
+    gs.sort_into(pl["n"], rec.tex_core, rec.w_core, MODEL, VIEW,
+                 rec.buf_order, params)
+    ctx.finish()
+    raw = np.frombuffer(rec.tex_attr.read(), "f4")
+    attrs = raw.reshape(rec.rows_attr, rec.w_attr, 4).reshape(-1, 4)[:
+        pl["n"] * 4].reshape(pl["n"], 4, 4)
+    order = np.frombuffer(rec.buf_order.read(), "u4", count=pl["n"])
+    yield ctx, rec, gs, params, attrs, order, pl
+    rec.release()
+    gs.release()
+    ctx.release()
+
+
+def test_attr_texture_matches_the_numpy_oracle(sorted_attr):
+    from mindmap.render.splatattr import attr_cpu
+
+    ctx, rec, gs, params, attrs, order, pl = sorted_attr
+    assert ctx.error == "GL_NO_ERROR"
+    a_cpu, keep = attr_cpu(pl, MODEL, VIEW, MVP, FOCAL, VPX, EYE,
+                           max_radius=MAXR)
+    kept = int((order != CULL_SLOT).sum())
+    assert 0 < kept == int(keep.sum())          # same survivor set
+    m = kept
+    assert np.all(order[m:] == CULL_SLOT)       # tail is sentinel
+    idx = np.flatnonzero(keep)
+    for k in (0, 1, 3):
+        g = attrs[idx, k].astype("f8")
+        c = a_cpu[idx, k].astype("f8")
+        # conic entries scale like 1/det -> compare with a generous relative
+        # band; positions/colours/fog are the visually meaningful fields.
+        assert np.allclose(g, c, rtol=2e-2, atol=2e-2), (
+            f"attr texel {k}: worst |d| = {np.abs(g - c).max()}")
+    # texel 2: the eigen BASIS direction is ill-conditioned for near-circular
+    # splats (b ~ l1-a ~ 0: an f32/f64 ULP swaps which branch picks the axis).
+    # The quad SHAPE — the two eigen-offset magnitudes — is what the raster
+    # depends on, so compare those per pair.
+    g2 = attrs[idx, 2].astype("f8")
+    c2 = a_cpu[idx, 2].astype("f8")
+    gm = np.stack([np.hypot(g2[:, 0], g2[:, 1]), np.hypot(g2[:, 2], g2[:, 3])], 1)
+    cm = np.stack([np.hypot(c2[:, 0], c2[:, 1]), np.hypot(c2[:, 2], c2[:, 3])], 1)
+    assert np.allclose(gm, cm, rtol=2e-2, atol=2e-2), (
+        f"quad radii differ: worst |d| = {np.abs(gm - cm).max()}")
+
+
+def test_kept_slots_and_sentinels_agree_with_the_pack(sorted_attr):
+    """Texel slot 1 carries (conic a,b,c | alpha): alpha must equal the core
+    texture's alpha channel — the one attr field with an independent source."""
+    ctx, rec, gs, params, attrs, order, pl = sorted_attr
+    head = order[order != CULL_SLOT]
+    alpha_gpu = attrs[head, 1, 3]
+    assert np.allclose(alpha_gpu, pl["alpha"][head], rtol=0, atol=1e-5)
+
+
+def test_attr_render_matches_the_fat_vertex_program(sorted_attr):
+    """The whole point of F3: same pixels, cheaper vertex stage. Both draws
+    hit identical FBOs (single colour + depth attachment, like the RT)."""
+    import moderngl
+    ctx, rec, gs, params, attrs, order, pl = sorted_attr
+    n = pl["n"]
+
+    def render(slim):
+        col = ctx.texture((640, 480), 4)
+        dep = ctx.depth_texture((640, 480))
+        fbo = ctx.framebuffer(color_attachments=[col], depth_attachment=dep)
+        fbo.use()
+        ctx.clear(0.0, 0.0, 0.0, 1.0, depth=1.0)
+        ctx.enable(moderngl.DEPTH_TEST)
+        rec.draw(VIEW, MVP, MODEL, (640, 480), (300.0, 300.0), EYE,
+                 max_radius=MAXR, attr=slim)
+        arr = np.frombuffer(col.read(), np.uint8).reshape(480, 640, 4)
+        fbo.release()
+        col.release()
+        dep.release()
+        return arr
+
+    fat = render(False)
+    rec._attr_valid = True
+    slim = render(True)
+    assert ctx.error == "GL_NO_ERROR"
+    d = np.abs(fat.astype("f8") - slim.astype("f8"))
+    # SH-3 colours blend over 16 texels of half-f data; a handful of boundary
+    # pixels may flip a quantum, the cloud may not change shape.
+    assert float(d.mean()) < 1.5, f"mean |diff| {d.mean()}"
+    assert int((d.max(axis=2) > 16).sum()) < 640 * 480 // 50, \
+        "too many pixels moved between the fat and the slim program"
+
+
+def test_indirect_count_is_the_sort_survivor_count(sorted_attr):
+    """Step 1 contract: the scan pass writes the survivor count into the draw
+    command's instanceCount (GPU-side, no readback), and a static camera
+    reproduces it exactly."""
+    ctx, rec, gs, params, attrs, order, pl = sorted_attr
+    n = pl["n"]
+    m_now = int((order != CULL_SLOT).sum())
+
+    def instance_count():
+        return int(np.frombuffer(rec.buf_cmd.read(), "u4", count=4)[1])
+
+    gs.sort_into(n, rec.tex_core, rec.w_core, MODEL, VIEW, rec.buf_order,
+                 params, indirect=rec.buf_cmd)
+    assert instance_count() == m_now
+    gs.sort_into(n, rec.tex_core, rec.w_core, MODEL, VIEW, rec.buf_order,
+                 params, indirect=rec.buf_cmd)
+    assert instance_count() == m_now, "static camera: counts must be stable"
+
+
+def test_min_px_gate_changes_the_survivor_count(sorted_attr):
+    """F2 sanity at the sorter level: the min_px knob is the prep shader's
+    u_min_px — raising it must shrink the head, verified against the oracle."""
+    ctx, rec, gs, params, attrs, order, pl = sorted_attr
+    from mindmap.render.splatsort import sort_depths, sort_order
+    n = pl["n"]
+    tight = dict(params, min_px=4.0)
+    gs.sort_into(n, rec.tex_core, rec.w_core, MODEL, VIEW, rec.buf_order,
+                 tight)
+    got = np.frombuffer(rec.buf_order.read(), "u4", count=n)
+    m = int((got != CULL_SLOT).sum())
+    expect = visible_mask(pl["center"], pl["alpha"], pl["scale"], MODEL, VIEW,
+                          MVP, FOCAL, VPX, alpha_cut=0.008, near=0.05,
+                          max_radius=MAXR, min_px=4.0, margin=2.0)
+    assert m == int(expect.sum())
+    assert m < int((order != CULL_SLOT).sum()), "tighter gate must drop splats"

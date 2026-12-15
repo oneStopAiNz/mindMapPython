@@ -138,7 +138,7 @@ def gui(scene: str | None = None, screenshot: str | None = None,
     from PySide6.QtWidgets import QApplication
 
     fmt = QSurfaceFormat()
-    fmt.setVersion(3, 3)
+    fmt.setVersion(4, 3)
     fmt.setProfile(QSurfaceFormat.CoreProfile)
     QSurfaceFormat.setDefaultFormat(fmt)
 

@@ -24,9 +24,20 @@ render/splatpack.py, shared verbatim with the HTML exporter:
     in_ord       u32 per-instance draw permutation from render/splatsort
                  (CPU now, SSBO copy in M4). Bound explicitly with divisor=1
                  — moderngl 5.13 silently ignores a "/v" content token.
+
+    F3 adds tex_attr    RGBA32F, 4 texels/splat (render/splatattr.py) — the
+                 per-splat draw attributes written by the compute pre-pass;
+                 when filled (vao_attr + _attr_valid) the record draws with
+                 the slim VERT_SPLAT_ATTR program instead of the fat one.
+    F1/step-1 adds buf_cmd: a DrawArraysIndirect record whose instanceCount
+                 is the survivor count (sorted head; tail is CULL_SLOT anyway),
+                 written by the GPU sort or set_draw_count, drawn with
+                 render_indirect.
 """
 
 from __future__ import annotations
+
+import time
 
 import numpy as np
 
@@ -40,6 +51,8 @@ from mindmap.render.splatpack import (MAX_DIM as _MAX_DIM, TEX_SH as _TEX_SH,
                                       TEX_SHAPE as _TEX_SHAPE, pack_core,
                                       pack_sh, pack_shape,
                                       tile_width as _tile_width)
+from mindmap.render.splatattr import TEX_ATTR
+from mindmap.render.splatsort import draw_command
 
 __all__ = ["SplatGpu", "pack_core", "pack_shape", "pack_sh"]
 
@@ -67,32 +80,67 @@ def _depth_mask(ctx, on: bool):
 _glDepthMask = None
 
 
+def _set(prog, name, raw=None, value=None):
+    """Write a uniform that a shader variant may have optimised away (the splat
+    program's uniform set depends on which features the source enables)."""
+    try:
+        u = prog[name]
+    except KeyError:
+        return
+    if raw is not None:
+        u.write(raw)
+    else:
+        u.value = value
+
+
 class SplatGpu:
     """One decoded payload on the GPU + its instance draw. release() when the
-    owning cache evicts (GpuCache accounting uses .gpu_bytes)."""
+    owning cache evicts (GpuCache accounting uses .gpu_bytes).
 
-    def __init__(self, ctx: moderngl.Context, prog: moderngl.Program, payload):
+    A 5M capture is ~850 MB of textures: uploaded in one go that is a ~1.4 s
+    freeze inside paintGL (measured), so the viewport asks for a slice per
+    frame (``upload_bytes``) and the record reports ``ready`` only once every
+    row landed. With upload_bytes=None the whole payload goes up immediately —
+    the standalone tools and the GPU tests use that path."""
+
+    def __init__(self, ctx: moderngl.Context, prog: moderngl.Program, payload,
+                 upload_bytes=None, prog_attr=None):
         self.ctx, self.prog = ctx, prog
+        self.payload = payload
         self.n = int(payload["n"])
         self.has_sh = bool(payload.get("has_sh"))
-        core = pack_core(payload)
-        shape = pack_shape(payload)
-        sh = pack_sh(payload) if self.has_sh else np.zeros((1, _TEX_SH * 4), "f2")
         self.w_core = _tile_width(max(self.n, 1))
         self.w_shape = _tile_width(max(self.n * _TEX_SHAPE, 1))
         self.w_sh = _tile_width(self.n * _TEX_SH if self.has_sh else _TEX_SH)
-        h_core = (self.n + self.w_core - 1) // self.w_core
-        h_shape = (self.n * _TEX_SHAPE + self.w_shape - 1) // self.w_shape
-        h_sh = ((self.n * _TEX_SH + self.w_sh - 1) // self.w_sh
-                if self.has_sh else 1)
-        self.tex_core = self._tex(core, (self.w_core, h_core), "f4")
-        self.tex_shape = self._tex(shape, (self.w_shape, h_shape), "f2")
-        self.tex_sh = self._tex(sh, (self.w_sh, h_sh), "f2")
-        self.gpu_bytes = core.nbytes + shape.nbytes + sh.nbytes
+        self._rows = ((self.n + self.w_core - 1) // self.w_core,
+                      (self.n * _TEX_SHAPE + self.w_shape - 1) // self.w_shape,
+                      ((self.n * _TEX_SH + self.w_sh - 1) // self.w_sh
+                       if self.has_sh else 1))
+        self._sizes = ((self.w_core, self._rows[0], "f4"),
+                       (self.w_shape, self._rows[1], "f2"),
+                       (self.w_sh, self._rows[2], "f2"))
+        # F3 attribute texture (render/splatattr.py): 4 RGBA32F texels/splat,
+        # allocated only by the GPU-sort path (ensure_attr), but always budgeted
+        # so cache accounting matches the worst case.
+        self.w_attr = _tile_width(max(self.n * TEX_ATTR, TEX_ATTR))
+        self.rows_attr = (self.n * TEX_ATTR + self.w_attr - 1) // self.w_attr
+        # Allocated by the first slice that needs them: three big glTexImage2D
+        # calls in one paint are part of what made the load hitch.
+        self.tex_core = self.tex_shape = self.tex_sh = None
+        self.tex_attr = None
+        self._curs = [0, 0, 0]
+        self.gpu_bytes = self._rows[0] * self.w_core * 16 + \
+            self._rows[1] * self.w_shape * 8 + self._rows[2] * self.w_sh * 8 + \
+            self.rows_attr * self.w_attr * 16
+        self.ready = False
+        self.upload((1 << 62) if upload_bytes is None else upload_bytes)
         corners = ctx.buffer(np.array([-1, -1, 1, -1, -1, 1, 1, 1], "f4").tobytes())
         self._order = np.arange(self.n, dtype="u4") if self.n else \
             np.zeros(1, "u4")
         self.buf_order = ctx.buffer(self._order.tobytes())
+        # DrawArraysIndirect: instanceCount is written by the GPU sort (scan
+        # pass) or by set_draw_count; until the first sort it draws everything.
+        self.buf_cmd = ctx.buffer(draw_command(self.n))
         # moderngl 5.13 ignores a "/v" token in content strings — bind the
         # per-instance order explicitly (divisor=1, integer, unnormalized).
         self.vao = ctx.vertex_array(prog, [(corners, "2f", "in_corner")])
@@ -103,53 +151,143 @@ class SplatGpu:
         p["u_tex_core"].value = 0
         p["u_tex_shape"].value = 1
         p["u_tex_sh"].value = 2
+        # F3: second VAO against the slim attribute program (GPU-sort path
+        # only; the viewport passes prog_attr=None on pre-4.3 drivers).
+        self.prog_attr = prog_attr
+        self.vao_attr = None
+        self._attr_valid = False
+        if prog_attr is not None:
+            self.vao_attr = ctx.vertex_array(
+                prog_attr, [(corners, "2f", "in_corner")])
+            self.vao_attr.bind(prog_attr["in_ord"].location, "i4",
+                               self.buf_order, "1i", 0, 0, 1, False)
+            prog_attr["u_tex_attr"].value = 0
 
-    def _tex(self, flat, size, dtype):
-        w, h = size
-        tex = self.ctx.texture((w, h), 4, dtype=dtype)
-        need = w * h * 4
-        arr = flat.reshape(-1)
-        if arr.size < need:                       # tile rows rounded up
-            arr = np.concatenate([arr, np.zeros(need - arr.size, arr.dtype)])
-        tex.write(arr[:need].tobytes())
+    def _alloc(self, size, dtype):
+        tex = self.ctx.texture(size, 4, dtype=dtype)
         tex.filter = (moderngl.NEAREST, moderngl.NEAREST)
         tex.repeat_x = tex.repeat_y = False
         return tex
+
+    def ensure_attr(self):
+        """F3 attribute texture (4 RGBA32F texels/splat), allocated on the
+        first attribute sort; the caller sets _attr_valid once the compute
+        pre-pass has actually filled it."""
+        if self.tex_attr is None and self.n:
+            self.tex_attr = self._alloc((self.w_attr, self.rows_attr), "f4")
+        return self.tex_attr
+
+    def _sub(self, i0, i1):
+        """Payload view of splats [i0, i1) — the packers need only n + arrays."""
+        pl = self.payload
+        out = dict(pl)
+        out["n"] = i1 - i0
+        for k in ("center", "quat", "scale", "color", "alpha", "sh"):
+            a = pl.get(k)
+            if a is not None and getattr(a, "ndim", 0) >= 1 and len(a) == self.n:
+                out[k] = a[i0:i1]
+        return out
+
+    def upload(self, budget: int, deadline: float | None = None) -> bool:
+        """Pack + write up to `budget` bytes of texture rows (and never past the
+        `deadline` from time.perf_counter); True when the record is complete.
+
+        Packing is the expensive part — a full pack_sh on 5M splats allocates
+        ~1 GB of numpy temporaries — so it happens slice by slice here, which
+        also caps the transient RAM a load needs. Textures are allocated by the
+        first slice that writes them, so no single frame pays the whole
+        ~850 MB glTexImage2D either."""
+        streams = (
+            ("tex_core", 1, 16, pack_core),
+            ("tex_shape", _TEX_SHAPE, 8, pack_shape),
+            ("tex_sh", _TEX_SH, 8, pack_sh),
+        )
+        for t, (attr, tps, bpt, packer) in enumerate(streams):
+            rows = self._rows[t]
+            if self._curs[t] >= rows or budget <= 0:
+                continue
+            if deadline is not None and time.perf_counter() > deadline:
+                break
+            w = self._sizes[t][0]
+            tex = getattr(self, attr)
+            if tex is None:
+                tex = self._alloc((w, rows), self._sizes[t][2])
+                setattr(self, attr, tex)
+            r0 = self._curs[t]
+            dr = max(1, min(rows - r0, int(budget) // (w * bpt)))
+            i0, i1 = (r0 * w) // tps, min(self.n, ((r0 + dr) * w + tps - 1) // tps)
+            if i0 >= i1:
+                self._curs[t] = rows
+                continue
+            flat = packer(self._sub(i0, i1)).reshape(-1, 4)
+            base = r0 * w - i0 * tps          # texels of splat i0 already written
+            need = dr * w
+            out = np.zeros((need, 4), flat.dtype)
+            take = min(need, len(flat) - base)
+            if take > 0:
+                out[:take] = flat[base:base + take]
+            tex.write(out.tobytes(), viewport=(0, r0, w, dr))
+            self._curs[t] = r0 + dr
+            budget -= dr * w * bpt
+        self.ready = all(c >= r for c, r in zip(self._curs, self._rows))
+        return self.ready
+
+    def progress(self) -> float:
+        """Uploaded fraction (0..1), for the status line while a capture loads."""
+        tot = sum(self._rows) or 1
+        return sum(self._curs) / tot
 
     def update_order(self, order: np.ndarray):
         assert order.dtype == "u4" and order.size >= self.n
         self.buf_order.write(np.ascontiguousarray(order[:self.n], "u4").tobytes())
 
+    def set_draw_count(self, k: int):
+        """CPU-sorter path: the instance count of the next draw (the GPU sorter
+        writes the same field itself)."""
+        self.buf_cmd.write(draw_command(min(self.n, int(k))))
+
     def draw(self, view, viewproj, model, viewport_px, focal_px, cam_pos,
-             alpha_cut=0.008, max_radius=512.0):
-        if not self.n:
+             alpha_cut=0.008, max_radius=512.0, attr=False):
+        if not self.n or not self.ready:
             return
-        p = self.prog
-        p["u_model"].write(mb(np.ascontiguousarray(model, "f4")))
-        p["u_view"].write(mb(np.ascontiguousarray(view, "f4")))
-        p["u_viewproj"].write(mb(np.ascontiguousarray(viewproj, "f4")))
-        p["u_viewport"].value = tuple(float(v) for v in viewport_px)
-        p["u_focal"].value = tuple(float(v) for v in focal_px)
-        p["u_cam_pos"].value = tuple(float(v) for v in cam_pos)
-        p["u_w_core"].value = self.w_core
-        p["u_w_shape"].value = self.w_shape
-        p["u_w_sh"].value = self.w_sh
-        p["u_has_sh"].value = 1 if self.has_sh else 0
-        p["u_alpha_cut"].value = float(alpha_cut)
-        p["u_max_radius"].value = float(max_radius)
-        self.tex_core.use(0)
-        self.tex_shape.use(1)
-        self.tex_sh.use(2)
+        slim = (attr and self.vao_attr is not None and
+                self.tex_attr is not None and self._attr_valid)
+        p = self.prog_attr if slim else self.prog
+        M = np.ascontiguousarray(model, "f4")
+        V = np.ascontiguousarray(view, "f4")
+        _set(p, "u_model", mb(M))
+        _set(p, "u_view", mb(V))
+        _set(p, "u_viewproj", mb(np.ascontiguousarray(viewproj, "f4")))
+        _set(p, "u_viewport", value=tuple(float(v) for v in viewport_px))
+        _set(p, "u_focal", value=tuple(float(v) for v in focal_px))
+        _set(p, "u_cam_pos", value=tuple(float(v) for v in cam_pos))
+        _set(p, "u_w_core", value=self.w_core)
+        _set(p, "u_w_shape", value=self.w_shape)
+        _set(p, "u_w_sh", value=self.w_sh)
+        _set(p, "u_w_attr", value=self.w_attr)
+        _set(p, "u_has_sh", value=1 if self.has_sh else 0)
+        _set(p, "u_alpha_cut", value=float(alpha_cut))
+        _set(p, "u_max_radius", value=float(max_radius))
+        if slim:
+            self.tex_attr.use(0)
+        else:
+            self.tex_core.use(0)
+            self.tex_shape.use(1)
+            self.tex_sh.use(2)
         self.ctx.blend_func = (moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA)
         self.ctx.enable(moderngl.BLEND)
         _depth_mask(self.ctx, False)      # transparent pass: no depth write
-        self.vao.render(moderngl.TRIANGLE_STRIP, instances=self.n)
+        (self.vao_attr if slim else self.vao).render_indirect(
+            self.buf_cmd, moderngl.TRIANGLE_STRIP, 1)
         _depth_mask(self.ctx, True)
         self.ctx.disable(moderngl.BLEND)
 
     def release(self):
-        for obj in (self.tex_core, self.tex_shape, self.tex_sh,
-                    self.buf_order, self._corners, self.vao):
+        for obj in (self.tex_core, self.tex_shape, self.tex_sh, self.tex_attr,
+                    self.buf_order, self.buf_cmd, self._corners, self.vao,
+                    self.vao_attr):
+            if obj is None:                   # a slice never reached this stream
+                continue
             try:
                 obj.release()
             except Exception:

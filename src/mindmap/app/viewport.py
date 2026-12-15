@@ -42,7 +42,8 @@ from mindmap.app.shaders import (FRAG_BASIC, FRAG_GLITCH, FRAG_GROUND,
                                  FRAG_LAMBERT, FRAG_MASK, FRAG_SEL_OUTLINE,
                                  FRAG_SPLAT, FRAG_TEXT, FRAG_TEX, VERT_BASIC,
                                  VERT_GLITCH, VERT_GROUND, VERT_LAMBERT,
-                                 VERT_MASK, VERT_SPLAT, VERT_TEX)
+                                 VERT_MASK, VERT_SPLAT, VERT_SPLAT_ATTR,
+                                 VERT_TEX)
 from mindmap.app.history import HistoryMixin
 from mindmap.app.viewport_actions import ActionsMixin
 from mindmap.app.viewport_assets import AssetMixin
@@ -51,6 +52,7 @@ from mindmap.app.viewport_paint import PaintMixin
 from mindmap.app.viewport_pick import PickMixin
 from mindmap.app.viewport_postfx import PostFxMixin
 from mindmap.app.viewport_relayout import RelayoutMixin
+from mindmap.app.viewport_splat_lod import SplatLodMixin
 from mindmap.app.viewport_splats import SplatMixin
 from mindmap.assets.gpu_cache import GpuCache
 from mindmap.entities import TopicEntity
@@ -74,8 +76,9 @@ __all__ = [
 ]
 
 
-class Viewport(SplatMixin, AssetMixin, PostFxMixin, PaintMixin, OutlineMixin,
-               PickMixin, RelayoutMixin, ActionsMixin, HistoryMixin, QOpenGLWidget):
+class Viewport(SplatLodMixin, SplatMixin, AssetMixin, PostFxMixin, PaintMixin,
+               OutlineMixin, PickMixin, RelayoutMixin, ActionsMixin,
+               HistoryMixin, QOpenGLWidget):
     # Every selection flip (pick click, outliner row, undo restore) funnels
     # through _set_selection, which emits this — app/outliner.py syncs on it.
     selection_changed = Signal()
@@ -146,7 +149,7 @@ class Viewport(SplatMixin, AssetMixin, PostFxMixin, PaintMixin, OutlineMixin,
         self._splat_files = {}
         self._splat_queue = []
         self._splat_decoders = {}
-        self._splat_sort = {}         # id(node) -> (mvp snapshot, order u4)
+        self._splat_sort = {}         # id(node) -> (mvp f4, order u4|None, ring)
         self._gpu_sorter = None       # GpuSplatSorter once GL context exists
         self._splat_gpu = GpuCache(4 * 1024 ** 3, self._splat_alloc, self._splat_free)
         self._frame_no = 0
@@ -229,7 +232,20 @@ class Viewport(SplatMixin, AssetMixin, PostFxMixin, PaintMixin, OutlineMixin,
         self.p_splat = self.ctx.program(vertex_shader=VERT_SPLAT,
                                         fragment_shader=FRAG_SPLAT)
         self._gpu_sorter = None
+        self.p_splat_attr = None
         self._splat_init_gl()          # GL 4.3 probe for the compute sorter
+        # F3: the slim attribute program only where the compute pre-pass can
+        # fill its texture; compile failure degrades to the fat program.
+        if self._gpu_sorter is not None:
+            try:
+                self.p_splat_attr = self.ctx.program(
+                    vertex_shader=VERT_SPLAT_ATTR,
+                    fragment_shader=FRAG_SPLAT)
+                self.p_splat_attr["u_tex_attr"].value = 0
+                self.p_splat_attr["u_fog_off"].value = \
+                    0.0 if self.fog_enabled else 1.0
+            except Exception:                      # noqa: BLE001 — optional
+                self.p_splat_attr = None
         v, n = _cube_geometry()
         self._geo["cube_vbo"] = self.ctx.buffer(v.tobytes())
         self._geo["cube_nbo"] = self.ctx.buffer(n.tobytes())

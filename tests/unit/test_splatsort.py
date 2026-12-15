@@ -5,7 +5,8 @@ compute radix sorter must reproduce index-for-index."""
 import numpy as np
 import pytest
 
-from mindmap.render.splatsort import resort_needed, sort_depths, sort_order
+from mindmap.render.splatsort import (resort_needed, sort_depths, sort_order,
+                                      view_resort_needed)
 
 I4 = np.eye(4, dtype="f4")
 
@@ -73,3 +74,20 @@ def test_resort_gate():
     tiny = I4.copy()
     tiny[0, 0] += 1e-9
     assert resort_needed(tiny, I4) is False       # noise doesn't thrash
+
+
+def test_view_gate_has_hysteresis():
+    """Step 1: small orbit steps reuse the sort; big turns or moves re-sort."""
+    from mindmap.render.matrix import look_at
+    eye = np.array([0.0, 0.0, 10.0])
+    base = look_at(eye, np.zeros(3))
+    assert view_resort_needed(base, None, 10.0) is True
+    assert view_resort_needed(base, base, 10.0) is False
+    small = look_at(eye, np.array([0.1, 0.0, 0.0]))       # ~0.57 deg turn
+    assert view_resort_needed(small, base, 10.0, angle_deg=1.0) is False
+    big = look_at(eye, np.array([1.0, 0.0, 0.0]))         # ~5.7 deg turn
+    assert view_resort_needed(big, base, 10.0, angle_deg=1.0) is True
+    slide = np.array([0.5, 0.0, 0.0])                    # same heading, 5% of 10
+    moved = look_at(eye + slide, slide + np.array([0.0, 0.0, -10.0]))
+    assert view_resort_needed(moved, base, 10.0, pos_frac=0.01) is True
+    assert view_resort_needed(moved, base, 100.0, pos_frac=0.01) is False

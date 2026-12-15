@@ -176,3 +176,92 @@ def test_undo_restore_requeues_pending_splat(vp, tmp_path):
     assert f in vp._splat_queue or f in vp._splat_decoders
     assert _pump_ready(vp, restored)
     assert restored.get("message", "") != "late title"   # edit was undone
+
+
+# ------------------------------------------------- View ▸ Splat detail (F2/F4)
+def test_splat_detail_modes_set_gate_and_invalidate(vp):
+    from mindmap.app.viewport_splat_lod import SPLAT_DETAIL_LEVELS
+    from mindmap.app.viewport_splats import SPLAT_MIN_PX
+    assert vp.splat_detail_mode == "full"
+    assert vp.splat_min_px == SPLAT_MIN_PX        # shipped look by default
+    vp._splat_sort[1] = (None, None, None)
+    for mode, px in SPLAT_DETAIL_LEVELS.items():
+        assert vp.set_splat_detail(mode) == mode
+        assert vp.splat_min_px == px
+        assert vp._splat_sort[1][0] is None       # re-sort requested...
+        assert len(vp._splat_sort) == 1           # ...without dropping rings
+    assert vp.set_splat_detail("bogus") == "full"
+    assert vp.splat_min_px == SPLAT_MIN_PX
+    # adaptive modes start from the shipped gate and steer from there
+    vp.set_splat_detail("adaptive120")
+    assert vp.splat_detail_mode == "adaptive120"
+    assert vp.splat_min_px == SPLAT_MIN_PX
+
+
+def test_adaptive_lod_step_finds_the_budget(vp):
+    from mindmap.app.viewport_splats import SPLAT_MIN_PX
+    vp.set_splat_detail("adaptive120")            # budget 1.1M
+    moved = False
+    for _ in range(40):                           # way over budget
+        moved = vp._splat_lod_step(4_000_000) or moved
+    assert moved and vp.splat_min_px > SPLAT_MIN_PX
+    px_hi = vp.splat_min_px
+    vp._splat_lod = None
+    for _ in range(120):                          # way under -> back down
+        vp._splat_lod_step(50_000)
+    assert vp.splat_min_px <= px_hi
+    assert vp.splat_min_px >= SPLAT_MIN_PX        # never below full detail
+    # deadband: counts within +-25% of the budget must not move the gate —
+    # the old every-frame chase was the adaptive burst-lag regression.
+    vp.set_splat_detail("adaptive120")
+    vp._splat_lod = 1_100_000
+    before = vp.splat_min_px
+    for _ in range(40):
+        assert not vp._splat_lod_step(1_200_000)
+    assert vp.splat_min_px == before
+    # cooldown: one step blocks further steps for the following frames
+    vp.set_splat_detail("adaptive120")
+    vp._splat_lod = 4_000_000
+    assert vp._splat_lod_step(9_000_000)
+    assert vp._splat_lod_wait > 0
+    from mindmap.app.viewport_splat_lod import SPLAT_LOD_COOLDOWN
+    assert not any(vp._splat_lod_step(9_000_000)
+                   for _ in range(SPLAT_LOD_COOLDOWN - 1))
+    # fixed modes: the step is inert
+    vp.set_splat_detail("fast")
+    before = vp.splat_min_px
+    for _ in range(10):
+        assert not vp._splat_lod_step(9_000_000)
+    assert vp.splat_min_px == before
+
+
+def test_detail_switch_drops_sort_snapshots(vp):
+    """A gate change invalidates each node's sort snapshot so the next paint
+    re-sorts. The draw count lives GPU-side and is not touched, so no frame
+    falls back to the full payload."""
+    vp._splat_sort[42] = (object(), object())
+    vp.set_splat_detail("fast")
+    assert vp._splat_sort[42] == (None, None)
+    vp._splat_sort.clear()
+
+
+def test_splat_detail_menu_contract(qapp):
+    """View ▸ Splat detail: exclusive radio group, one ticked, click drives
+    the viewport and Qt keeps the tick on the clicked entry."""
+    from mindmap.app.window import MainWindow
+    win = MainWindow(boot_scene=False)
+    try:
+        acts = win.menu_actions.get("splat_detail")
+        assert acts and set(acts) == {"full", "balanced", "fast",
+                                      "adaptive60", "adaptive120"}
+        assert sum(a.isChecked() for a in acts.values()) == 1
+        acts["fast"].trigger()
+        assert win.viewport.splat_detail_mode == "fast"
+        assert win.viewport.splat_min_px == 2.0
+        assert sum(a.isChecked() for a in acts.values()) == 1
+        assert acts["fast"].isChecked()
+        acts["adaptive60"].trigger()
+        assert win.viewport.splat_detail_mode == "adaptive60"
+        assert acts["adaptive60"].isChecked()
+    finally:
+        win.close()

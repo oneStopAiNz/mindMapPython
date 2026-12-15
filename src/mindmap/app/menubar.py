@@ -16,7 +16,7 @@ Conventions:
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import QMessageBox
 
 MOUSE_ROWS = (
@@ -194,6 +194,24 @@ def install_menus(window) -> dict:
                             checked=vp.sao_enabled)
     toggles["fog"] = add(m, "Black &Fog", window.act_fog, checkable=True,
                          shortcut="Ctrl+B", checked=vp.fog_enabled)
+    # Splat raster cost dial (F2/F4): fixed sub-pixel gates + adaptive modes
+    # that steer the gate toward a drawn-splat budget. An exclusive
+    # QActionGroup keeps the ticks honest on click, so no window-side sync.
+    from mindmap.app.viewport_splat_lod import SPLAT_DETAIL_ITEMS
+    m.addSeparator()
+    det = m.addMenu("Splat &Detail")
+    group = QActionGroup(window)
+    detail = {}
+    for mode, label in SPLAT_DETAIL_ITEMS:
+        act = add(det, label,
+                  lambda _=False, mm=mode: (
+                      vp.set_splat_detail(mm),
+                      window.set_status(f"splat detail: {mm} "
+                                        f"(gate {vp.splat_min_px:.2f} px)")),
+                  checkable=True, checked=vp.splat_detail_mode == mode)
+        group.addAction(act)
+        detail[mode] = act
+    toggles["splat_detail"] = detail
     add(m, "Image &Gallery…", window.act_gallery, shortcut="Ctrl+Shift+G")
     # Scene outliner: the dock's own toggle-view action keeps its checkmark in
     # sync whichever way visibility changed (menu, OUTLINER button, window X).
