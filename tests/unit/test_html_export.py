@@ -1,4 +1,5 @@
-"""HTML viewer export tests — payload shape, sub-scene walk, GLB baking, CLI.
+"""HTML viewer export tests — payload shape, sub-scene walk, GLB + splat
+baking, CLI.
 
 All headless: no Qt, no GL context. The viewer JS itself is exercised
 manually in the browser (WebGL2), so these tests pin the DATA contract the
@@ -11,6 +12,7 @@ from __future__ import annotations
 import base64
 import gzip
 import json
+import struct
 from pathlib import Path
 
 import numpy as np
@@ -246,6 +248,196 @@ def test_assets_bake_textures_and_dedupe(tmp_path, monkeypatch):
 
 def ref_off(ref: dict) -> int:
     return ref["o"]
+
+
+# ------------------------------------------------------------- splat data
+def _write_tiny_ply(path: Path):
+    """Minimal INRIA-layout 3DGS ply: 4 splats, SH degree 3 (45 f_rest),
+    centers spanning a 10x20x30 box so the origin-normalization + seating
+    arithmetic is checkable by hand."""
+    props = (["x", "y", "z"] + [f"f_dc_{i}" for i in range(3)]
+             + [f"f_rest_{i}" for i in range(45)] + ["opacity"]
+             + ["scale_0", "scale_1", "scale_2"]
+             + ["rot_0", "rot_1", "rot_2", "rot_3"])
+    centers = [(0, 0, 0), (10, 0, 0), (0, 20, 0), (0, 0, -30)]
+    hdr = ("ply\nformat binary_little_endian 1.0\nelement vertex 4\n"
+           + "".join(f"property float {p}\n" for p in props)
+           + "end_header\n")
+    with open(path, "wb") as fh:
+        fh.write(hdr.encode("ascii"))
+        for (x, y, z) in centers:
+            row = ([x, y, z, 0.0, 0.2, -0.1]
+                   + [0.01 * i for i in range(45)]
+                   + [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0])
+            fh.write(struct.pack("<" + "f" * len(row), *row))
+    return path
+
+
+def _write_tiny_splat32(path: Path):
+    """antimatter15 v2: 32 B records pos|scale|rgba|rot (3 splats)."""
+    with open(path, "wb") as fh:
+        for i in range(3):
+            fh.write(struct.pack("<3f3f4s4s", i * 10.0, 0.0, 0.0,
+                                 1.0, 1.0, 1.0,
+                                 bytes([200, 100, 50, 255]),
+                                 bytes([255, 128, 128, 128])))
+    return path
+
+
+def _write_tiny_splat16(path: Path):
+    """Legacy 16 B records (odd count so the 32 B sniff cannot match)."""
+    with open(path, "wb") as fh:
+        for i in range(3):
+            fh.write(struct.pack("<3f4s", i * 5.0, 10.0, 0.0,
+                                 bytes([10, 200, 30, 255])))
+    return path
+
+
+def _splat_scene(tmp: Path, entries) -> Path:
+    doc = encode_scene({
+        "camera": {"position": [0, 200, -400], "rotation": [0, 0, 0]},
+        "target": [0, 0, 0], "topics": [], "links": [], "fillers": [],
+        "assets": entries,
+    })
+    path = tmp / "root.json"
+    path.write_text(json.dumps(doc, indent=4), encoding="utf-8")
+    return path
+
+
+def test_splat_payload_bakes_exact_gpu_bytes(tmp_path, monkeypatch):
+    """The export bin must carry the SAME packed texel streams the app's
+    SplatGpu uploads (render/splatpack.py), so the viewer uploads verbatim."""
+    from mindmap.assets.splat import load_payload as load_splat
+    from mindmap.render.splatpack import pack_core, pack_shape, pack_sh
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MINDMAP_IMAGES_DIR", str(tmp_path / "noimg"))
+    ply = _write_tiny_ply(tmp_path / "cap.ply")
+    n = 4
+    entries = [{"file": str(ply).replace("\\", "/"), "kind": "splat",
+                "name": "Cap",
+                "transform": {"position": [0, 0, 0], "rotation": [0, 0, 0],
+                              "scale": [1, 1, 1]}}]
+    root = _splat_scene(tmp_path, entries)
+    out = tmp_path / "root.html"
+    logs = []
+    report = export_scene_html(out, root, log=logs.append)
+    assert not any("skipped splat" in m for m in logs)
+    assert report["splats"] == 1 and report["assets"] == 1
+    assert "1 splat(s)" in stats_report(report)
+
+    meta, raw = read_meta(out)
+    pl = load_splat(ply)
+    payload = meta["payloads"][pl["sha"]]
+    assert payload["kind"] == "splat" and payload["n"] == n
+    assert payload["hasSh"] is True and payload["fmt"] == "ply"
+    assert payload["wCore"] == 2048 and payload["wShape"] == 2048
+    for ref in (payload["core"], payload["shape"], payload["sh"]):
+        assert ref["o"] % 4 == 0 and ref["o"] + ref["n"] <= len(raw)
+    assert payload["core"]["n"] == n * 16 and payload["core"]["t"] == "f32"
+    assert payload["shape"]["n"] == n * 24 and payload["shape"]["t"] == "f16"
+    assert payload["sh"]["n"] == n * 128 and payload["sh"]["t"] == "f16"
+    got_core = np.frombuffer(raw[payload["core"]["o"]:
+                                 payload["core"]["o"] + payload["core"]["n"]],
+                             "<f4")
+    want_core = pack_core(pl).reshape(-1)
+    assert np.array_equal(got_core, want_core)
+    got_shape = np.frombuffer(raw[payload["shape"]["o"]:
+                                  payload["shape"]["o"] + payload["shape"]["n"]],
+                              "<f2")
+    assert np.array_equal(got_shape.view("int16"),
+                          pack_shape(pl).reshape(-1).view("int16"))
+    got_sh = np.frombuffer(raw[payload["sh"]["o"]:
+                               payload["sh"]["o"] + payload["sh"]["n"]], "<f2")
+    assert np.array_equal(got_sh.view("int16"),
+                          pack_sh(pl).reshape(-1).view("int16"))
+
+
+def test_splat_nodes_seat_aabb_dedupe_and_kinds(tmp_path, monkeypatch):
+    """Splat nodes heal/seat exactly like the viewport: bbox-centred payload,
+    world AABB under trs, two nodes sharing one capture dedupe to one
+    payload, hidden nodes drop out, per-format kind/approxShape flags."""
+    from mindmap.assets.splat import load_payload as load_splat
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MINDMAP_IMAGES_DIR", str(tmp_path / "noimg"))
+    ply = _write_tiny_ply(tmp_path / "cap.ply")
+    s32 = _write_tiny_splat32(tmp_path / "cap.splat")
+    s16 = _write_tiny_splat16(tmp_path / "old.splat")
+    entries = [
+        {"file": str(ply).replace("\\", "/"), "kind": "splat", "name": "A",
+         "transform": {"position": [0, 0, 0], "rotation": [0, 0, 0],
+                       "scale": [1, 1, 1]}},
+        {"file": str(ply).replace("\\", "/"), "kind": "splat", "name": "A2",
+         "transform": {"position": [300, 0, 0], "rotation": [0, 0, 0],
+                       "scale": [2, 2, 2]}},
+        {"file": str(s32).replace("\\", "/"), "kind": "splat", "name": "S32",
+         "transform": {"position": [0, 0, 0], "rotation": [0, 0, 0],
+                       "scale": [1, 1, 1]}},
+        {"file": str(s16).replace("\\", "/"), "kind": "splat", "name": "S16",
+         "transform": {"position": [0, 0, 0], "rotation": [0, 0, 0],
+                       "scale": [1, 1, 1]}},
+        {"file": str(ply).replace("\\", "/"), "kind": "splat", "name": "Hid",
+         "visible": False,
+         "transform": {"position": [0, 0, 0], "rotation": [0, 0, 0],
+                       "scale": [1, 1, 1]}},
+    ]
+    root = _splat_scene(tmp_path, entries)
+    out = tmp_path / "root.html"
+    report = export_scene_html(out, root)
+    meta, _ = read_meta(out)
+    scene = meta["scenes"]["root.json"]
+    assert report["assets"] == 4 and report["splats"] == 4   # Hid dropped
+    by = {a["name"]: a for a in scene["assets"]}
+    a, a2 = by["A"], by["A2"]
+    assert a["sha"] == a2["sha"]                    # capture dedupe
+    assert a["kind"] == "splat" and a["cullable"] is True
+    pl = load_splat(ply)
+    # decoder bakes Rx(-90): (x,y,z)->(x,z,-y), then origin-normalizes, so the
+    # normalized bbox is x[-5,5] y[-15,15] z[-10,10] and seat_min_y = -15
+    assert a["effPos"] == pytest.approx([0, 15, 0], abs=1e-3)
+    assert a["center"] == pytest.approx([0, 15, 0], abs=1e-3)
+    assert a["half"] == pytest.approx([5, 15, 10], abs=1e-3)
+    assert float(pl["seat_min_y"]) == pytest.approx(-15.0, abs=0.05)
+    assert a2["effPos"] == pytest.approx([300, 30, 0], abs=1e-2)
+    assert a2["half"] == pytest.approx([10, 30, 20], abs=1e-2)
+    # payload-side facts
+    pa = meta["payloads"][a["sha"]]
+    assert pa["hasSh"] is True and pa["approxShape"] is False
+    p32 = meta["payloads"][by["S32"]["sha"]]
+    assert p32["fmt"] == "splat32" and p32["hasSh"] is False
+    assert "sh" not in p32 and p32["n"] == 3
+    p16 = meta["payloads"][by["S16"]["sha"]]
+    assert p16["fmt"] == "splat16" and p16["approxShape"] is True
+    assert p16["n"] == 3 and "sh" not in p16
+
+
+def test_js_viewer_has_splat_pipeline():
+    """Static contract: mm-splat.js ships, is concatenated, and the GLSL/JS
+    ports carry the app's exact splat numbers."""
+    from mindmap.htmlexport.pack import JS_ORDER, STATIC
+
+    assert "mm-splat.js" in JS_ORDER
+    assert JS_ORDER.index("mm-splat.js") < JS_ORDER.index("mm-scene.js")
+    for name in JS_ORDER:
+        assert (STATIC / name).exists(), name
+    sp = (STATIC / "mm-splat.js").read_text(encoding="utf-8")
+    for token in ("bucketOrder", "RGBA32F", "HALF_FLOAT", "0.008",
+                  "65535.0 / hi", "type: g.INT"):   # ANGLE signedness pin
+        assert token in sp, f"mm-splat.js lost {token!r}"
+    sc = (STATIC / "mm-scene.js").read_text(encoding="utf-8")
+    for token in ("_paintSplats", "0.125 * hpx", "COLOR_ATTACHMENT1",
+                  "SplatPayload", "ONE_MINUS_SRC_ALPHA"):
+        assert token in sc, f"mm-scene.js lost {token!r}"
+    sh = (STATIC / "mm-shaders.js").read_text(encoding="utf-8")
+    for token in ("u_alpha_cut", "u_max_radius", "0.4886025111690151",
+                  "2.6 * sqrt", "texelFetch", "fragCov", "uCov",
+                  "mix(texture(uMask, vUv).rgb, vec3(1.0), cov)"):
+        assert token in sh, f"shader port lost {token!r}"
+    gl = (STATIC / "mm-gl.js").read_text(encoding="utf-8")
+    for token in ("R8", "COLOR_ATTACHMENT1", "vertexAttribDivisor",
+                  "vertexAttribIPointer", "drawArraysInstanced"):
+        assert token in gl, f"mm-gl.js lost {token!r}"
 
 
 # -------------------------------------------------------- gallery attachments

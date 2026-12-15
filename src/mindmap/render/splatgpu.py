@@ -6,7 +6,8 @@ both scripts/diag_splat_standalone.py (now) and app/viewport_splats.SplatMixin
 
 Texture layout (2D-tiled RGBA, texelFetch — random access without SSBO, the
 same trick the WebGL splat viewers use, which is why the shaders stay
-#version 330):
+#version 330) — the packers and tile-width rules now live in
+render/splatpack.py, shared verbatim with the HTML exporter:
 
     u_tex_core   RGBA32F, 1 texel/splat : (center.xyz, alpha)   — f32 centers
                                           keep precision for big captures
@@ -33,47 +34,14 @@ import moderngl
 
 from mindmap.render.matrix import mb
 
-_MAX_DIM = 16000          # stay under GL_MAX_TEXTURE_SIZE=16384 comfortably
-_TEX_SHAPE = 3
-_TEX_SH = 16
+# texture layout + packers live in render/splatpack.py so the Qt/GL-free HTML
+# exporter can bake identical bytes; re-exported here for existing imports.
+from mindmap.render.splatpack import (MAX_DIM as _MAX_DIM, TEX_SH as _TEX_SH,
+                                      TEX_SHAPE as _TEX_SHAPE, pack_core,
+                                      pack_sh, pack_shape,
+                                      tile_width as _tile_width)
 
-
-def _tile_width(texels: int) -> int:
-    w = 2048
-    while (texels + w - 1) // w > _MAX_DIM:
-        w *= 2
-    return w
-
-
-def pack_core(payload) -> np.ndarray:
-    """(n,4) f4 — center.xyz|alpha."""
-    n = int(payload["n"])
-    out = np.empty((n, 4), "f4")
-    out[:, :3] = payload["center"]
-    out[:, 3] = payload["alpha"].astype("f4")
-    return out
-
-
-def pack_shape(payload) -> np.ndarray:
-    """(n,12) f2 — quat(4) | scale.xyz+pad | rgb+pad."""
-    n = int(payload["n"])
-    out = np.zeros((n, 12), "f2")
-    out[:, 0:4] = payload["quat"]
-    out[:, 4:7] = payload["scale"]
-    out[:, 8:11] = np.clip(payload["color"], -6.0, 6.0)
-    return out
-
-
-def pack_sh(payload) -> np.ndarray:
-    """(n,64) f2 — fifteen coefficient vec3s at texel slots 1..15, interleaved
-    from the ply's channel-major f_rest; zeros when the file has no SH."""
-    n = int(payload["n"])
-    shp = np.zeros((n, _TEX_SH, 4), "f2")
-    sh = payload["sh"]
-    if sh is not None:
-        # f_rest channel-major (15R|15G|15B) -> per-coefficient vec3 (RGB)
-        shp[:, 1:16, :3] = np.asarray(sh, "f2").reshape(n, 3, 15).transpose(0, 2, 1)
-    return shp.reshape(n, _TEX_SH * 4)
+__all__ = ["SplatGpu", "pack_core", "pack_shape", "pack_sh"]
 
 
 def _depth_mask(ctx, on: bool):

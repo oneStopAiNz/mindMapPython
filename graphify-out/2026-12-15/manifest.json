@@ -772,9 +772,9 @@
     "semantic_hash": ""
   },
   "Functions.md": {
-    "mtime": 1797252036.729862,
-    "seen": 1797252045.5535522,
-    "ast_hash": "88fa681b85d884135e6000b4e9cbfce0",
+    "mtime": 1797258203.2099054,
+    "seen": 1797258249.0293899,
+    "ast_hash": "d3464176d31525560f9392a6f1da76a2",
     "semantic_hash": ""
   },
   "src/mindmap/app/subscene.py": {
@@ -1228,15 +1228,27 @@
     "semantic_hash": ""
   },
   "src/mindmap/app/fullscreen.py": {
-    "mtime": 1797251907.7188225,
-    "seen": 1797252045.552553,
-    "ast_hash": "7406c92908d256148ec5655561c98889",
+    "mtime": 1797258131.896942,
+    "seen": 1797258249.0293899,
+    "ast_hash": "3db2f5a0c0866b8ff35b96da7de23b11",
     "semantic_hash": ""
   },
   "tests/unit/test_fullscreen.py": {
-    "mtime": 1797251922.7807994,
-    "seen": 1797252045.552553,
-    "ast_hash": "30159eb6a771fa1820ba6f2673ece214",
+    "mtime": 1797258148.5884988,
+    "seen": 1797258249.0293899,
+    "ast_hash": "a84a05d1f36d8cee7156210074ec0804",
+    "semantic_hash": ""
+  },
+  "splat_scene.json": {
+    "mtime": 1797277202.5264366,
+    "seen": 1797290653.6988046,
+    "ast_hash": "354c2576d1c2fd52358b1d35b6526d75",
+    "semantic_hash": ""
+  },
+  "splat_scene.html": {
+    "mtime": 1797277215.3665721,
+    "seen": 1797290653.6988046,
+    "ast_hash": "43ac21fc2f8940ea3eb152cacd0e12aa",
     "semantic_hash": ""
   }
 }

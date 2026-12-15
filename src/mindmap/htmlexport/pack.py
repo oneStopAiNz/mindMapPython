@@ -22,7 +22,8 @@ from pathlib import Path
 
 STATIC = Path(__file__).resolve().parent / "static"
 JS_ORDER = ("mm-math.js", "mm-shaders.js", "mm-gl.js", "mm-payload.js",
-            "mm-camera.js", "mm-pick.js", "mm-scene.js", "mm-viewer.js")
+            "mm-camera.js", "mm-pick.js", "mm-splat.js", "mm-scene.js",
+            "mm-viewer.js")
 _CHUNK = 3 * 1024 * 1024          # base64-safe chunk (multiple of 3)
 
 
@@ -89,7 +90,8 @@ def _html_head(title: str, css: str, js: str) -> str:
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
         f"<title>MindMap viewer — {esc}</title>\n"
         "<!-- Self-sustainable MindMap export: scenes, sub-scenes, GLB geometry,\n"
-        "     textures and colours are embedded; nothing is fetched from a network.\n"
+        "     textures, Gaussian splat captures and colours are embedded; nothing\n"
+        "     is fetched from a network.\n"
         "     Read & navigate only: o = sub-scene, f = focus, mouse camera, "
         "Alt+Left/Home/Right. -->\n"
         f"<style>\n{css}\n</style>\n</head>\n<body>\n"
@@ -106,6 +108,7 @@ def _html_head(title: str, css: str, js: str) -> str:
         '<b>f</b> focus selection · <b>o</b> open sub-scene · '
         '<b>i</b> attached images<br>'
         '<b>Esc/Backspace</b> back to the parent scene · Alt+←/→/Home history<br>'
+        '3D models and Gaussian splats render exactly as in the app<br>'
         'press H to hide this panel</div>'
         '<div id="mm-boot"><div id="mm-bootmsg">Decoding embedded scene…'
         '</div></div>\n'

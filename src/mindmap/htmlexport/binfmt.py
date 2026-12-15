@@ -55,6 +55,11 @@ class BinBuilder:
     def add_indices(self, arr) -> dict:
         return self.add_array(np.asarray(arr, "u4"), "u32")
 
+    def add_halfs(self, arr) -> dict:
+        """Raw IEEE-754 half-float bytes (splat shape/SH textures — the viewer
+        wraps them in a Uint16Array and uploads straight as HALF_FLOAT)."""
+        return self.add_array(np.asarray(arr, "f2").reshape(-1), "f16")
+
     def add_png(self, png: bytes) -> tuple:
         """Append encoded image bytes; returns (ref, content-sha) — the sha
         lets callers dedupe identical textures across payloads."""

@@ -561,8 +561,9 @@ show them too.
 
 Packs the **current scene graph into ONE self-sustaining `.html`** — no
 network, no side files, no libraries: the viewer JS, CSS, GLSL, every scene,
-sub-scene, GLB model and texture is embedded. It is a read & navigate format
-only: **no edit features** (no gizmo, popups, undo, header buttons).
+sub-scene, GLB model, Gaussian splat capture and texture is embedded. It is a
+read & navigate format only: **no edit features** (no gizmo, popups, undo,
+header buttons).
 
 * **What travels 1:1:** the whole `o` sub-scene graph (linked files loaded
   recursively from disk, cycles capped; a missing link is seeded with the
@@ -573,7 +574,10 @@ only: **no edit features** (no gizmo, popups, undo, header buttons).
   skyline; every GLB parsed through the app's own `assets.glb` pipeline —
   geometry deduped by SHA1, textures re-encoded PNG-in-base64, D22 seating
   and D23 legacy-lift healing applied so models land exactly where the app
-  shows them; per-scene cameras + the insertion marker.
+  shows them; **splats baked in the app's exact GPU texture layout**
+  (RGBA32F core / RGBA16F shape + SH from `render/splatpack.py`, deduped by
+  SHA1, seated/healed identically, world AABBs included for picking, labels
+  and lights); per-scene cameras + the insertion marker.
 * **Viewport state at export time** is baked in: SAO on/off, link-helper
   visibility, screen-space panning, and (CLI mode) every `MINDMAP_*` env
   hook plus `--assets` — a file exported from a booted scene looks like
@@ -605,16 +609,30 @@ only: **no edit features** (no gizmo, popups, undo, header buttons).
   ground grid, fog, 4-light rig + per-entity point lights, Lambert/text/tex
   passes, the three.js-faithful SAO chain (same params, blur weights from
   the Python `render/sao.py`), and the selection mask + stroke post passes.
+  **Splats:** `static/mm-splat.js` uploads the baked texel streams verbatim,
+  runs the same far-first bucket sort as `render/splatsort.py` (CPU,
+  re-sorted only while the camera moves — the browser has no compute sorter),
+  and draws through a token-for-token GLSL ES 3.00 port of `VERT_SPLAT`/
+  `FRAG_SPLAT` (covariance, SH bands 0–3, alpha cut, adaptive quad cap, exp2
+  fog). The scene RT carries the same second coverage attachment, so the SAO
+  composite fades occlusion over splats exactly like the app; a selected
+  splat strokes its oriented AABB box and picks/`f`/`o` behave like the app.
 * **Where it lands:** GUI asks for a path (defaults `<scene-stem>.html`
   beside the scene, unsaved boot scene exports the LIVE state; queued GLBs
-  are pumped first so no model is skipped). CLI runs fully headless:
-  `mindmapapp scene.json --export-html out.html`. Large graphs are large
-  (the monkeyPaw set ≈ 250 MB html): `--split` writes a `<name>.bin`
-  gzipped sidecar instead — keep the pair together and open it over a tiny
-  local HTTP server (double-clicking a split export hits `file://` fetch
-  restrictions; the single file double-clicks fine).
-* Report lines list scenes/topics/assets/parts/quarantined; unresolvable or
-  Draco GLBs are quarantined silently-for-viewer exactly like the app.
+  and splats are pumped first so no model is skipped). CLI runs fully
+  headless: `mindmapapp scene.json --export-html out.html`. Large graphs are
+  large (the monkeyPaw set ≈ 250 MB html; one 395 k-splat capture adds
+  ≈ 66 MB of raw texel bytes ≈ a 67 MB inline file): `--split` writes a
+  `<name>.bin` gzipped sidecar instead — keep the pair together and open it
+  over a tiny local HTTP server (double-clicking a split export hits `file://`
+  fetch restrictions; the single file double-clicks fine). For very large
+  captures, the external PlayCanvas CLI preprocesses them
+  (`splat-transform --filter-nan -d N in.ply lite.ply` — decimate/filter
+  before import or export; not an app dependency) to keep both the viewport
+  and the file responsive.
+* Report lines list scenes/topics/assets (with a splat count)/parts/pictures
+  and quarantined assets; unresolvable or Draco GLBs (and malformed plys)
+  are quarantined silently-for-viewer exactly like the app.
 
 ### 6.14 Import Video → Mind Map (File ▸ `Ctrl+Shift+V` · "IMPORT VIDEO" button · drop a video)
 
@@ -815,7 +833,9 @@ Works on any scene, not just video maps.
 ### 7.1 Gaussian splat captures (`.ply` / `.splat`)
 
 (`app/viewport_splats.py`, `assets/splat.py`, `render/splatsort.py`,
-`render/splatgpu.py`, shaders `VERT_SPLAT`/`FRAG_SPLAT`)
+`render/splatpack.py` (texture layout, shared with the HTML export),
+`render/splatgpu.py`, shaders `VERT_SPLAT`/`FRAG_SPLAT`; viewer twin:
+`htmlexport/static/mm-splat.js` + the splat GLSL in `mm-shaders.js`)
 
 - **What**: 3D Gaussian Splatting captures — photoreal point-cloud "photos"
   rendered as depth-sorted anisotropic gaussians (EWA splatting, full SH
@@ -857,6 +877,10 @@ Works on any scene, not just video maps.
   shadows never streak across splat surfaces.
 - **Selection visual**: splats have no mesh to silhouette, so the selection
   stroke traces their oriented AABB box instead of a snug hull (§13).
+- **HTML export (§6.13)**: captures bake into the viewer export through the
+  same `render/splatpack.py` texel layout the GPU upload uses; the embedded
+  WebGL2 viewer sorts and draws them with a port of this pipeline (CPU
+  bucket sort only — no compute sorter in a browser).
 
 ### 7.2 Text-to-3D asset **stubs** + prompt sidecars (video distill, §6.14)
 
@@ -1184,9 +1208,10 @@ viewport keys even when the gallery is open beside the 3D view.
   pass each) — deeply interpenetrating clouds can sort imperfectly; splats
   cast no SAO onto OTHER objects (they receive none, via the coverage
   attachment, but the AO depth pass stays opaque-only); the selection stroke
-  on a splat is its AABB box, not a snug silhouette; the HTML viewer export
-  SKIPS splat entries (the static viewer has no splat renderer yet — models,
-  text and images still export); the GL 4.3 compute sorter is used when the
+  on a splat is its AABB box, not a snug silhouette; the HTML viewer now
+  renders splats (baked texel layout, CPU bucket sort re-run while the camera
+  moves — expect a first-frame sort hitch on multi-million-splat captures,
+  and prefer `--split` there); the GL 4.3 compute sorter is used when the
   driver provides it, otherwise a CPU bucket sort gates on camera movement
   (~15 ms at 1M splats — big captures stay interactive but re-sort less
   often below 4.3). Legacy 16-byte `.splat`
@@ -1218,6 +1243,16 @@ viewport keys even when the gallery is open beside the 3D view.
   The splat-coverage attachment shipped once as u1 and the SAO-fade silently
   no-op'd. Rules of thumb: CPU-readable ≠ shader-readable; gate new render
   targets with a shader-sampling test, never a `tex.read()` test.
+- **WebGL2 splat traps (2026-12-15, §6.13 viewer port)**: ANGLE rejects an
+  integer vertex attribute whose signedness differs from the shader (`in int
+  in_ord` needs `vertexAttribIPointer(gl.INT)`, not UNSIGNED_INT — the draw
+  fails INVALID_OPERATION with only a console warning); draw buffers must be
+  contiguous from index 0, so clearing the coverage attachment uses
+  `clearBufferfv(COLOR, 1)`, never a `drawBuffers([COLOR_ATTACHMENT1])` swap;
+  and `readPixels` from an R8 attachment must go through a temp-FBO trick —
+  Chrome rejects (RED, UNSIGNED_BYTE) reads there; read it as
+  (RGBA, UNSIGNED_BYTE) with `UNPACK_ALIGNMENT = 1` (test-tool knowledge —
+  the viewer itself only samples coverage).
 - **Not wired**: USDZ export/import existed latently in the web bundle and is
   not exposed here.
 - **Known gaps** (PLAN §7): framing-matched SSIM harness (Phase 13),
@@ -1250,7 +1285,7 @@ viewport keys even when the gallery is open beside the 3D view.
 | Scene back/home/forward history + header pills (§6.11) | `src/mindmap/app/scenenav.py` |
 | Undo/redo snapshots | `src/mindmap/app/history.py` |
 | GLB pipeline | `src/mindmap/app/viewport_assets.py`, `src/mindmap/assets/` |
-| Gaussian splats: decode / sort / GPU draw / scene pass | `src/mindmap/assets/splat.py`, `src/mindmap/render/splatsort.py` (CPU oracle), `src/mindmap/render/splatsort_gpu.py` (GL 4.3 compute), `src/mindmap/render/splatgpu.py`, `src/mindmap/app/viewport_splats.py`, shaders in `app/shaders.py` (`VERT_SPLAT`/`FRAG_SPLAT`); spike `scripts/diag_splat_standalone.py`, bench `scripts/bench_splat_sort.py` |
+| Gaussian splats: decode / sort / GPU draw / scene pass / HTML export | `src/mindmap/assets/splat.py`, `src/mindmap/render/splatsort.py` (CPU oracle), `src/mindmap/render/splatpack.py` (shared texel packers), `src/mindmap/render/splatsort_gpu.py` (GL 4.3 compute), `src/mindmap/render/splatgpu.py`, `src/mindmap/app/viewport_splats.py`, shaders in `app/shaders.py` (`VERT_SPLAT`/`FRAG_SPLAT`); viewer twin `src/mindmap/htmlexport/static/mm-splat.js`; spike `scripts/diag_splat_standalone.py`, bench `scripts/bench_splat_sort.py`, e2e smoke `scripts/smoke_export_splat.py` |
 | Scene codec (`scene.json`) | `src/mindmap/io/scene_json.py` |
 | Staged loading + progress wheel | `src/mindmap/app/loading.py` |
 | Camera, tweens, gizmo, SAO, text geometry | `src/mindmap/render/` |

@@ -75,17 +75,26 @@
       return b;
     }
 
-    /* vao({in_position: [buf, 3], in_normal: [buf, 3], ...}, mode?) */
-    vao(prog, attribs, indexBuf) {
+    /* vao({in_position: [buf, 3], in_normal: [buf, 3], ...}, indexBuf?, opts?)
+     * opts is a per-attribute map: { in_ord: {type: gl.UNSIGNED_INT,
+     * divisor: 1} } marks integer attributes (vertexAttribIPointer — a FLOAT
+     * pointer would silently feed 0 to the shader) and per-instance rates. */
+    vao(prog, attribs, indexBuf, opts) {
       const gl = this.gl;
       const v = gl.createVertexArray();
       gl.bindVertexArray(v);
       for (const [name, [buf, size]] of Object.entries(attribs)) {
         const loc = prog.attribs[name];
         if (loc === undefined || loc < 0) continue;
+        const o = (opts || {})[name] || {};
         gl.bindBuffer(gl.ARRAY_BUFFER, buf);
         gl.enableVertexAttribArray(loc);
-        gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
+        if (o.type !== undefined) {
+          gl.vertexAttribIPointer(loc, size, o.type, 0, 0);
+          if (o.divisor) gl.vertexAttribDivisor(loc, o.divisor);
+        } else {
+          gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
+        }
       }
       if (indexBuf) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuf);
       gl.bindVertexArray(null);
@@ -128,6 +137,56 @@
       return t;
     }
 
+    /* ------------------------------------------- splat data textures */
+    /* RGBA32F / RGBA16F from packed bin arrays (Float32Array or Uint16Array of
+     * half bits). Data textures: NEAREST + CLAMP, so no filtering extensions
+     * are needed (the shaders texelFetch; they never sample). */
+    floatTex(data, w, h, internal, type) {
+      const gl = this.gl;
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, internal, w, h, 0, gl.RGBA, type, data);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      return t;
+    }
+
+    /* pad a packed texel stream to w*h*4 components (tile rows round up, the
+     * filler texels are never fetched — mirrors SplatGpu._tex) */
+    static padTexels(view, comps, halfBytes) {
+      if (view.length === comps) return view;
+      const Ctor = halfBytes ? Uint16Array : Float32Array;
+      const out = new Ctor(comps);
+      out.set(view);
+      return out;
+    }
+
+    dynamicBuffer(data) {
+      const gl = this.gl;
+      const b = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+      return b;
+    }
+
+    subData(buf, data) {
+      const gl = this.gl;
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
+      gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    }
+
+    /* instanced strip draw (one quad per splat, order via divisor-1 attr) */
+    drawInstanced(v, mode, vertCount, instances) {
+      const gl = this.gl;
+      gl.bindVertexArray(v);
+      gl.drawArraysInstanced(mode, 0, vertCount, instances);
+      gl.bindVertexArray(null);
+    }
+
     /* -------------------------------------------------------------- FBOs */
     target(w, h, opts) {
       const gl = this.gl;
@@ -149,6 +208,21 @@
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0,
                               gl.TEXTURE_2D, tex, 0);
+      let covTex = null;
+      if (opts.cov) {
+        /* splat coverage channel (viewport_postfx.py attachment 1, the f1
+         * trap in Functions §13: R8 UNORM samples as float, R8UI would not) */
+        covTex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, covTex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED,
+                      gl.UNSIGNED_BYTE, null);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1,
+                                gl.TEXTURE_2D, covTex, 0);
+      }
       let depthTex = null;
       if (opts.depth) {
         depthTex = gl.createTexture();
@@ -164,13 +238,14 @@
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.bindTexture(gl.TEXTURE_2D, null);
-      return { fbo, tex, depthTex, w, h };
+      return { fbo, tex, covTex, depthTex, w, h };
     }
 
     releaseTarget(t) {
       if (!t) return;
       const gl = this.gl;
       gl.deleteTexture(t.tex);
+      if (t.covTex) gl.deleteTexture(t.covTex);
       if (t.depthTex) gl.deleteTexture(t.depthTex);
       gl.deleteFramebuffer(t.fbo);
     }

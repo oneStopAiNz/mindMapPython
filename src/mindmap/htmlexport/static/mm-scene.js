@@ -1,6 +1,6 @@
 /* MindMap viewer — per-scene GPU models + the paint passes.
  * Mirrors app/viewport_paint.py draw order and uniforms:
- *   ground -> fillers -> assets -> topics -> links/axis/wire -> text
+ *   ground -> fillers -> assets -> topics -> links/axis/wire -> text -> splats
  * plus the OutlineMixin selection-mask pass (viewport_outline.py). */
 (function () {
   'use strict';
@@ -142,15 +142,22 @@
         };
       });
 
-      /* GLB assets — geometry shared per sha across scenes */
+      /* 3D assets — geometry/payload shared per sha across scenes; splat
+         entries route to the texel-packed SplatPayload (mm-splat.js) */
+      this.splats = [];
       this.assets = d.assets.map((a) => {
         if (!app.payloadCache[a.sha]) {
-          app.payloadCache[a.sha] = new PayloadGL(app, a.sha);
+          app.payloadCache[a.sha] =
+            (app.meta.payloads[a.sha] || {}).kind === 'splat'
+              ? new MM.splat.SplatPayload(app, a.sha)
+              : new PayloadGL(app, a.sha);
         }
         const pg = app.payloadCache[a.sha];
-        pg.uploadTextures(app);
+        const rec = { ...a, model: M.trs(a.effPos, a.rot, a.scale), pg };
+        if (pg instanceof MM.splat.SplatPayload) this.splats.push(rec);
         if (a.uid) this.byUid['A:' + a.uid] = a;
-        return { ...a, model: M.trs(a.effPos, a.rot, a.scale), pg };
+        if (pg.uploadTextures) pg.uploadTextures(app);
+        return rec;
       });
 
       /* insertion marker at its scene position (three RGB axis segments) */
@@ -178,7 +185,7 @@
     }
 
     /* -------------------------------------------------------------- paint */
-    drawScene(mvp, camPos) {
+    drawScene(mvp, view, camPos, wpx, hpx) {
       const app = this.app, gl = app.gl, g = gl.gl, style = app.meta.style;
       const W = style.world, TP = style.topic;
       const lights = this.lights;
@@ -229,6 +236,7 @@
       gl.set3(P.tex, 'u_camera_pos', camPos);
       g.activeTexture(g.TEXTURE0);
       for (const a of this.assets) {
+        if (!a.pg.parts) continue;          // splat entries draw in the splat pass
         gl.setM4(P.tex, 'u_model', a.model);
         for (const part of a.pg.parts) {
           const c = part.color, t = a.tint;
@@ -311,6 +319,41 @@
         gl.set3(P.text, 'u_color', ent.textColor);
         gl.draw(tv.vao, g.TRIANGLES, tv.count);
       }
+
+      /* -- Gaussian splats (viewport_splats._paint_splats twin) -------------
+       * AFTER every opaque pass: depth-tested, SRC_ALPHA blended, no depth
+       * write — nearer opaque geometry occludes them, they blend over what
+       * is behind. Nodes draw far-first by centroid (inter-capture ordering
+       * quirk, app parity); the coverage attachment feeds the SAO fade. */
+      if (this.splats.length) {
+        this._paintSplats(mvp, view, camPos, wpx, hpx);
+      }
+    }
+
+    _paintSplats(mvp, view, camPos, wpx, hpx) {
+      const app = this.app, gl = app.gl, g = gl.gl;
+      const style = app.meta.style;
+      // adaptive quad cap, viewport_splats.py: clip(0.125*vh, 48, 512)
+      const maxRadius = Math.min(Math.max(0.125 * hpx, 48.0), 512.0);
+      const focal = 0.5 * hpx / Math.tan((style.camera.fov * Math.PI / 180) / 2.0);
+      const planes = MM.splat.frustumPlanes(mvp);
+      const ordered = this.splats
+        .filter((a) => a.kind === 'splat' &&
+                       (a.cullable === false ||
+                        MM.splat.aabbVisible(a.center, a.half, planes)))
+        .map((a) => [a, MM.splat.sortDepth(a.center, view)])
+        .sort((p, q) => q[1] - p[1]);                 // far first
+      g.enable(g.BLEND);
+      g.blendFunc(g.SRC_ALPHA, g.ONE_MINUS_SRC_ALPHA);
+      g.depthMask(false);
+      g.drawBuffers([g.COLOR_ATTACHMENT0, g.COLOR_ATTACHMENT1]);
+      for (const [a] of ordered) {
+        a.pg.ensureOrder(app, a.uid || a.name, mvp, view, a.model);
+        a.pg.draw(app, view, mvp, a.model, wpx, hpx, focal, camPos, maxRadius);
+      }
+      g.drawBuffers([g.COLOR_ATTACHMENT0]);
+      g.depthMask(true);
+      g.disable(g.BLEND);                             // app never blends elsewhere
     }
 
     textEntities() {
@@ -352,6 +395,15 @@
                                        [q[6], q[7], q[8]]));
           gl.draw(app.cubeMaskVao, g.TRIANGLES, 36);
         } else if (kind === 'asset') {
+          if (!ref.pg.parts) {
+            /* splat: no mesh to silhouette — stroke the oriented world AABB
+             * (viewport_outline._mask_asset twin) */
+            gl.setM4(P, 'u_model', M.trs(ref.center, ref.rot,
+                                         [2 * ref.half[0], 2 * ref.half[1],
+                                          2 * ref.half[2]]));
+            gl.draw(app.cubeMaskVao, g.TRIANGLES, 36);
+            continue;
+          }
           gl.setM4(P, 'u_model', ref.model);
           for (const part of ref.pg.parts) {
             g.bindVertexArray(part.maskVao);

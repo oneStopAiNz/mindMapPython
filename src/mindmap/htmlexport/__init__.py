@@ -8,7 +8,8 @@ Public entry points (all feed one builder, ``export_runtime_html``):
 
 The result is ONE html file (or a ``mode="split"`` pair) carrying every scene
 of the ``o`` sub-scene graph: topics, per-component colours, 3D text meshes,
-skyline fillers, link curves + arrow cones, GLB geometry + PNG textures and
+skyline fillers, link curves + arrow cones, GLB geometry + PNG textures,
+Gaussian splat captures (packed in the app's exact GPU texture layout) and
 the scene cameras — plus the viewer chrome: identical orbit/pan/dolly mouse
 behaviour, silhouette-outline selection, the ``f`` focus tween and ``o``
 sub-scene switching with Alt+Left/Home/Right history. No editing features,
@@ -64,7 +65,8 @@ def export_runtime_html(out, runtime: dict, *, scene_path=None,
     bb = BinBuilder()
     baker = AssetBaker(bb, provider=runtime.get("_payload_provider"), log=log)
     tb = TextBaker(bb)
-    stats = {"topics": 0, "assets": 0, "parts": 0, "fillerCubes": 0}
+    stats = {"topics": 0, "assets": 0, "parts": 0, "splats": 0,
+             "fillerCubes": 0}
     title = Path(scene_path).name if scene_path else str(runtime.get("_title")
                                                          or "boot scene")
     meta = _build_meta(lib, baker, tb, stats, root_key, runtime["flags"], title)
@@ -73,7 +75,7 @@ def export_runtime_html(out, runtime: dict, *, scene_path=None,
     img_stats = embed_images(meta, bb, log=log, folder=images_dir)
     sizes = write_html(out_path, meta, bb.bytes(), mode)
     sizes.update(scenes=len(meta["scenes"]),
-                 textures=sum(sum(1 for q in p["parts"] if q.get("tex"))
+                 textures=sum(sum(1 for q in p.get("parts", []) if q.get("tex"))
                               for p in baker.exported.values()),
                  **img_stats)
     sizes.update(stats)
@@ -139,7 +141,11 @@ def export_viewport_html(out, viewport, scene_path=None, mode: str = "inline",
 
 
 def _viewport_payload_provider(vp):
-    """Reuse the app's already-parsed GLB payloads (no 30 MB re-parse)."""
+    """Reuse the app's already-parsed GLB (and splat) payloads — no 30 MB
+    re-parse at export time. Splat paths live in the SEPARATE splat caches
+    (``_splat_files`` / ``_splat_payloads``, viewport_splats.py); they are
+    consulted only when the GLB map misses, so a same-sha collision can
+    never route a splat node into the GLB baker."""
     by_path = {}
     for raw, sha in getattr(vp, "_asset_files", {}).items():
         try:
@@ -147,19 +153,34 @@ def _viewport_payload_provider(vp):
         except OSError:
             by_path[str(raw)] = sha
     payloads = getattr(vp, "_asset_payloads", {})
+    splat_by_path = {}
+    for raw, sha in getattr(vp, "_splat_files", {}).items():
+        try:
+            splat_by_path[str(Path(raw).resolve())] = sha
+        except OSError:
+            splat_by_path[str(raw)] = sha
+    splat_payloads = getattr(vp, "_splat_payloads", {})
 
     def provider(path: Path):
-        sha = by_path.get(str(Path(path).resolve())) or by_path.get(str(path))
-        return payloads.get(sha) if sha else None
+        resolved = str(Path(path).resolve())
+        sha = by_path.get(resolved) or by_path.get(str(path))
+        payload = payloads.get(sha) if sha else None
+        if payload is not None:
+            return payload
+        ssha = splat_by_path.get(resolved) or splat_by_path.get(str(path))
+        cand = splat_payloads.get(ssha) if ssha else None
+        return cand if (cand and cand.get("kind") == "splat") else None
     return provider
 
 
 def stats_report(sizes: dict) -> str:
     mb = sizes.get("htmlBytes", 0) / (1024 * 1024)
     parts = (f"{sizes.get('scenes', 0)} scene(s), {sizes.get('topics', 0)} topics, "
-             f"{sizes.get('assets', 0)} assets, {sizes.get('parts', 0)} model parts, "
+             f"{sizes.get('assets', 0)} assets"
+             + (f" ({sizes['splats']} splat(s))" if sizes.get("splats") else "")
+             + f", {sizes.get('parts', 0)} model parts, "
              f"{sizes.get('pictures', 0)} pictures, "
              f"{mb:.1f} MB html")
     if sizes.get("quarantined"):
-        parts += f", {len(sizes['quarantined'])} quarantined GLB(s)"
+        parts += f", {len(sizes['quarantined'])} quarantined asset(s)"
     return parts

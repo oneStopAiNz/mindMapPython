@@ -2,12 +2,14 @@
 
 One ``build_scene`` call turns the collect.py runtime state (topics/links/
 fillers/assets + viewport flags) into the compact document the JS viewer
-consumes. Heavy data (text meshes, GLB parts, link curves) is appended to
-the shared ``BinBuilder``; the JSON carries refs. Everything the viewer
+consumes. Heavy data (text meshes, GLB parts, splat texture packs, link
+curves) is appended to the shared ``BinBuilder``; the JSON carries refs.
+Everything the viewer
 needs to PAINT and PICK is pre-derived here — effective component colours,
 topic light list (24-cap, topics first, ready visible assets second, exactly
 like ``Viewport._paint_topic_lights``), baked curves + arrow cones, healed +
-seated asset AABBs — so the JS holds no scene math beyond camera/tween.
+seated asset AABBs — so the JS holds no scene math beyond camera/tween/splat
+sort.
 """
 
 from __future__ import annotations
@@ -119,6 +121,8 @@ def _asset_payloads(entries, baker: AssetBaker, scene_dir: Path,
         cols = component_colors(node)
         out.append({
             "uid": node["uid"], "sha": node["sha"], "name": node["name"],
+            "kind": node.get("kind") or "glb",
+            "cullable": bool(node.get("cullable", True)),
             "effPos": _f3(node["effPos"]),
             "rot": _f3(node["transform"]["rotation"]),
             "scale": _f3(node["transform"]["scale"]),
@@ -133,6 +137,8 @@ def _asset_payloads(entries, baker: AssetBaker, scene_dir: Path,
             "glitch": bool(node.get("glitch", False)),
         })
         stats["parts"] += len(baker.exported.get(node["sha"], {}).get("parts", []))
+        if (node.get("kind") or "glb") == "splat":
+            stats["splats"] += 1
     return out
 
 

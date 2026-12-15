@@ -33,8 +33,13 @@ class ExportHtmlMixin:
             if not path:
                 self.set_status("html export cancelled")
                 return None
-        # Make sure every queued GLB is parsed so no model is skipped.
+        # Make sure every queued GLB and splat is parsed so no model is skipped.
         vp._asset_pump(budget=100000)
+        for _ in range(64):                    # drain the splat decoders
+            vp._splat_pump(budget=32 << 20)
+            if not getattr(vp, "_splat_queue", []) and \
+                    not getattr(vp, "_splat_decoders", {}):
+                break
         self.set_status("exporting HTML viewer…")
 
         def progress(msg):

@@ -49,6 +49,8 @@
     }
     floats(ref) { return new Float32Array(this.buffer, ref.o, ref.n / 4); }
     indices(ref) { return new Uint32Array(this.buffer, ref.o, ref.n / 4); }
+    /* IEEE-754 half bits: the splat RGBA16F textures upload these raw */
+    halves(ref) { return new Uint16Array(this.buffer, ref.o, ref.n / 2); }
     raw(ref) { return new Uint8Array(this.buffer, ref.o, ref.n); }
   }
 

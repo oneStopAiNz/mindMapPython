@@ -5,11 +5,15 @@ matches the viewport 1:1 by construction:
 
 * text labels are tessellated with ``render.textgeom.build_text_mesh``
   (helvetiker_bold, the exact rig the viewport paints);
-* GLB models go through ``assets.glb.load_payload`` (or the live viewport's
-  already-parsed payload cache — GUI export reuses it, no 30 MB re-parse);
+* GLB models go through ``assets.glb.load_payload`` and Gaussian splat
+  captures (.ply/.splat) through ``assets.splat.load_payload`` (or the live
+  viewport's already-parsed payload cache — GUI export reuses it, no 30 MB
+  re-parse); splats are packed into the exact RGBA32F/16F texel layout of
+  ``render/splatpack.py`` so the viewer uploads the bytes verbatim;
 * asset seating / legacy-lift healing / world AABBs replicate
-  ``Viewport._asset_mark_ready`` / ``_asset_recompute`` here, Qt-free, so a
-  headless CLI export lands every model exactly where the app shows it.
+  ``Viewport._asset_mark_ready`` / ``_asset_recompute`` / ``_splat_recompute``
+  here, Qt-free, so a headless CLI export lands every model exactly where
+  the app shows it.
 """
 
 from __future__ import annotations
@@ -23,8 +27,11 @@ import numpy as np
 
 from mindmap.assets.culler import bounds_from_parts
 from mindmap.assets.glb import AssetError, load_payload
+from mindmap.assets.splat import is_splat_file
+from mindmap.assets.splat import load_payload as load_splat_payload
 from mindmap.entities import AssetEntity
 from mindmap.render.matrix import trs
+from mindmap.render.splatpack import pack_core, pack_shape, pack_sh, tile_width
 from mindmap.render.textgeom import build_text_mesh
 from mindmap.spec_constants import TOPIC
 
@@ -74,11 +81,12 @@ class TextBaker:
 
 # -------------------------------------------------------------------- assets
 class AssetBaker:
-    """Parse + bake every distinct GLB file once (sha-keyed, like the app).
+    """Parse + bake every distinct GLB / splat file once (sha-keyed, like the
+    app).
 
     ``provider`` (optional) maps an absolute path to an already-parsed
-    payload dict — the GUI export passes the live viewport's cache so parsed
-    models are never re-read from disk.
+    payload dict — the GUI export passes the live viewport's cache (GLB and
+    splat) so parsed models are never re-read from disk.
     """
 
     def __init__(self, bin_: BinBuilder, provider=None, log=None) -> None:
@@ -98,15 +106,11 @@ class AssetBaker:
         payload = None
         if self._provider is not None:
             payload = self._provider(path)
-        if payload is None and Path(path).suffix.lower() in (".ply", ".splat"):
-            # the static HTML viewer has no splat renderer yet (known gap):
-            # skip quietly, do not quarantine the whole file set
-            self._by_path[key] = None
-            self._log(f"html-export: skipped splat {path.name}")
-            return None
         if payload is None:
             try:
-                payload = load_payload(str(path))
+                fn = (load_splat_payload if is_splat_file(path)
+                      else load_payload)
+                payload = fn(str(path))
             except AssetError as e:
                 self.failed[key] = f"{e.kind}:{e.detail}" if e.detail else e.kind
                 self._by_path[key] = None
@@ -134,6 +138,14 @@ class AssetBaker:
         sha = payload["sha"]
         if sha in self.exported:
             return self.exported[sha]
+        if payload.get("kind") == "splat":
+            meta = self._ensure_splat(payload)
+        else:
+            meta = self._ensure_glb(payload)
+        self.exported[sha] = meta
+        return meta
+
+    def _ensure_glb(self, payload: dict) -> dict:
         parts = []
         for p in payload["parts"]:
             tex = self._texture(p["texture"]) if p.get("texture") is not None else None
@@ -145,9 +157,28 @@ class AssetBaker:
                 "color": [float(v) for v in p["color"]],
                 "tex": tex,
             })
-        meta = {"file": Path(payload["file"]).name, "parts": parts,
+        return {"file": Path(payload["file"]).name, "parts": parts,
                 "seatMinY": float(payload.get("seat_min_y", 0.0))}
-        self.exported[sha] = meta
+
+    def _ensure_splat(self, payload: dict) -> dict:
+        """GPU texture layout from render/splatpack.py, stored raw: the viewer
+        wraps the refs in typed-array views and uploads them as the very
+        RGBA32F/RGBA16F textures the app's SplatGpu builds."""
+        n = int(payload["n"])
+        has_sh = bool(payload.get("has_sh"))
+        meta = {
+            "file": Path(payload["file"]).name, "kind": "splat",
+            "fmt": payload.get("fmt"), "n": n, "hasSh": has_sh,
+            "approxShape": bool(payload.get("approx_shape")),
+            "seatMinY": float(payload.get("seat_min_y", 0.0)),
+            "core": self.bin.add_floats(pack_core(payload)),
+            "shape": self.bin.add_halfs(pack_shape(payload)),
+            "wCore": tile_width(max(n, 1)),
+            "wShape": tile_width(max(n * 3, 1)),
+        }
+        if has_sh:
+            meta["sh"] = self.bin.add_halfs(pack_sh(payload))
+            meta["wSh"] = tile_width(n * 16)
         return meta
 
     def _texture(self, t: dict) -> dict | None:
@@ -182,11 +213,13 @@ def _resolve_asset_file(raw: str, scene_dir: Path) -> Path | None:
 
 def resolve_asset_nodes(entries, baker: AssetBaker, scene_dir: Path) -> list:
     """Manifest entries -> export-ready asset node records (Qt-free twin of
-    ``Viewport._asset_mark_ready`` + ``_asset_recompute``).
+    ``Viewport._asset_mark_ready`` + ``_asset_recompute`` / ``_splat_recompute``).
 
     Applies the D23 legacy-lift healing and the D22 derived seat, bakes the
     world AABB used for picking / labels / lights, and drops entries whose
-    GLB cannot be resolved or parsed (the viewer shows what the app shows).
+    model cannot be resolved or parsed (the viewer shows what the app shows).
+    Splat entries keep their manifest ``kind`` so the viewer routes them to
+    the splat renderer instead of the GLB part passes.
     """
     out = []
     for e in entries or []:
@@ -197,8 +230,11 @@ def resolve_asset_nodes(entries, baker: AssetBaker, scene_dir: Path) -> list:
         if meta is None:
             continue
         sha = baker._by_path[str(cand)]
+        payload = baker._payloads[sha]
         node = copy.deepcopy(dict(e))
         node["sha"] = sha
+        node["kind"] = str(e.get("kind") or ("splat" if is_splat_file(cand)
+                                             else "glb"))
         node["name"] = str(e.get("name") or cand.stem)
         node["transform"] = {
             "position": [float(v) for v in e["transform"]["position"]],
@@ -208,10 +244,13 @@ def resolve_asset_nodes(entries, baker: AssetBaker, scene_dir: Path) -> list:
         node["message"] = str(node.get("message") or "")
         node["subscene"] = str(node.get("subscene") or "")
         _heal_and_seat(node, meta)
-        c, h = bounds_from_parts(baker._payloads[sha]["parts"],
-                                 trs(position=node["effPos"],
-                                     rotation_euler=node["transform"]["rotation"],
-                                     scale=node["transform"]["scale"]))
+        if payload.get("kind") == "splat":
+            c, h = _splat_world_aabb(payload, node)
+        else:
+            c, h = bounds_from_parts(payload["parts"],
+                                     trs(position=node["effPos"],
+                                         rotation_euler=node["transform"]["rotation"],
+                                         scale=node["transform"]["scale"]))
         node["center"] = [float(v) for v in c]
         node["half"] = [float(v) for v in h]
         # Snapshot AFTER center/half land: AssetEntity copies its data (the
@@ -253,6 +292,22 @@ def _heal_and_seat(node: dict, meta: dict) -> None:
     seat = -float(meta.get("seatMinY", 0.0)) * tr["scale"][1]
     node["effPos"] = [tr["position"][0], tr["position"][1] + seat,
                       tr["position"][2]]
+
+
+def _splat_world_aabb(payload: dict, node: dict):
+    """Viewport._splat_recompute twin: world AABB of the oriented payload
+    bbox under the node's trs transform (center/half feed picking, labels,
+    lights and the splat draw order — the app's _paint_splats sorts nodes by
+    exactly these centroids)."""
+    M = np.asarray(trs(position=node["effPos"],
+                       rotation_euler=node["transform"]["rotation"],
+                       scale=node["transform"]["scale"]), "f8")
+    A = M[:3, :3]
+    mn = np.asarray(payload["bbox_min"], "f8")
+    mx = np.asarray(payload["bbox_max"], "f8")
+    c = A @ ((mn + mx) * 0.5) + M[:3, 3]
+    h = np.abs(A) @ ((mx - mn) * 0.5)
+    return c, h
 
 
 def _as_list(mat) -> list:

@@ -214,6 +214,136 @@
     '  float strokeE = clamp(ringE * 1.6, 0.0, 1.0);\n' +
     '  frag = vec4(sc.rgb + uActive * strokeA + uExtra * strokeE, 1.0);\n}\n';
 
+  // ------------------------------------------------------------- splats
+  /* app/shaders.py VERT_SPLAT port, token-for-token. ES 3.00 has texelFetch
+     and matrix inverse, so the reference CUDA math (cov3D -> Jacobian cov2D
+     -> eigen quad -> SH bands 0-3) transfers unchanged. highp samplers: the
+     core texture holds world-scale f32 centers; lowp default sampler precision
+     would clamp them. */
+  const SHEAD = HEAD + 'precision highp sampler2D;\n';
+  MM.SH.VERT_SPLAT = SHEAD +
+    'in vec2 in_corner; in int in_ord;\n' +
+    'uniform mat4 u_model; uniform mat4 u_view; uniform mat4 u_viewproj;\n' +
+    'uniform vec2 u_viewport; uniform vec2 u_focal;\n' +
+    'uniform vec3 u_cam_pos;\n' +
+    'uniform sampler2D u_tex_core; uniform sampler2D u_tex_shape;\n' +
+    'uniform sampler2D u_tex_sh;\n' +
+    'uniform int u_w_core; uniform int u_w_shape; uniform int u_w_sh;\n' +
+    'uniform int u_has_sh;\n' +
+    'uniform float u_alpha_cut; uniform float u_max_radius;\n' +
+    'out vec2 v_xy; out vec3 v_conic; out vec3 v_col;\n' +
+    'out float v_alpha; out float v_fogd;\n' +
+    'vec4 fetch1(sampler2D t, int lin, int w) {\n' +
+    '  return texelFetch(t, ivec2(lin % w, lin / w), 0);\n}\n' +
+    'vec3 sh_at(int si, int j) {\n' +
+    '  return fetch1(u_tex_sh, si * 16 + j, u_w_sh).rgb;\n}\n' +
+    'void main() {\n' +
+    '  int si = in_ord;\n' +
+    '  vec4 core = fetch1(u_tex_core, si, u_w_core);\n' +
+    '  vec4 qq = fetch1(u_tex_shape, si * 3, u_w_shape);\n' +
+    '  vec4 sd = fetch1(u_tex_shape, si * 3 + 1, u_w_shape);\n' +
+    '  vec4 cd = fetch1(u_tex_shape, si * 3 + 2, u_w_shape);\n' +
+    '  if (core.w < u_alpha_cut) { gl_Position = vec4(2.0); return; }\n' +
+    '  vec4 wp = u_model * vec4(core.xyz, 1.0);\n' +
+    '  vec4 cv = u_view * wp;\n' +
+    '  float d = -cv.z;\n' +
+    '  if (d < 0.05) { gl_Position = vec4(2.0); return; }\n' +
+    '  vec4 cp = u_viewproj * wp;\n' +
+    '  if (cp.w <= 0.0) { gl_Position = vec4(2.0); return; }\n' +
+    '  float r = qq.x, x = qq.y, y = qq.z, z = qq.w;\n' +
+    '  mat3 R = mat3(vec3(1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - r * z),\n' +
+    '                     2.0 * (x * z + r * y)),\n' +
+    '                 vec3(2.0 * (x * y + r * z), 1.0 - 2.0 * (x * x + z * z),\n' +
+    '                      2.0 * (y * z - r * x)),\n' +
+    '                 vec3(2.0 * (x * z - r * y), 2.0 * (y * z + r * x),\n' +
+    '                      1.0 - 2.0 * (x * x + y * y)));\n' +
+    '  mat3 DS = mat3(vec3(sd.x, 0.0, 0.0), vec3(0.0, sd.y, 0.0),\n' +
+    '                 vec3(0.0, 0.0, sd.z));\n' +
+    '  mat3 MS = DS * R;\n' +
+    '  mat3 S3 = transpose(MS) * MS;\n' +
+    '  mat4 VM = u_view * u_model;\n' +
+    '  vec3 w0 = vec3(VM[0][0], VM[1][0], VM[2][0]);\n' +
+    '  vec3 w1 = vec3(VM[0][1], VM[1][1], VM[2][1]);\n' +
+    '  vec3 w2 = vec3(VM[0][2], VM[1][2], VM[2][2]);\n' +
+    '  vec3 T0 = u_focal.x * (w0 - cv.x * w2 / d) / d;\n' +
+    '  vec3 T1 = u_focal.y * (w1 - cv.y * w2 / d) / d;\n' +
+    '  float a = dot(T0, S3 * T0) + 0.3;\n' +
+    '  float b = dot(T0, S3 * T1);\n' +
+    '  float c = dot(T1, S3 * T1) + 0.3;\n' +
+    '  float det = a * c - b * b;\n' +
+    '  if (det <= 1e-9) { gl_Position = vec4(2.0); return; }\n' +
+    '  v_conic = vec3(c, -b, a) / det;\n' +
+    '  float mid = 0.5 * (a + c);\n' +
+    '  float disc = sqrt(max(mid * mid - det, 0.0));\n' +
+    '  float l1 = mid + disc, l2 = mid - disc;\n' +
+    '  vec2 u1 = abs(b) > 1e-6 ? normalize(vec2(b, l1 - a))\n' +
+    '                          : (a >= c ? vec2(1.0, 0.0) : vec2(0.0, 1.0));\n' +
+    '  vec2 u2 = vec2(-u1.y, u1.x);\n' +
+    '  float e1 = min(2.6 * sqrt(max(l1, 0.0)), u_max_radius);\n' +
+    '  float e2 = min(2.6 * sqrt(max(l2, 0.0)), u_max_radius);\n' +
+    '  vec2 off = in_corner.x * e1 * u1 + in_corner.y * e2 * u2;\n' +
+    '  vec3 col = cd.rgb;\n' +
+    '  if (u_has_sh == 1) {\n' +
+    '    vec3 daw = normalize(wp.xyz - u_cam_pos);\n' +
+    '    vec3 dai = transpose(inverse(mat3(u_model))) * daw;\n' +
+    '    vec3 dir = normalize(vec3(dai.x, -dai.z, dai.y));\n' +
+    '    float X = dir.x, Y = dir.y, Z = dir.z;\n' +
+    '    float xx = X * X, yy = Y * Y, zz = Z * Z;\n' +
+    '    float xy = X * Y, yz = Y * Z, xz = X * Z;\n' +
+    '    const float C1 = 0.4886025111690151;\n' +
+    '    col += vec3(-C1 * Y * sh_at(si, 1).r + C1 * Z * sh_at(si, 2).r\n' +
+    '                - C1 * X * sh_at(si, 3).r,\n' +
+    '                -C1 * Y * sh_at(si, 1).g + C1 * Z * sh_at(si, 2).g\n' +
+    '                - C1 * X * sh_at(si, 3).g,\n' +
+    '                -C1 * Y * sh_at(si, 1).b + C1 * Z * sh_at(si, 2).b\n' +
+    '                - C1 * X * sh_at(si, 3).b);\n' +
+    '    const float D0 = 1.0925484305920792, D1 = -1.0925484305920792;\n' +
+    '    const float D2 = 0.31539156525252005, D4 = 0.5462742152960396;\n' +
+    '    vec3 b2 = D0 * xy * sh_at(si, 4) + D1 * yz * sh_at(si, 5)\n' +
+    '            + D2 * (2.0 * zz - xx - yy) * sh_at(si, 6)\n' +
+    '            + D1 * xz * sh_at(si, 7) + D4 * (xx - yy) * sh_at(si, 8);\n' +
+    '    col += b2;\n' +
+    '    const float E0 = -0.5900435899266435, E1 = 2.890611442640579;\n' +
+    '    const float E2 = -0.4570457994644658, E3 = 0.3731763325901154;\n' +
+    '    const float E5 = 1.4453057213202894;\n' +
+    '    vec3 b3 = E0 * Y * (3.0 * xx - yy) * sh_at(si, 9)\n' +
+    '            + E1 * xy * Z * sh_at(si, 10)\n' +
+    '            + E2 * Y * (4.0 * zz - xx - yy) * sh_at(si, 11)\n' +
+    '            + E3 * Z * (2.0 * zz - 3.0 * xx - 3.0 * yy) * sh_at(si, 12)\n' +
+    '            + E2 * X * (4.0 * zz - xx - yy) * sh_at(si, 13)\n' +
+    '            + E5 * Z * (xx - yy) * sh_at(si, 14)\n' +
+    '            + E0 * X * (xx - 3.0 * yy) * sh_at(si, 15);\n' +
+    '    col += b3;\n' +
+    '  }\n' +
+    '  v_col = col;\n' +
+    '  v_xy = off;\n' +
+    '  v_alpha = core.w;\n' +
+    '  v_fogd = length(wp.xyz - u_cam_pos);\n' +
+    '  vec2 ndc = cp.xy / cp.w + off * 2.0 / u_viewport;\n' +
+    '  gl_Position = vec4(ndc, cp.z / cp.w, 1.0);\n}\n';
+
+  /* app/shaders.py FRAG_SPLAT. The f-string constants become style-dict
+     uniforms (viewer convention, see style.py); the second output feeds the
+     RT's splat-coverage attachment, read by FRAG_COMPOSITE. */
+  MM.SH.FRAG_SPLAT = SHEAD +
+    'in vec2 v_xy; in vec3 v_conic; in vec3 v_col;\nin float v_alpha; in float v_fogd;\n' +
+    'layout(location = 0) out vec4 frag;\n' +
+    'layout(location = 1) out vec4 fragCov;\n' +
+    'uniform vec3 uFogColor; uniform float uFogDensity; uniform float u_fog_off;\n' +
+    'void main() {\n' +
+    '  float dx = v_xy.x, dy = v_xy.y;\n' +
+    '  float power = -0.5 * (v_conic.x * dx * dx + v_conic.z * dy * dy)\n' +
+    '                - v_conic.y * dx * dy;\n' +
+    '  if (power > 0.0) discard;\n' +
+    '  float al = min(0.99, v_alpha * exp(max(power, -12.0)));\n' +
+    '  if (al < 0.004) discard;\n' +
+    '  vec3 outc = max(v_col, 0.0);\n' +
+    '  float fog = (1.0 - exp(-uFogDensity * uFogDensity * v_fogd * v_fogd))\n' +
+    '              * (1.0 - u_fog_off);\n' +
+    '  outc = mix(outc, uFogColor, fog);\n' +
+    '  frag = vec4(outc, al);\n' +
+    '  fragCov = vec4(1.0, 0.0, 0.0, 1.0);\n}\n';
+
   // ------------------------------------------------------------- quad
   MM.SH.VERT_QUAD = HEAD +
     'in vec2 in_xy;\nout vec2 vUv;\n' +
@@ -298,10 +428,17 @@
 
   MM.SH.FRAG_COMPOSITE = HEAD +
     'in vec2 vUv;\nuniform sampler2D uColor; uniform sampler2D uMask;\n' +
+    'uniform sampler2D uCov;\n' +
     'uniform float uUseMask;\nout vec4 frag;\n' +
     'void main() {\n' +
     '  vec3 c = texture(uColor, vUv).rgb;\n' +
-    '  if (uUseMask > 0.5) { c *= texture(uMask, vUv).rgb; }\n' +
+    '  if (uUseMask > 0.5) {\n' +
+    /* render/sao.py twin: the AO depth buffer only knows the opaque scene, so
+       fade the mask out wherever splats are the visible surface. Coverage is
+       all-zero (cleared each frame) without splats -> byte-identical output. */
+    '    float cov = clamp(texture(uCov, vUv).r, 0.0, 1.0);\n' +
+    '    c *= mix(texture(uMask, vUv).rgb, vec3(1.0), cov);\n' +
+    '  }\n' +
     '  frag = vec4(c, 1.0);\n}\n';
 
   MM.SH.FRAG_PRESENT = HEAD +

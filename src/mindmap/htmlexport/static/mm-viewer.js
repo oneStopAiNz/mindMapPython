@@ -41,6 +41,7 @@
       P.ground = this.gl.program('ground', S.VERT_BASIC, S.FRAG_GROUND);
       P.glitch = this.gl.program('glitch', S.VERT_GLITCH, S.FRAG_GLITCH);
       P.tex = this.gl.program('tex', S.VERT_TEX, S.FRAG_TEX);
+      P.splat = this.gl.program('splat', S.VERT_SPLAT, S.FRAG_SPLAT);
       P.mask = this.gl.program('mask', S.VERT_MASK, S.FRAG_MASK);
       P.seloutline = this.gl.program('seloutline', S.VERT_QUAD, S.FRAG_SEL_OUTLINE);
       P.sao = this.gl.program('sao', S.VERT_QUAD, S.FRAG_SAO);
@@ -73,6 +74,7 @@
       gl.set1i(P.blur, 'uDepth', 1);
       gl.set1i(P.comp, 'uColor', 0);
       gl.set1i(P.comp, 'uMask', 1);
+      gl.set1i(P.comp, 'uCov', 2);
       gl.set1i(P.present, 'uTex', 0);
     }
 
@@ -204,7 +206,8 @@
         return 'selected ' + ((r.message || '').split('\n')[0] || r.uid) +
           (r.subKey ? '  [o -> ' + r.subKey + ']' : '') + hint;
       }
-      if (sel.kind === 'asset') return 'selected asset ' + r.name +
+      if (sel.kind === 'asset') return 'selected ' +
+        (r.kind === 'splat' ? 'splat ' : 'asset ') + r.name +
         (r.subKey ? '  [o -> ' + r.subKey + ']' : '') + hint;
       if (sel.kind === 'link') return 'selected link arrow ' + r.a + ' -> ' + r.b;
       return 'selected filler cube';
@@ -259,9 +262,17 @@
       /* -- scene pass into the RT (clear like the app: black, depth 1) ------ */
       g.bindFramebuffer(g.FRAMEBUFFER, this.targets.rt.fbo);
       g.viewport(0, 0, w, h);
+      g.drawBuffers([g.COLOR_ATTACHMENT0]);
       g.clearColor(...W.background, 1);
       g.depthMask(true);
       g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT);
+      if (this.targets.rt.covTex) {
+        /* splat coverage starts at zero (viewport_paint._rt_cov_clear twin).
+         * clearBufferfv zeroes ONE attachment directly — drawBuffers must
+         * stay contiguous from 0 in WebGL2, so the old [COLOR_ATTACHMENT1]
+         * swap is an INVALID_OPERATION no-op. */
+        g.clearBufferfv(g.COLOR, 1, new Float32Array([0, 0, 0, 0]));
+      }
       g.enable(g.DEPTH_TEST);
       g.disable(g.BLEND);
 
@@ -270,7 +281,7 @@
       const eye = this.camera.position();
       const view = M.lookAt(eye, this.camera.target);
       const mvp = M.mul(proj, view);
-      this.model.drawScene(mvp, eye);
+      this.model.drawScene(mvp, view, eye, w, h);
 
       /* -- selection mask pass (no depth, no blend — mask slots per channel) */
       g.bindFramebuffer(g.FRAMEBUFFER, this.targets.sel.fbo);
@@ -297,6 +308,8 @@
       g.useProgram(this.progs.comp.p);
       g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, this.targets.rt.tex);
       g.activeTexture(g.TEXTURE1); g.bindTexture(g.TEXTURE_2D, this.targets.sao.tex);
+      g.activeTexture(g.TEXTURE2);
+      g.bindTexture(g.TEXTURE_2D, this.targets.rt.covTex || this.targets.sao.tex);
       this.gl.set1f(this.progs.comp, 'uUseMask', this.flags.sao ? 1.0 : 0.0);
       this.gl.draw(this.quad_comp, g.TRIANGLES, 3);
 
@@ -366,7 +379,7 @@
       for (const key of ['rt', 'sao', 'blur', 'final', 'sel']) {
         gl.releaseTarget(this.targets[key]);
       }
-      this.targets.rt = gl.target(w, h, { depth: true });
+      this.targets.rt = gl.target(w, h, { depth: true, cov: true });
       this.targets.sao = gl.target(w, h, {});
       this.targets.blur = gl.target(w, h, {});
       this.targets.final = gl.target(w, h, {});
