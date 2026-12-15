@@ -9,7 +9,12 @@ Button mapping:
     MIDDLE = PAN UP/DOWN along world Y
     RIGHT  = ROTATE (orbit)
     WHEEL  = DOLLY
-Clamps: distance 100..800, polar <= 90 deg, home pose = (0,200,-400)@origin.
+Clamps: distance 100..800 (View ▸ Free Zoom lifts this to 5..20000),
+polar <= 90 deg, home pose = (0,200,-400)@origin.
+
+The projection's clip planes live on the camera (near/far, Edit ▸ Camera
+Clipping Planes…): paint, picking and the SAO depth uniforms all read them,
+so the pick ray always matches what the frame shows.
 """
 
 from __future__ import annotations
@@ -22,10 +27,25 @@ from mindmap.spec_constants import CAMERA, CONTROLS
 MIN_TARGET_Y = -100.0
 MAX_TARGET_Y = 600.0
 
+# frustum clip-plane bands for set_clipping() (Edit ▸ Camera Clipping Planes…);
+# the defaults still come from the CAMERA spec
+CLIP_NEAR_MIN = 0.01
+CLIP_NEAR_MAX = 100.0
+CLIP_FAR_MIN = 100.0
+CLIP_FAR_MAX = 20000.0
+
+# free-zoom bands (View ▸ Free Zoom): the spec dolly clamp is replaced by these
+# wide safety rails — never zero distance (NaN spherical), never beyond the
+# far-plane ceiling the clipping dialog can set.
+FREE_MIN_DISTANCE = 5.0
+FREE_MAX_DISTANCE = 20000.0
+
 
 class OrbitCamera:
     def __init__(self):
         self.target = [0.0, 0.0, 0.0]
+        # View ▸ Free Zoom: set before the first _clamp_dist call below.
+        self.free_zoom = False
         # derive spherical from CAMERA.start_position relative to start_target
         px, py, pz = CAMERA.start_position
         tx, ty, tz = CAMERA.start_target
@@ -35,6 +55,10 @@ class OrbitCamera:
         self.elevation = math.asin(max(-1.0, min(1.0, dy / self.distance)))
         self.azimuth = math.atan2(dx, -dz)     # 0 => behind camera on -Z, like web home
         self.screen_space_panning = CONTROLS.screen_space_panning
+        # frustum clip planes (Edit ▸ Camera Clipping Planes…): live state, not
+        # saved in scene.json — every launch starts from the spec defaults.
+        self.near = CAMERA.near
+        self.far = CAMERA.far
 
     # ---- derived state -------------------------------------------------------
     def position(self) -> tuple[float, float, float]:
@@ -46,6 +70,8 @@ class OrbitCamera:
         )
 
     def _clamp_dist(self, d: float) -> float:
+        if self.free_zoom:
+            return max(FREE_MIN_DISTANCE, min(FREE_MAX_DISTANCE, d))
         return max(CONTROLS.min_distance, min(CONTROLS.max_distance, d))
 
     @staticmethod
@@ -67,6 +93,26 @@ class OrbitCamera:
 
     def wheel_dolly(self, delta_y: float) -> None:
         self.dolly(1.0 + delta_y * 0.0015)
+
+    def set_clipping(self, near: float, far: float) -> tuple[float, float]:
+        """Retune the frustum clip planes (Edit ▸ Camera Clipping Planes…).
+        Clamped into the CLIP_* bands; a pair with near >= far keeps the far
+        plane and pulls near down to half of it. Returns the effective pair."""
+        near = max(CLIP_NEAR_MIN, min(CLIP_NEAR_MAX, float(near)))
+        far = max(CLIP_FAR_MIN, min(CLIP_FAR_MAX, float(far)))
+        if near >= far:
+            near = far * 0.5
+        self.near, self.far = near, far
+        return self.near, self.far
+
+    def set_free_zoom(self, on: bool) -> bool:
+        """View ▸ Free Zoom: swap the spec 100..800 dolly clamp for the wide
+        FREE_MIN..FREE_MAX safety rails. Turning it OFF re-clamps the current
+        distance at once, instead of snapping on the next wheel tick."""
+        self.free_zoom = bool(on)
+        if not self.free_zoom:
+            self.distance = self._clamp_dist(self.distance)
+        return self.free_zoom
 
     def pan(self, dx_px: float, dy_px: float, view_h: int = 600) -> None:
         """Left-drag pan. screen_space_panning=False (default): pan along the

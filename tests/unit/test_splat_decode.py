@@ -124,6 +124,32 @@ def test_ply_full_sh_band_stored(tmp_path):
     assert p["sh"][0, 0] == 0 and p["sh"][0, 44] == 44
 
 
+def test_ply_opacity_linear_variant(tmp_path):
+    """PlayCanvas/SuperSplat exports carry opacity_linear (alpha already
+    applied) instead of the logit opacity: use as-is, clamp >1 (merged
+    splats), never re-sigmoid."""
+    props = [(n, t) for n, t in _STD_PROPS if n != "opacity"] \
+        + [("opacity_linear", "f4")]
+    rows = [_std_row(opacity_linear=0.25), _std_row(opacity_linear=1.8),
+            _std_row(opacity_linear=-0.2)]
+    _ply(tmp_path / "lin.ply", rows, props)
+    p = load_payload(tmp_path / "lin.ply")
+    assert p["fmt"] == "ply" and p["n"] == 3
+    assert p["alpha"][0] == pytest.approx(0.25, rel=1e-3)
+    assert p["alpha"][1] == pytest.approx(1.0)
+    assert p["alpha"][2] == pytest.approx(0.0)
+
+
+def test_ply_prefers_opacity_linear_when_both(tmp_path):
+    """Both attributes present (decimated SOG v3 re-export): the linear one
+    is authoritative, sigmoid(0)=0.5 must NOT appear."""
+    props = _STD_PROPS + [("opacity_linear", "f4")]
+    rows = [_std_row(opacity=0.0, opacity_linear=0.9)]
+    _ply(tmp_path / "both.ply", rows, props)
+    p = load_payload(tmp_path / "both.ply")
+    assert p["alpha"][0] == pytest.approx(0.9, rel=1e-3)
+
+
 def test_ply_incremental_matches_full(tmp_path):
     rows = [_std_row(x=float(i), y=i * 2, z=-i, opacity=i - 3)
             for i in range(500)]

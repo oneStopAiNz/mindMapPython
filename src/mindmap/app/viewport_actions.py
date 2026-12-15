@@ -155,6 +155,22 @@ class ActionsMixin:
         self.camera.screen_space_panning = not self.camera.screen_space_panning
         return self.camera.screen_space_panning
 
+    def set_clipping(self, near: float, far: float) -> tuple[float, float]:
+        """Edit ▸ Camera Clipping Planes…: retune the render camera's frustum.
+        A render setting like fog (§9) — not an undo step, not stored in
+        scene.json; paint + picking + SAO follow the new planes next frame."""
+        eff = self.camera.set_clipping(near, far)
+        self.update()
+        return eff
+
+    def toggle_free_zoom(self) -> bool:
+        """View ▸ Free Zoom: lift the spec dolly clamp (100..800 -> 5..20000).
+        Session-only like the other camera settings; disabling re-clamps the
+        distance back inside the spec band immediately."""
+        on = self.camera.set_free_zoom(not self.camera.free_zoom)
+        self.update()
+        return on
+
     @record_edit
     def add_topic(self, message, color, add_light):
         self.next_topic_idx += 1

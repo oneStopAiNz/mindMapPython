@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from mindmap.app.clipping import ClippingDialog
 from mindmap.app.color_popup import ColorPopupMixin
 from mindmap.app.dialogs import (AddTopicDialog, AssetImportDialog, ColorPanel,
                                  TextPanel)
@@ -126,6 +127,7 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
         self.text_panel.hide()
         self._popup_open = False
         self._edit_open = False              # viewport undo scope held by a popup
+        self._clip_dlg = None                # Edit ▸ Clipping Planes… dialog (modeless)
         self._color_backup = None            # (base colour, overrides) for Cancel
         self._text_backup = None             # absolute label transform for Esc-revert
         self._slider = PanelSlider()
@@ -438,6 +440,16 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
         self._sync_menu("screen_pan", on)
         self.set_status(f"screen-space panning {'ON' if on else 'OFF'}")
 
+    def act_free_zoom(self):
+        """View ▸ Free Zoom: wheel dolly beyond the spec 100..800 clamp."""
+        on = self.viewport.toggle_free_zoom()
+        self._sync_menu("free_zoom", on)
+        if on:
+            self.set_status("free zoom ON — dolly range 5..20000 (spec 100..800 lifted)")
+        else:
+            d = self.viewport.camera.distance
+            self.set_status(f"free zoom OFF — spec 100..800 restored (distance {d:.0f})")
+
     def act_delete(self):
         res = self.viewport.delete_selected()
         if res and res[0] == "asset":
@@ -455,6 +467,19 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
         target = self.viewport.focus_selection()
         if target is not None:
             self.set_status(f"focus {target} (pose recorded)")
+
+    def act_clipping(self):
+        """Edit ▸ Camera Clipping Planes…: modeless near/far sliders that
+        retune the render camera live (app/clipping.py). One instance per
+        window — reopening re-syncs it to the planes the sliders last set."""
+        if self._clip_dlg is None:
+            self._clip_dlg = ClippingDialog(self.viewport, self)
+        self._clip_dlg.sync()
+        self._clip_dlg.show()
+        self._clip_dlg.raise_()
+        self._clip_dlg.activateWindow()
+        c = self.viewport.camera
+        self.set_status(f"clipping: near {c.near:g} · far {c.far:g}")
 
     def act_light_or_link(self):
         self.set_status(self.viewport.light_or_link())

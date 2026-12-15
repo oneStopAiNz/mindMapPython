@@ -142,6 +142,8 @@ def install_menus(window) -> dict:
         lambda: window.act_rearrange(True), shortcut="Ctrl+R")
     add(m, "Re-Arrange Map\t scene order",
         lambda: window.act_rearrange(False), shortcut="Ctrl+Shift+R")
+    # live frustum near/far sliders for the render camera (app/clipping.py)
+    add(m, "Camera &Clipping Planes…", window.act_clipping)
     m.addSeparator()
     add(m, "Edit &Text\t t", window.act_text)
     add(m, "Topic &Color\t c", window.act_color)
@@ -182,6 +184,11 @@ def install_menus(window) -> dict:
     toggles["screen_pan"] = add(m, "&Screen-Space Panning", window.act_screen_pan,
                                 checkable=True, shortcut="Ctrl+Shift+S",
                                 checked=vp.camera.screen_space_panning)
+    # lifts the spec dolly clamp 100..800 -> 5..20000 (render/camera.py);
+    # no Ctrl chord: kept menu-only so it never races the bare/ctrl keymap.
+    toggles["free_zoom"] = add(m, "&Free Zoom", window.act_free_zoom,
+                               checkable=True,
+                               checked=vp.camera.free_zoom)
     toggles["shadow"] = add(m, "Shadow Toggle (&SAO)", window.act_shadow_toggle,
                             checkable=True, shortcut="Ctrl+A",
                             checked=vp.sao_enabled)

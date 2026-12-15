@@ -188,7 +188,8 @@ class PaintMixin:
         # coverage channel must start at zero.
         self._rt_cov_clear.clear(color=(0.0, 0.0, 0.0, 0.0))
         self._rt_fbo.use()
-        proj = perspective(CAMERA.fov, w / h, CAMERA.near, CAMERA.far)
+        # the clip planes follow the camera (Edit ▸ Camera Clipping Planes…)
+        proj = perspective(CAMERA.fov, w / h, self.camera.near, self.camera.far)
         eye = self.camera.position()
         view = look_at(eye, self.camera.target)
         mvp = (proj @ view)

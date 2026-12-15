@@ -12,7 +12,7 @@ import moderngl
 import numpy as np
 
 from mindmap.render.matrix import mb
-from mindmap.spec_constants import CAMERA, WORLD
+from mindmap.spec_constants import WORLD
 
 
 class PostFxMixin:
@@ -80,8 +80,8 @@ class PostFxMixin:
             self._rt_depth_tex.use(0)
             self.p_sao["uProj"].write(mb(proj))
             self.p_sao["uInvProj"].write(mb(np.linalg.inv(proj).astype("f4")))
-            self.p_sao["uNear"].value = CAMERA.near
-            self.p_sao["uFar"].value = CAMERA.far
+            self.p_sao["uNear"].value = self.camera.near
+            self.p_sao["uFar"].value = self.camera.far
             self.p_sao["uSize"].value = (w, h)
             self.p_sao["uScale"].value = WORLD.sao["saoScale"]
             self.p_sao["uIntensity"].value = WORLD.sao["saoIntensity"]
@@ -89,7 +89,7 @@ class PostFxMixin:
             self.p_sao["uKernelRadius"].value = WORLD.sao["saoKernelRadius"]
             self._quad_vaos[id(self.p_sao)].render(moderngl.TRIANGLES)
 
-            cutoff = 0.01 * (CAMERA.far - CAMERA.near)          # saoBlurDepthCutoff
+            cutoff = 0.01 * (self.camera.far - self.camera.near)   # saoBlurDepthCutoff
             for prog, src_tex, dst_rt in ((self.p_vblur, self._sao_tex, self._blur_rt),
                                           (self.p_hblur, self._blur_tex, self._sao_rt)):
                 dst_rt.use()
@@ -97,8 +97,8 @@ class PostFxMixin:
                 src_tex.use(0)
                 self._rt_depth_tex.use(1)
                 prog["uSize"].value = (w, h)
-                prog["uNear"].value = CAMERA.near
-                prog["uFar"].value = CAMERA.far
+                prog["uNear"].value = self.camera.near
+                prog["uFar"].value = self.camera.far
                 prog["uDepthCutoff"].value = cutoff
                 self._quad_vaos[id(prog)].render(moderngl.TRIANGLES)
 

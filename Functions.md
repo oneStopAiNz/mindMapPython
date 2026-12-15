@@ -108,9 +108,9 @@ next to the exe).
   | OUTLINER | Toggles the Scene Outliner window (§2, "Scene Outliner") |
 - **Native menu bar** (replaces the web app's blue floating-button rail, D25):
   - **File**: Save Scene… `Ctrl+S` · Load Scene… `Ctrl+O` · Go Back `Alt+Left` / Scene Home `Alt+Home` / Go Forward `Alt+Right` (§6.11) · Add 3D Assets… `Ctrl+I` (GLB + splats, §7) · **Import Video → Mind Map…** `Ctrl+Shift+V` (§6.14) · **Export HTML Viewer…** `Ctrl+Shift+H` (§6.13) · Exit `Ctrl+Q`
-  - **Edit**: Undo `Ctrl+Z` · Redo `Ctrl+Shift+Z` · Add Topic… `Ctrl+T` · Duplicate `Ctrl+D` · Delete · Focus Selection `Ctrl+F` · **Re-Arrange Map** `Ctrl+R` (by video time) / **scene order** `Ctrl+Shift+R` (§6.15) · Edit Text · Topic Color · **Attach Images…** `Ctrl+Shift+I` (`i`) (§6.12) · **Sub-Scene (open/create)** `Ctrl+Shift+O` (§6.10) · **Jump to Video Point** `Ctrl+Shift+B` (`v`) (§6.14)
+  - **Edit**: Undo `Ctrl+Z` · Redo `Ctrl+Shift+Z` · Add Topic… `Ctrl+T` · Duplicate `Ctrl+D` · Delete · Focus Selection `Ctrl+F` · **Re-Arrange Map** `Ctrl+R` (by video time) / **scene order** `Ctrl+Shift+R` (§6.15) · **Camera Clipping Planes…** (§6.16) · Edit Text · Topic Color · **Attach Images…** `Ctrl+Shift+I` (`i`) (§6.12) · **Sub-Scene (open/create)** `Ctrl+Shift+O` (§6.10) · **Jump to Video Point** `Ctrl+Shift+B` (`v`) (§6.14)
   - **Transform**: Translate/Rotate/Scale gizmo · Local/World space toggle · Gizmo Bigger `Ctrl++` · Gizmo Smaller `Ctrl+-` · Gizmo Size Reset `Ctrl+0`
-  - **View** (checkable, kept in sync with keyboard state): Camera Home `Ctrl+H` · **Fullscreen Viewport** `F12` (§2) · Show Link Helpers `Ctrl+L` · Select/Edit Mode `Ctrl+E` · Screen-Space Panning `Ctrl+Shift+S` · Shadow Toggle (SAO) `Ctrl+A` · **Black Fog** `Ctrl+B` (§9) · **Image Gallery…** `Ctrl+Shift+G` (§6.12) · **Scene Outliner** `Ctrl+G` (the checkmark mirrors the window state — closing it from its own title bar unticks it too)
+  - **View** (checkable, kept in sync with keyboard state): Camera Home `Ctrl+H` · **Fullscreen Viewport** `F12` (§2) · Show Link Helpers `Ctrl+L` · Select/Edit Mode `Ctrl+E` · Screen-Space Panning `Ctrl+Shift+S` · **Free Zoom** (§8) · Shadow Toggle (SAO) `Ctrl+A` · **Black Fog** `Ctrl+B` (§9) · **Image Gallery…** `Ctrl+Shift+G` (§6.12) · **Scene Outliner** `Ctrl+G` (the checkmark mirrors the window state — closing it from its own title bar unticks it too)
   - **Help**: Mouse && Shortcuts… — a controls sheet **generated live from the keymap**, so it can never drift from actual bindings.
 - **Status bar**: every action reports there (selections, edits, imports, undo state).
 - **Fullscreen viewport mode (`F12`)** (`app/fullscreen.py`, 2026-12-14): F12
@@ -800,6 +800,34 @@ Works on any scene, not just video maps.
   *Re-Arrange Map — scene order* `Ctrl+Shift+R` (menu-bar Ctrl-chords per D25
   — bare `r` still arms the scale gizmo).
 
+### 6.16 Camera clipping planes (Edit ▸ Camera Clipping Planes…)
+
+The render camera's frustum near/far planes — which control how close geometry
+can get before it is sliced away and how far the depth range reaches — are
+adjustable **live** through a small modeless dialog (`app/clipping.py`).
+
+* **Sliders, not spinboxes:** *Near plane* 0.1–100.0 (0.1 steps) and *Far
+  plane* 100–10000 world units. Every slider tick rewrites `OrbitCamera.near`
+  / `.far`, so the viewport re-clips **while you drag** — and because the
+  dialog is modeless, you can orbit, dolly and double-click-fly between moves
+  to inspect the new frustum from any pose. Value labels sit beside each
+  slider; the status bar reports the effective pair.
+* **Reset button** restores the spec defaults (near 1.0 · far 1000.0,
+  `spec_constants.CAMERA`). **Close** merely hides the dialog; reopening
+  (same instance) re-syncs the sliders to the camera's current planes — a
+  programmatic `viewport.set_clipping()` is reflected too.
+* **What follows the planes:** the projection in `paintGL`
+  (`viewport_paint.py`), the pick ray (`viewport_pick.py` — so selection
+  always matches what is rendered), and the SAO post chain's `uNear`/`uFar`
+  depth-reconstruction uniforms plus its depth-cut-off (`viewport_postfx.py`).
+* **Sanity clamps:** `OrbitCamera.set_clipping` keeps near inside
+  0.01–100 and far inside 100–20000, and a pair with near ≥ far pulls the
+  near plane down to half the far plane; the dialog's ranges make that
+  unreachable through the UI.
+* **Render setting, like Black Fog (§9):** never an undo step and not stored
+  in `scene.json` — each launch starts from the spec defaults. The
+  exported HTML viewer (§6.13) also always ships the spec values.
+
 ---
 
 ## 7. GLB assets & Gaussian splats
@@ -844,11 +872,16 @@ Works on any scene, not just video maps.
   `"kind": "splat"` (auto-detected from the `.ply`/`.splat` extension).
 - **Formats**: standard 3DGS binary `.ply` (INRIA/Postshot layout, full or
   DC-only SH) and antimatter15 `.splat` (32 B records, or legacy 16 B ones
-  rendered as isotropic spheres). Y-down captures are auto-flipped upright
+  rendered as isotropic spheres). PlayCanvas/SuperSplat exports are accepted
+  too: their `opacity_linear` attribute (linear alpha, sometimes alongside
+  `opacity`, sometimes above 1 after decimation/merging — used in preference
+  and clamped) is honoured, so files from the PlayCanvas splat library load
+  as-is. Y-down captures are auto-flipped upright
   and origin-normalized at decode; `f_rest` stays in the capture frame so
   view-dependent colour matches the source renderer. (`.ksplat`/`.spz`
   remain future options — every exporter toolchain round-trips through the
-  two supported containers.)
+  two supported containers. PlayCanvas's *compressed* `.ply` variant —
+  u16/u8-quantised attributes — is not yet recognised.)
 - **Entity parity**: splats are full asset entities — click-select, gizmo
   move/rotate/scale, `d` duplicate, `Delete`, titles (`t`), image
   attachments (§6.12), optional point lights (`l`), colours (`c`), sub-scene
@@ -917,7 +950,7 @@ drop-in survives a re-import.
 | Left-drag | Pan (world-plane by default; camera-plane when screen-space panning is ON) |
 | Middle-drag | Pan **up/down along world Y** (app addition, D25) |
 | Right-drag | Orbit |
-| Wheel | Dolly in/out (clamped 100–800 distance) |
+| Wheel | Dolly in/out (clamped 100–800 distance; **Free Zoom** lifts it, §8) |
 | Touch 1-finger / 2-finger | Pan / Dolly+Rotate |
 
 - Orbit with damping (factor 0.05); polar angle clamped ≤ 90° — never below
@@ -934,6 +967,18 @@ drop-in survives a re-import.
 - **Child tour** (`PageDown` / `PageUp`): walk the selected topic's linked
   neighbours in order, flying to each; wraps. The PageDown→PageUp double-advance
   off-by-one (spec §7.2) is faithfully reproduced.
+- **Clipping planes** (Edit ▸ *Camera Clipping Planes…*, §6.16): the near/far
+  planes live ON the camera (`OrbitCamera.near`/`.far`, spec defaults
+  1.0/1000.0) and drive paint, picking and SAO depth together; the modeless
+  slider dialog retunes them interactively. Session-only — not in `scene.json`.
+- **Free Zoom** (View menu, checkable): swaps the spec dolly clamp
+  (100–800 — web OrbitControls values kept as app defaults) for wide safety
+  rails **5–20000**, so the wheel can push right up into a topic or orbit far
+  out over the skyline. Turning it OFF re-clamps the distance to 100–800
+  *immediately* rather than snapping on the next wheel tick. Two side notes:
+  pan speed scales with distance, so far-out drags sweep huge ground; and a
+  distant view can run past the far clip plane — retune it via §6.16.
+  Session-only, like the other camera settings (no key chord; menu surface).
 
 ---
 
@@ -1276,6 +1321,8 @@ viewport keys even when the gallery is open beside the 3D view.
 | Link curves + draggable arrow anchors | `src/mindmap/render/procedural.py` (`link_anchor`), `src/mindmap/render/sceneops.py` (`LinkHelperAdapter`), `viewport_paint.py` (`_rebuild_dynamic`) |
 | Edits: add/delete/duplicate, **links**, tours, camera api | `src/mindmap/app/viewport_actions.py` |
 | **Re-Arrange Map (§6.15)**: timestamp order + no-overlap layout | pure algorithm `src/mindmap/render/relayout.py` (seed wedges → AABB relax → compact → scale-out), viewport action + window helper `src/mindmap/app/viewport_relayout.py`, tests `tests/unit/test_relayout.py` |
+| **Camera Clipping Planes (§6.16)**: live near/far sliders | state + clamps `src/mindmap/render/camera.py` (`set_clipping`), viewport action `app/viewport_actions.py`, modeless dialog `src/mindmap/app/clipping.py`, consumers `viewport_paint.py`/`viewport_pick.py`/`viewport_postfx.py`, tests `tests/unit/test_clipping.py` |
+| **Free Zoom (View)**: dolly clamp 100–800 → 5–20000 | state + rails `src/mindmap/render/camera.py` (`free_zoom`, `set_free_zoom`, `FREE_MIN/MAX_DISTANCE`), viewport action `app/viewport_actions.py` (`toggle_free_zoom`), menu toggle `app/menubar.py`, action `app/window.py`, tests `tests/unit/test_free_zoom.py` |
 | Sub-scenes (`o`): seed, folder naming, link persistence | `src/mindmap/app/subscene.py` |
 | HTML viewer export: scenes/assets/textures packing, payload, viewer | `src/mindmap/htmlexport/` (`collect.py`, `build.py`, `bake.py`, `pack.py`, `style.py` + `static/*.js`), GUI glue `src/mindmap/app/export_html.py`, CLI `--export-html` / `MINDMAP_EXPORT` |
 | Image attachments: uid store, sidecar tags, search | `src/mindmap/images.py` (Qt-free), `src/mindmap/app/images_ui.py` |

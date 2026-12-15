@@ -80,7 +80,8 @@ class PickMixin:
     # ------------------------------------------------------------------ picking
     def _ray(self, x, y):
         w, h = max(self.width(), 1), max(self.height(), 1)
-        proj = perspective(CAMERA.fov, w / h, CAMERA.near, CAMERA.far)
+        # same live clip planes as paintGL, so picks match what is rendered
+        proj = perspective(CAMERA.fov, w / h, self.camera.near, self.camera.far)
         view = look_at(self.camera.position(), self.camera.target)
         inv = np.linalg.inv(proj @ view)
         nx, ny = x / w * 2 - 1, 1 - y / h * 2
