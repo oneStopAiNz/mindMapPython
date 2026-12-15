@@ -21,6 +21,9 @@ from mindmap.app.history import record_edit
 from mindmap.entities import AssetEntity
 from mindmap.render.matrix import mb, trs
 
+ASSET_IMPORT_SCALE = 100.0      # entry transform for user imports (GLB & splat);
+                                # splats re-fit it once the payload decodes
+
 
 class AssetMixin:
     """Viewport asset pipeline; needs self.asset_* attrs + self.p_tex/_asset_gpu."""
@@ -37,6 +40,10 @@ class AssetMixin:
         node["sha"] = None
         node["center"] = None
         node["half"] = None
+        # splat import auto-fit bookkeeping (viewport_splats._splat_autofit):
+        # survives save/load so a fitted or hand-authored scale is never
+        # silently refitted
+        node["auto_fitted"] = bool(entry.get("auto_fitted", False))
         node["uid"] = str(entry.get("uid") or "") or str(uuid.uuid4())
         # uid: persisted with the manifest so image attachments (mindmap/
         # images.py) keep resolving to the same asset across save/load
@@ -84,11 +91,15 @@ class AssetMixin:
                                        + len(self._splat_decoders))
 
     @record_edit
-    def add_asset_paths(self, files, origin=None, spacing=160.0, scale=100.0):
+    def add_asset_paths(self, files, origin=None, spacing=160.0,
+                        scale=ASSET_IMPORT_SCALE):
         """User-facing import (ADD GLB button / drag-drop). Returns node count.
 
         Placed in a row starting at the insertion marker (x,z), seated on the
-        ground by the loader pump; manifest-friendly absolute paths.
+        ground by the loader pump; manifest-friendly absolute paths. Freshly
+        imported SPLATS are additionally auto-scaled once their payload decodes
+        (viewport_splats._splat_autofit) — capture units vary ~1000x, so the
+        GLB 100.0 default is meaningless until size is known.
 
         Appends to the live scene instead of rebuilding from the manifest: a
         previously added asset the user moved with the gizmo keeps its current
@@ -113,6 +124,8 @@ class AssetMixin:
             node = self._new_asset_node(entry)
             self.asset_nodes.append(node)
             self.asset_manifest.append(entry)
+            if node["kind"] == "splat":
+                node["_splat_fit"] = True        # fit scale once on first ready
             files_cache = (self._splat_files if node["kind"] == "splat"
                            else self._asset_files)
             if entry["file"] in files_cache:
@@ -203,7 +216,9 @@ class AssetMixin:
                    else self._asset_payloads).get(sha)
         if node.get("kind") == "splat":
             # splats were never saved by the D20-era builder: no legacy lift
-            # to heal — just refresh the oriented AABB and go.
+            # to heal — auto-fit the import scale, refresh the oriented AABB,
+            # and go.
+            self._splat_autofit(node, payload)
             self._asset_recompute(node)
             self.update()
             return
@@ -264,6 +279,8 @@ class AssetMixin:
                     "uid": str(x.get("uid") or ""),
                         # "glb" | "splat" — additive schema (splat plan D-a)
                         "kind": x.get("kind", "glb"),
+                        # import auto-fit already applied / scale authored
+                        "auto_fitted": bool(x.get("auto_fitted", False)),
                         "transform": {"position": [float(v) for v in tr["position"]],
                                       "rotation": [float(v) for v in tr["rotation"]],
                                       "scale": [float(v) for v in tr["scale"]]},

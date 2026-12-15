@@ -18,11 +18,14 @@ composite can skip splat pixels (revised D-b, see plan log).
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from mindmap.assets.culler import aabb_visible, frustum_planes
 from mindmap.assets.glb import AssetError
 from mindmap.assets.splat import SplatDecoder
+from mindmap.app.viewport_assets import ASSET_IMPORT_SCALE
 from mindmap.render.matrix import trs
 from mindmap.render.splatsort import resort_needed, sort_depths, sort_order
 from mindmap.render.splatgpu import SplatGpu
@@ -30,6 +33,22 @@ from mindmap.spec_constants import CAMERA
 
 SPLAT_PUMP_BYTES = 6 << 20        # per-frame decode budget (~6 MB)
 _EMA_ALPHA = 0.15                 # perf rolling average weight
+
+# Import auto-fit: capture units are arbitrary (0.4-unit dragon vs 736-unit
+# piazza), so the shared 100.0 entry scale is meaningless for splats. A
+# fresh import instead scales the payload's robust (p1-p99) extent to this
+# many scene units — comparable to the camera working range (400) and a few
+# topic spacings, so every capture reads at the same size.
+SPLAT_FIT_EXTENT = 280.0
+SPLAT_FIT_LIMIT = (0.02, 5000.0)  # sane node-scale band for fit results
+
+
+def splat_fit_scale(payload) -> float:
+    """Node scale that fits one splat capture into the scene grid."""
+    ext = float(payload.get("robust_extent") or 0.0)
+    if not math.isfinite(ext) or ext <= 1e-9:        # degenerate capture
+        return ASSET_IMPORT_SCALE
+    return float(np.clip(SPLAT_FIT_EXTENT / ext, *SPLAT_FIT_LIMIT))
 
 
 def _ema(prev, sample: float) -> float:
@@ -120,6 +139,29 @@ class SplatMixin:
                     and node["state"] == "pending":
                 node["state"] = "error"
 
+    # ------------------------------------------------------------------ fit
+    def _splat_autofit(self, node, payload):
+        """One-time import normalisation of the node scale (the median-centred
+        pivot comes from the payload itself). Fitted when:
+
+        * the node was just imported (``_splat_fit`` marker from
+          add_asset_paths), or
+        * a scene saved BEFORE auto-fit existed is reloaded: the transform is
+          still the untouched 100.0 entry default and the node never went
+          through add_asset_paths this session (D23-style one-time healing;
+          the fitted value + auto_fitted flag persist on the next save).
+
+        Any other scale is hand-authored (gizmo or manifest) and respected."""
+        if payload is None or node.get("auto_fitted"):
+            return
+        fresh = node.pop("_splat_fit", False)
+        s = node["transform"]["scale"]
+        untouched_default = all(abs(v - ASSET_IMPORT_SCALE) <= 1e-9 for v in s)
+        if not fresh and not untouched_default:
+            return
+        node["transform"]["scale"] = [splat_fit_scale(payload)] * 3
+        node["auto_fitted"] = True
+
     # ------------------------------------------------------------------ model
     def _splat_model(self, node) -> np.ndarray:
         return trs(position=self._asset_effective_pos(node),
@@ -127,13 +169,18 @@ class SplatMixin:
                    scale=node["transform"]["scale"])
 
     def _splat_recompute(self, node, payload):
-        """World-space AABB of the oriented bbox (culling, picking, outlines).
-        Payload centers are origin-normalized, so the bbox mid IS the node
-        translation offset — A @ mid is zero, keep the general form anyway."""
+        """World-space AABB of the ORIENTED ROBUST bbox (p1-p99 — culling,
+        picking, outlines, node draw order). Payload centers are
+        median-normalized (the pivot IS the median of the splat centres), so
+        the box mid is a small non-zero offset from the node translation —
+        folded in below. The hard bbox would make focus ('f'), the selection
+        box and the per-node sort centroid span thousands of units of empty
+        air around captures whose dense mass is far smaller (store piazzo:
+        ~13-unit subject inside a 736-unit floater halo)."""
         M = self._splat_model(node)
         A = np.asarray(M)[:3, :3]
-        mn = np.asarray(payload["bbox_min"], "f8")
-        mx = np.asarray(payload["bbox_max"], "f8")
+        mn = np.asarray(payload["robust_min"], "f8")
+        mx = np.asarray(payload["robust_max"], "f8")
         c = A @ ((mn + mx) * 0.5) + np.asarray(M)[:3, 3]
         h = np.abs(A) @ ((mx - mn) * 0.5)
         node["center"] = [float(v) for v in c]

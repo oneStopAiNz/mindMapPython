@@ -104,6 +104,9 @@ def normalize(entries) -> list:
             "file": e["file"],
             "name": e.get("name") or Path(e["file"]).stem,
             "kind": entry_kind(e["file"], e),               # D-a: "glb" | "splat"
+            # splat import auto-fit already applied (splat plan M5): keeps a
+            # fitted/hand-authored scale from being silently refit on reload
+            "auto_fitted": bool(e.get("auto_fitted", False)),
             "transform": {"position": _xyz(tr.get("position")),
                           "rotation": _xyz(tr.get("rotation")),
                           "scale": [float(s) for s in scale]},

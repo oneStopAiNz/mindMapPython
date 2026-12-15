@@ -877,11 +877,27 @@ adjustable **live** through a small modeless dialog (`app/clipping.py`).
   `opacity`, sometimes above 1 after decimation/merging — used in preference
   and clamped) is honoured, so files from the PlayCanvas splat library load
   as-is. Y-down captures are auto-flipped upright
-  and origin-normalized at decode; `f_rest` stays in the capture frame so
+  and origin-normalized at decode (re-centred on the **median** splat centre,
+   not the bbox mid); `f_rest` stays in the capture frame so
   view-dependent colour matches the source renderer. (`.ksplat`/`.spz`
   remain future options — every exporter toolchain round-trips through the
   two supported containers. PlayCanvas's *compressed* `.ply` variant —
   u16/u8-quantised attributes — is not yet recognised.)
+- **Import auto-fit**: capture units are arbitrary (a tabletop scan and a
+  piazza differ ~1000×), so a freshly imported splat replaces the 100.0 GLB
+  entry default with a scale that fits the capture's **robust (p1–p99) extent**
+  to `SPLAT_FIT_EXTENT` scene units (default 280, in `viewport_splats.py`),
+  computed once when the payload finishes decoding. Grounding uses the same
+  robust stats (p1 floor), so the few percent of stray "floater" splats common
+  in store captures (piazzo spans 736 raw units but its dense mass is ~13)
+  neither dwarf the subject nor float it thousands of units into the air. The
+  node world AABB — focus (`f` fly-to, click-picking, selection outline,
+  inter-capture draw order, culling) — derives from the same robust box, so
+  "fly to" lands on the visible subject, not on floater-inflated empty space. The result persists in
+  `scene.json` via an additive `"auto_fitted": true` flag so later gizmo/
+  authored scales are never silently refit; scenes saved before this feature
+  (still at the untouched 100.0 default) are healed once on next load — the
+  same spirit as the D23 legacy-lift strip above.
 - **Entity parity**: splats are full asset entities — click-select, gizmo
   move/rotate/scale, `d` duplicate, `Delete`, titles (`t`), image
   attachments (§6.12), optional point lights (`l`), colours (`c`), sub-scene
@@ -1031,6 +1047,8 @@ drop-in survives a re-import.
   load files this app saves, and vice versa. Asset entries now carry a
   `"kind"` key (`"glb"` default when absent — old files load unchanged, web
   still ignores the whole list): `"splat"` entries are Gaussian captures (§7.1).
+  Splat entries also carry an additive `"auto_fitted"` flag (import auto-fit
+  scale already applied; §7.1) so reloads never refit an authored transform.
 - **LOAD** (File menu, LOAD button, CLI argument): staged, timer-driven
   rebuild with the floating progress wheel; detach gizmo → decode → topics →
   links → fillers → asset queue → selection re-arm → GL-safe rebuild
@@ -1253,7 +1271,9 @@ viewport keys even when the gallery is open beside the 3D view.
   pass each) — deeply interpenetrating clouds can sort imperfectly; splats
   cast no SAO onto OTHER objects (they receive none, via the coverage
   attachment, but the AO depth pass stays opaque-only); the selection stroke
-  on a splat is its AABB box, not a snug silhouette; the HTML viewer now
+  on a splat is its (robust, §7.1) AABB box, not a snug silhouette — so it
+  hugs the dense subject but individual stray splats can poke outside it;
+  the HTML viewer now
   renders splats (baked texel layout, CPU bucket sort re-run while the camera
   moves — expect a first-frame sort hitch on multi-million-splat captures,
   and prefer `--split` there); the GL 4.3 compute sorter is used when the

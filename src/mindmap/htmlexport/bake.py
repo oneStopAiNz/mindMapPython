@@ -295,16 +295,16 @@ def _heal_and_seat(node: dict, meta: dict) -> None:
 
 
 def _splat_world_aabb(payload: dict, node: dict):
-    """Viewport._splat_recompute twin: world AABB of the oriented payload
-    bbox under the node's trs transform (center/half feed picking, labels,
-    lights and the splat draw order — the app's _paint_splats sorts nodes by
-    exactly these centroids)."""
+    """Viewport._splat_recompute twin: world AABB of the oriented ROBUST
+    (p1-p99) payload box under the node's trs transform (center/half feed
+    picking, labels, lights and the splat draw order — the app's
+    _paint_splats sorts nodes by exactly these centroids)."""
     M = np.asarray(trs(position=node["effPos"],
                        rotation_euler=node["transform"]["rotation"],
                        scale=node["transform"]["scale"]), "f8")
     A = M[:3, :3]
-    mn = np.asarray(payload["bbox_min"], "f8")
-    mx = np.asarray(payload["bbox_max"], "f8")
+    mn = np.asarray(payload["robust_min"], "f8")
+    mx = np.asarray(payload["robust_max"], "f8")
     c = A @ ((mn + mx) * 0.5) + M[:3, 3]
     h = np.abs(A) @ ((mx - mn) * 0.5)
     return c, h

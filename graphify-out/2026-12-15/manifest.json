@@ -1280,5 +1280,11 @@
     "seen": 1797322498.093535,
     "ast_hash": "06191ecb25f79593a722c8f820ba2211",
     "semantic_hash": ""
+  },
+  "tests/test_architecture.py": {
+    "mtime": 1797323194.2618194,
+    "seen": 1797323211.9090943,
+    "ast_hash": "0214f0e1d5d2fe2962e0edf5f3e7b520",
+    "semantic_hash": ""
   }
 }

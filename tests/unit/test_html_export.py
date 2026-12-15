@@ -393,14 +393,14 @@ def test_splat_nodes_seat_aabb_dedupe_and_kinds(tmp_path, monkeypatch):
     assert a["sha"] == a2["sha"]                    # capture dedupe
     assert a["kind"] == "splat" and a["cullable"] is True
     pl = load_splat(ply)
-    # decoder bakes Rx(-90): (x,y,z)->(x,z,-y), then origin-normalizes, so the
-    # normalized bbox is x[-5,5] y[-15,15] z[-10,10] and seat_min_y = -15
-    assert a["effPos"] == pytest.approx([0, 15, 0], abs=1e-3)
-    assert a["center"] == pytest.approx([0, 15, 0], abs=1e-3)
-    assert a["half"] == pytest.approx([5, 15, 10], abs=1e-3)
-    assert float(pl["seat_min_y"]) == pytest.approx(-15.0, abs=0.05)
-    assert a2["effPos"] == pytest.approx([300, 30, 0], abs=1e-2)
-    assert a2["half"] == pytest.approx([10, 30, 20], abs=1e-2)
+    # median-recentered (pivot 0,0,0); robust seat p1=-29.1; node AABB = p1-p99
+    assert a["effPos"] == pytest.approx([0, 29.1, 0], abs=1e-2)
+    assert a["center"] == pytest.approx([4.85, 14.55, -9.7], abs=1e-2)
+    assert a["half"] == pytest.approx([4.85, 14.55, 9.7], abs=1e-2)
+    assert float(pl["seat_min_y"]) == pytest.approx(-29.1, abs=0.05)
+    assert a2["effPos"] == pytest.approx([300, 58.2, 0], abs=1e-1)
+    assert a2["center"] == pytest.approx([309.7, 29.1, -19.4], abs=1e-1)
+    assert a2["half"] == pytest.approx([9.7, 29.1, 19.4], abs=1e-1)
     # payload-side facts
     pa = meta["payloads"][a["sha"]]
     assert pa["hasSh"] is True and pa["approxShape"] is False

@@ -95,7 +95,8 @@ def test_ply_decode_bakes_values(tmp_path):
     assert p["sh"] is None and not p["has_sh"]
     # origin-normalized bounds + GLB-style derived seat
     assert np.all(np.abs((p["bbox_min"] + p["bbox_max"]) / 2) < 1e-3)
-    assert p["seat_min_y"] == pytest.approx(float(p["bbox_min"][1]))
+    # robust seat: near the bbox floor, but never the exact min (floaters)
+    assert p["seat_min_y"] == pytest.approx(float(p["bbox_min"][1]), abs=0.05)
     assert p["sha"] == file_sha1(tmp_path / "a.ply")
     assert p["bytes_cpu"] > 0
 
@@ -148,6 +149,23 @@ def test_ply_prefers_opacity_linear_when_both(tmp_path):
     _ply(tmp_path / "both.ply", rows, props)
     p = load_payload(tmp_path / "both.ply")
     assert p["alpha"][0] == pytest.approx(0.9, rel=1e-3)
+
+
+def test_ply_median_pivot_and_robust_extent(tmp_path):
+    """Origin = median centre, not bbox mid: one far outlier must not drag
+    the pivot (or the fit extent) away from the dense mass."""
+    rows = [_std_row(x=float(i)) for i in range(8)] + [_std_row(x=100.0)]
+    _ply(tmp_path / "out.ply", rows, _STD_PROPS)
+    p = load_payload(tmp_path / "out.ply")
+    c = p["center"].astype("f8")
+    assert np.abs(np.median(c, axis=0)).max() < 1e-4       # pivot == median
+    mn, mx = p["bbox_min"].astype("f8"), p["bbox_max"].astype("f8")
+    assert mn[0] == pytest.approx(-4.0, abs=1e-3)          # 0..7 minus median 4
+    assert mx[0] == pytest.approx(96.0, abs=1e-3)          # outlier still listed
+    assert abs((mn[0] + mx[0]) * 0.5) > 1.0                # bbox mid NOT origin
+    assert p["robust_extent"] == pytest.approx(92.48, rel=1e-3)  # p99-p1, x
+    assert p["robust_max"][0] == pytest.approx(88.56, abs=0.1)   # x=100 cut
+    assert p["robust_min"][0] == pytest.approx(-3.92, abs=0.1)
 
 
 def test_ply_incremental_matches_full(tmp_path):
@@ -290,6 +308,8 @@ def test_dragon_ply_real_capture():
     assert np.allclose(qn, 1.0, atol=2e-3)
     assert np.all(p["alpha"] >= 0) and np.all(p["alpha"] <= 1)
     assert np.all(p["scale"] > 0)
-    # origin-normalized: bounds straddle zero on every axis
+    # median pivot: a compact capture has median ~= bbox mid, bounds straddle
     assert p["bbox_min"][1] < 0 < p["bbox_max"][1]
+    assert 0.2 < p["robust_extent"] < 1.0          # whole dragon ~0.4 units
+    assert float(np.abs(np.median(p["center"], axis=0)).max()) < 0.05
     assert p["sha"] == file_sha1(DRAGON)

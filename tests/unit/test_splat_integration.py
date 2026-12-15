@@ -70,11 +70,58 @@ def test_add_splat_paths_routes_and_pumps(vp, tmp_path):
     assert f not in vp._asset_queue             # never reaches the glb loader
     assert _pump_ready(vp, node)
     assert node["center"] is not None and node["half"] is not None
-    # seat derivation mirrors GLBs (D22): lift = -seat_min_y * node scale
+    # import auto-fit: the 100.0 GLB default is replaced once by the scale
+    # that fits the payload's robust extent into the scene grid
+    from mindmap.app.viewport_splats import splat_fit_scale
     payload = vp._splat_payloads[node["sha"]]
+    s = splat_fit_scale(payload)
+    assert node["transform"]["scale"] == [pytest.approx(s)] * 3
+    assert node["auto_fitted"] is True
+    # seat derivation mirrors GLBs (D22): lift = -seat_min_y * node scale
     assert vp._asset_seat(node) == pytest.approx(
         -payload["seat_min_y"] * node["transform"]["scale"][1], rel=1e-6)
     assert vp.asset_report()["pending"] == 0
+
+
+def test_splat_fit_persists_and_is_not_refit_on_reload(vp, tmp_path):
+    f = _write_ply(tmp_path / "fit.ply")
+    vp.add_asset_paths([f])
+    node = vp.asset_nodes[0]
+    assert _pump_ready(vp, node)
+    scale = list(node["transform"]["scale"])
+    manifest = vp.nodes_to_manifest()
+    assert manifest[0]["auto_fitted"] is True
+    vp.set_assets(manifest)
+    node2 = vp.asset_nodes[0]
+    vp._splat_pump()                            # sha cache: marks ready
+    assert node2["state"] == "ready"
+    assert node2["auto_fitted"] is True
+    assert node2["transform"]["scale"] == pytest.approx(scale)
+
+
+def test_pre_autofit_scene_scale_100_healed_once(vp, tmp_path):
+    """scene.json saved BEFORE auto-fit existed: the untouched 100.0 entry
+    default gets fitted on load (D23-style healing); next save persists it."""
+    f = _write_ply(tmp_path / "old.ply")
+    entry = normalize([{"file": f,
+                        "transform": {"scale": 100.0}}])[0]
+    vp.set_assets([entry])
+    node = vp.asset_nodes[0]
+    assert _pump_ready(vp, node)
+    from mindmap.app.viewport_splats import splat_fit_scale
+    payload = vp._splat_payloads[node["sha"]]
+    assert node["transform"]["scale"] == [pytest.approx(splat_fit_scale(payload))] * 3
+    assert node["auto_fitted"] is True
+
+
+def test_authored_splat_scale_respected(vp, tmp_path):
+    f = _write_ply(tmp_path / "auth.ply")
+    entry = normalize([{"file": f, "transform": {"scale": 7.0}}])[0]
+    vp.set_assets([entry])
+    node = vp.asset_nodes[0]
+    assert _pump_ready(vp, node)
+    assert node["transform"]["scale"] == [7.0] * 3
+    assert not node["auto_fitted"]
 
 
 def test_manifest_roundtrip_preserves_kind(vp, tmp_path):
