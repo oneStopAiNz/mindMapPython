@@ -1245,12 +1245,6 @@
     "ast_hash": "75a9169729affd9a2fe860e2c15317be",
     "semantic_hash": ""
   },
-  "splat_scene.html": {
-    "mtime": 1797309579.946959,
-    "seen": 1797309726.9893417,
-    "ast_hash": "58253237f558d7ee0c40c1f53622233d",
-    "semantic_hash": ""
-  },
   "scripts/smoke_export_splat.py": {
     "mtime": 1797294452.5795324,
     "seen": 1797294881.8346813,

@@ -10,6 +10,8 @@ monkeyPaw/
 .pytest_cache/
 .coverage
 *.log
+*.html
+*.exe
 # scene drafts & scratch; the compat corpus under tests/compat/corpus IS tracked
 tmp/
 # transient SAVE outputs from manual testing (default filename scene.json);
