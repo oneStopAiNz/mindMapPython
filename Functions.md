@@ -942,12 +942,20 @@ adjustable **live** through a small modeless dialog (`app/clipping.py`).
   with `scripts/bench_splat_fps.py splat_scene.json` on an RTX 2060 (GL 4.3,
   harness 1280×760): static 20.6 → 20.0 ms; orbit p50 35.7 → 24.1 ms, p95
   37.8 → 36.1 ms.
-- **Attribute pre-pass + slim vertex program (F3) — currently OFF in the app**:
-  the app draws every splat with the fat vertex program, because the slim
-  path reads screen positions baked in at sort time and does not follow the
-  camera between re-sorts (the orbit shimmer/lag fixed in the step below). The
-  pre-pass and `VERT_SPLAT_ATTR` remain in the code, unused. Original F3
-  design: with the compute sorter
+- **Attribute pre-pass + slim vertex program (F3) — ON in the app (GPU sorter
+  path)**: the app draws splats with `VERT_SPLAT_ATTR` whenever the GPU sorter
+  runs (`viewport_splats._paint_splats`, `slim = _gpu_sorter is not None`). The
+  slim path bakes screen positions at sort time, so it re-sorts on **any**
+  change to what it baked in: the view, the model matrix, the projection
+  (`mvp`), the viewport size, the eye and the live `min_px` gate (`_slim_key`).
+  It does not use the 1°/1% hysteresis gate, which would reuse a stale texture
+  (the orbit shimmer/lag bug the fat path avoids). The fat path keeps the
+  hysteresis and is used by the CPU sorter fallback. Measured on the RTX 2060
+  at 5M (`scripts/bench_splat_fps.py splat_scene.json`, GPU 4-19% other load,
+  not a clean reading): static ~33.7 → 17.0 ms (58-59 fps); orbit p50 ~58 →
+  40.5 ms (24.6-24.8 fps), p95 42.2 ms. Orbit does not reach 60 fps yet: every
+  camera move re-runs the exact 5M sort (~22 ms GPU) and the draw is ~17 ms.
+  Original F3 design: with the compute sorter
   active, the prep dispatch also evaluates the whole per-splat pipeline —
   clip pos, 3D→2D covariance conic, eigen quad basis, **full SH-3
   view-dependent colour**, alpha, fog distance — once per splat in coalesced
@@ -1282,14 +1290,22 @@ viewport keys even when the gallery is open beside the 3D view.
   depths) blend order flipped whenever the bucket edges moved, which showed as
   flicker on big orbits. Ties keep index order, the same camera always gives
   the same picture, and the order matches a depth sort (no tolerance needed).
-  Cost: the depth-ordered draw reads splat data in scattered memory order, and
-  the fat vertex program is the path in use. Measured on the RTX 2060 at 5M
-  splats (the numbers vary with other GPU load): static roughly 22 → 43 ms.
-  The attribute (slim) path could recover much of that but shows frame spikes
-  in testing, so it stays off.
-- **Splat draw order lags a turn (step 1)**: the draw order is reused until
-  the eye turns more than 1° or moves more than 1% of its distance (§7.1
-  hysteresis). Within that band a splat that just entered view can appear
+  Cost: the depth-ordered draw reads splat data in scattered memory order.
+  Measured on the RTX 2060 at 5M splats: fat static roughly 22 → 43 ms. The
+  slim attribute path (§7 F3) now recovers most of that: static ~17 ms. Its
+  old "frame spikes of 200-650 ms" did **not** reproduce: a per-frame probe
+  (GPU timer queries) found no frame over 100 ms in ~1,200 slim frames, static
+  or orbit, with other GPU load at 4-30%. The cause of the old spikes is still
+  unproven; the earlier runs were taken while other apps held the GPU at up to
+  98% (see the plan, point 7). Re-check with a clean GPU before relying on it.
+- **Known gap: orbit still under 60 fps at 5M**: each camera move re-runs the
+  exact sort (~22 ms GPU) and the slim draw (~17 ms), so the bench orbit runs
+  at ~25 fps. Needs a cheaper sort or less data per frame (spatial chunking /
+  LOD, plan Step D).
+- **Splat draw order lags a turn (step 1)**: on the fat path (CPU sorter
+  fallback) the draw order is reused until the eye turns more than 1° or moves
+  more than 1% of its distance (§7.1 hysteresis). The slim path (GPU sorter,
+  §7 F3) re-sorts on every camera change and has no such lag. Within that band a splat that just entered view can appear
   up to one re-sort late; the 2° cull pad covers the stale visibility set
   but the depth order within a sub-degree turn is not refreshed. Adaptive
   detail reads survivor counts every 8 paints, so after a big view change it

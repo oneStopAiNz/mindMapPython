@@ -772,9 +772,9 @@
     "semantic_hash": ""
   },
   "Functions.md": {
-    "mtime": 1797346164.3389935,
-    "seen": 1797346175.274081,
-    "ast_hash": "278a3c7448550d4d07574f5f0770a526",
+    "mtime": 1797348080.4693964,
+    "seen": 1797348089.72744,
+    "ast_hash": "eb1fad9666b595accc7dbbd34335c18c",
     "semantic_hash": ""
   },
   "src/mindmap/app/subscene.py": {
@@ -1048,9 +1048,9 @@
     "semantic_hash": ""
   },
   "src/mindmap/app/viewport_splats.py": {
-    "mtime": 1797346025.3067546,
-    "seen": 1797346175.274081,
-    "ast_hash": "0398d6bc3cc2fdf16be674ea9b33c21f",
+    "mtime": 1797347894.2859344,
+    "seen": 1797348089.72744,
+    "ast_hash": "b75099bb230f5b02e13bfe607390d1be",
     "semantic_hash": ""
   },
   "tests/unit/test_splat_integration.py": {
@@ -1327,6 +1327,12 @@
     "mtime": 1797345246.4473805,
     "seen": 1797346175.274081,
     "ast_hash": "d2c046de08991ba73953313e23200f69",
+    "semantic_hash": ""
+  },
+  ".opencode/plans/investigateSplatsRenderFps.md": {
+    "mtime": 1797346449.7406561,
+    "seen": 1797348089.72744,
+    "ast_hash": "a1ad0ba4a122fcf3aaa0e83828146e1f",
     "semantic_hash": ""
   }
 }

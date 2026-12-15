@@ -117,6 +117,12 @@ def splat_fit_scale(payload) -> float:
     return float(np.clip(SPLAT_FIT_EXTENT / ext, *SPLAT_FIT_LIMIT))
 
 
+def _slim_key(view, mvp, model, eye, vw, vh, min_px):
+    """Every input the attribute pre-pass bakes in (see render/splatattr.py)."""
+    return np.concatenate([np.ravel(view), np.ravel(mvp), np.ravel(model),
+                           np.ravel(eye), [vw, vh, min_px]]).astype("f8")
+
+
 def _ema(prev, sample: float) -> float:
     """Exponential moving average; seeds from the first sample."""
     if prev is None:
@@ -325,6 +331,7 @@ class SplatMixin:
         min_px = float(getattr(self, "splat_min_px", SPLAT_MIN_PX))
         sorted_recs = []        # records (re)sorted this frame
         eye_np = np.asarray(eye, "f8")
+        slim = self._gpu_sorter is not None   # GPU sort writes the attr texture
         for i in order_i:
             if not vis[i]:
                 continue
@@ -350,19 +357,29 @@ class SplatMixin:
             # (view_resort_needed), or when another node sharing this payload
             # last wrote the shared order buffer.
             dist = float(np.linalg.norm(np.asarray(node["center"], "f8") - eye_np))
-            stale = cache is None or view_resort_needed(
-                view, cache[0], dist, SPLAT_SORT_ANGLE_DEG, SPLAT_SORT_POS_FRAC) \
-                or getattr(rec, "_last_owner", None) != id(node)
+            if slim:
+                # the attribute texture is baked from every input below, so any
+                # change re-sorts exactly; the hysteresis gate would reuse a
+                # stale texture (camera-, model- and size-dependent)
+                key = _slim_key(view, mvp, M, eye_np, vw, vh, min_px)
+                stale = cache is None or cache[0] is None \
+                    or not np.array_equal(cache[0], key)
+            else:
+                stale = cache is None or view_resort_needed(
+                    view, cache[0], dist, SPLAT_SORT_ANGLE_DEG, SPLAT_SORT_POS_FRAC)
+            stale = stale or getattr(rec, "_last_owner", None) != id(node)
             if stale:
                 t0 = _t.perf_counter()
                 ordr = None
                 if self._gpu_sorter is not None:          # device-only (M4/M6)
                     params = splat_cull_params(
                         rec, mvp, M, view, (focal, focal), (vw, vh),
-                        max_radius, min_px=min_px, cam_pos=eye)
+                        max_radius, min_px=min_px, cam_pos=eye,
+                        attr=rec.ensure_attr())
                     self._gpu_sorter.sort_into(
                         payload["n"], rec.tex_core, rec.w_core, M, view,
                         rec.buf_order, params, indirect=rec.buf_cmd)
+                    rec._attr_valid = "attr" in params
                     sorted_recs.append(rec)
                 else:                                     # CPU bucket sorter
                     keep = visible_mask(
@@ -378,7 +395,8 @@ class SplatMixin:
                     rec._last_order = ordr
                     rec.set_draw_count(kept_count(ordr))
                     sorted_recs.append(rec)
-                self._splat_sort[id(node)] = (np.array(view, "f8"), ordr)
+                self._splat_sort[id(node)] = (
+                    key if slim else np.array(view, "f8"), ordr)
                 rec._last_owner = id(node)
                 _sort_ms += (_t.perf_counter() - t0) * 1000.0
             else:
@@ -389,7 +407,7 @@ class SplatMixin:
                     rec._last_order = ordr
             t1 = _t.perf_counter()
             rec.draw(view, mvp, M, (vw, vh), (focal, focal), eye,
-                     max_radius=max_radius, attr=False)
+                     max_radius=max_radius, attr=slim)
             _draw_ms += (_t.perf_counter() - t1) * 1000.0
             drawn += 1
         # rolling averages surfaced through --perf (viewport_postfx collects
