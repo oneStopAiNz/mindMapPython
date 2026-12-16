@@ -9,7 +9,8 @@ small stage caption + detail line underneath.
 
 SceneLoadFlow — the timer-driven opener: reads the scene JSON, then advances
 one Viewport.iter_load_state chunk per tick so the wheel repaints between
-stages, and finally watches the async GLB asset pump before finishing.
+stages, and finally watches the asset pumps (GLB + splat), listing each file
+with its own progress bar and how many are still left, before finishing.
 
 Design notes:
   * Same "child QWidget over the GL widget" pattern as ColorPanel/TextPanel,
@@ -44,6 +45,9 @@ class ProgressOverlay(QWidget):
     CARD_W, CARD_H = 248, 252
     RING_R = 46.0
     RING_CY = 102.0          # ring center inside the card
+    ROWS_Y = 214.0           # per-asset list top, relative to the card's inner edge
+    ROW_H = 26.0
+    ROWS_MAX = 5             # rows shown; the rest collapse to a "+N more" line
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -57,6 +61,7 @@ class ProgressOverlay(QWidget):
         self._goal = 0.0             # target fraction (monotone)
         self._title = "Preparing scene"
         self._detail = ""
+        self._rows = []              # per-asset rows (set_rows), empty = ring only
         self._error = False
         self._closing = False
         self._timer = QTimer(self)
@@ -67,9 +72,11 @@ class ProgressOverlay(QWidget):
     def begin(self, title: str, detail: str = ""):
         self._title, self._detail = title, detail
         self._shown = self._goal = 0.0
+        self._rows = []
         self._error = False
         self._closing = False
         self._target_alpha = 1.0
+        self._resize_card()
         self._recenter()
         self.show()
         self.raise_()
@@ -83,6 +90,14 @@ class ProgressOverlay(QWidget):
             self._title = label
         if detail is not None:
             self._detail = detail
+
+    def set_rows(self, rows: list):
+        """Per-asset load rows (VIEWPORT.asset_load_rows): name, status
+        (loading|queued|done|failed) and frac 0..1. Grows the card to fit."""
+        self._rows = list(rows)
+        self._resize_card()
+        self._recenter()
+        self.update()
 
     def finish(self, label: str = "Scene ready"):
         """Run the ring to 100 %, then fade out."""
@@ -104,11 +119,21 @@ class ProgressOverlay(QWidget):
     def _start_fade(self):
         self._target_alpha = 0.0
 
+    def _card_h(self) -> int:
+        if not self._rows:
+            return self.CARD_H
+        shown = min(len(self._rows), self.ROWS_MAX)
+        more = 18 if len(self._rows) > self.ROWS_MAX else 0
+        return int(self.ROWS_Y + shown * self.ROW_H + more + 30)
+
+    def _resize_card(self):
+        self.setFixedSize(self.CARD_W, self._card_h())
+
     def _recenter(self):
         p = self.parent()
         if p is not None:
-            self.move(max(0, (p.width() - self.CARD_W) // 2),
-                      max(0, (p.height() - self.CARD_H) // 2))
+            self.move(max(0, (p.width() - self.width()) // 2),
+                      max(0, (p.height() - self.height()) // 2))
 
     def _tick(self):
         self._phase = (self._phase + 11.0) % 360.0
@@ -137,7 +162,7 @@ class ProgressOverlay(QWidget):
         p.setRenderHint(QPainter.Antialiasing, True)
         p.setOpacity(max(0.0, min(1.0, self._alpha)))
 
-        rect = QRectF(10.5, 10.5, self.CARD_W - 21.0, self.CARD_H - 21.0)
+        rect = QRectF(10.5, 10.5, self.width() - 21.0, self.height() - 21.0)
         # ---- floating card: dark vertical gradient + cool hairline border ----
         bg = QLinearGradient(rect.topLeft(), rect.bottomLeft())
         bg.setColorAt(0.0, QColor(34, 38, 52, 228))
@@ -193,6 +218,47 @@ class ProgressOverlay(QWidget):
                         QColor(255, 122, 122) if self._error else QColor(222, 232, 245),
                         13)
         self._draw_line(p, rect, cy + rr + 36.0, self._detail, QColor(127, 147, 173), 10)
+
+        if self._rows:
+            self._draw_rows(p, rect)
+
+    def _draw_rows(self, p: QPainter, rect: QRectF):
+        """One line per asset file: name (left) + status/percent (right) over a
+        thin bar that fills with that file's decode progress."""
+        f = QFont(self.font())
+        f.setPixelSize(11)
+        p.setFont(f)
+        fm = QFontMetrics(f)
+        x0, w = rect.left() + 18.0, rect.width() - 36.0
+        shown = self._rows[:self.ROWS_MAX]
+        for i, row in enumerate(shown):
+            y = rect.top() + self.ROWS_Y + i * self.ROW_H
+            status, frac = row["status"], float(row["frac"])
+            if status == "done":
+                tag, ink, fill = "done", QColor(120, 220, 160), QColor(120, 220, 160, 210)
+            elif status == "failed":
+                tag, ink, fill = "failed", QColor(255, 122, 122), QColor(255, 122, 122, 210)
+            elif status == "queued":
+                tag, ink, fill = "queued", QColor(127, 147, 173), None
+            else:
+                tag, ink, fill = f"{round(frac * 100)}%", QColor(222, 232, 245), QColor(89, 216, 255)
+            tw = fm.horizontalAdvance(tag)
+            name_w = max(10, int(w - tw - 8))
+            p.setPen(QPen(ink))
+            p.drawText(QRectF(x0, y, name_w, 14.0), Qt.AlignLeft | Qt.AlignVCenter,
+                       fm.elidedText(row["name"], Qt.ElideRight, name_w))
+            p.drawText(QRectF(x0 + w - tw, y, tw, 14.0), Qt.AlignRight | Qt.AlignVCenter, tag)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(255, 255, 255, 30))
+            p.drawRoundedRect(QRectF(x0, y + 17.0, w, 4.0), 2.0, 2.0)
+            if fill is not None and frac > 0.0:
+                p.setBrush(fill)
+                p.drawRoundedRect(QRectF(x0, y + 17.0, max(4.0, w * min(1.0, frac)), 4.0),
+                                  2.0, 2.0)
+        extra = len(self._rows) - len(shown)
+        if extra > 0:
+            self._draw_line(p, rect, rect.top() + self.ROWS_Y + len(shown) * self.ROW_H,
+                            f"+{extra} more", QColor(127, 147, 173), 10)
 
     def _draw_line(self, p: QPainter, card: QRectF, y: float, text: str,
                    color: QColor, px: int):
@@ -274,8 +340,8 @@ class SceneLoadFlow(QObject):
     overlay shows the problem — the caller may restore the boot scene there."""
 
     CHUNK_MS = 12          # gap between build chunks (wheel repaints here)
-    WATCH_MS = 90          # GLB pump poll interval
-    WATCH_LIMIT_MS = 90_000
+    WATCH_MS = 90          # asset pump poll interval
+    WATCH_LIMIT_MS = 90_000  # give up only after this long with no progress
 
     def __init__(self, viewport, overlay: ProgressOverlay,
                  on_status=None, on_done=None, on_error=None):
@@ -287,7 +353,8 @@ class SceneLoadFlow(QObject):
         self._on_error = on_error
         self._path = ""
         self._it = None
-        self._watched_ms = 0
+        self._stalled_ms = 0
+        self._last_frac = -1.0
         self.finished = False
 
     # ------------------------------------------------------------------ api
@@ -312,7 +379,7 @@ class SceneLoadFlow(QObject):
         try:
             frac, label = next(self._it)
         except StopIteration:
-            self._watched_ms = 0
+            self._stalled_ms = 0
             QTimer.singleShot(self.WATCH_MS, self._watch)
             return
         except Exception as ex:                       # partial state, like load_state
@@ -322,22 +389,33 @@ class SceneLoadFlow(QObject):
         QTimer.singleShot(self.CHUNK_MS, self._chunk)
 
     def _watch(self):
-        """Build is done; stream the queued GLB payloads the paint-time pump
-        loads, then finish. The pump only runs while frames paint, so poll."""
+        """Build is done; stream the asset files the paint-time pumps decode,
+        showing each file's own progress and how many are left, then finish.
+        The pumps only run while frames paint, so poll. Gives up only when the
+        overall progress has not moved for WATCH_LIMIT_MS (a stuck decode)."""
         if self.finished:
             return
-        rep = self._vp.asset_report()
-        pending = rep["pending"] or any(
-            n.get("state") == "pending" for n in self._vp.asset_nodes)
-        if pending:
-            self._watched_ms += self.WATCH_MS
-            total = rep["nodes"]
-            done = total - sum(1 for n in self._vp.asset_nodes
-                               if n.get("state") == "pending")
-            frac = STREAM_LO + (STREAM_HI - STREAM_LO) * (done / max(total, 1))
-            self._ov.set_stage(frac, "Streaming GLB assets",
-                               f"{done} of {total} models loaded")
-            if self._watched_ms < self.WATCH_LIMIT_MS:
+        rows = self._vp.asset_load_rows()
+        self._ov.set_rows(rows)
+        if not rows:
+            self._done()
+            return
+        left = [r for r in rows if r["status"] in ("loading", "queued")]
+        frac = sum(r["frac"] for r in rows) / len(rows)
+        failed = sum(1 for r in rows if r["status"] == "failed")
+        detail = f"{len(rows) - len(left)} of {len(rows)} loaded · {len(left)} left"
+        if failed:
+            detail += f" · {failed} failed"
+        kinds = {r["kind"] for r in rows}
+        label = "Loading splat assets" if kinds == {"splat"} else "Loading 3D assets"
+        self._ov.set_stage(STREAM_LO + (STREAM_HI - STREAM_LO) * frac, label, detail)
+        if left:
+            if frac > self._last_frac + 1e-6:
+                self._last_frac = frac
+                self._stalled_ms = 0
+            else:
+                self._stalled_ms += self.WATCH_MS
+            if self._stalled_ms < self.WATCH_LIMIT_MS:
                 QTimer.singleShot(self.WATCH_MS, self._watch)
                 return
         self._done()

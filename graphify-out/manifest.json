@@ -126,9 +126,9 @@
     "semantic_hash": ""
   },
   "src/mindmap/app/viewport_assets.py": {
-    "mtime": 1797340265.6435733,
-    "seen": 1797340545.9980602,
-    "ast_hash": "22043371577505fdc0e4298ca1e49030",
+    "mtime": 1797381353.5676775,
+    "seen": 1797381619.2619636,
+    "ast_hash": "d8073cda2787963f8e755f806cef15dc",
     "semantic_hash": ""
   },
   "src/mindmap/app/viewport_paint.py": {
@@ -730,9 +730,9 @@
     "semantic_hash": ""
   },
   "src/mindmap/app/loading.py": {
-    "mtime": 1797239976.956494,
-    "seen": 1797240092.3035753,
-    "ast_hash": "a88f3a67a8d69a8a6e1225421916fa8b",
+    "mtime": 1797381549.7216675,
+    "seen": 1797381619.2619636,
+    "ast_hash": "36a5ee173ea0d9ea6f187fb821aab7b8",
     "semantic_hash": ""
   },
   "tests/unit/test_scene_progress.py": {
@@ -772,9 +772,9 @@
     "semantic_hash": ""
   },
   "Functions.md": {
-    "mtime": 1797348080.4693964,
-    "seen": 1797348089.72744,
-    "ast_hash": "eb1fad9666b595accc7dbbd34335c18c",
+    "mtime": 1797381573.1967528,
+    "seen": 1797381619.2619636,
+    "ast_hash": "925d4af62619713a857a6603fcba4e54",
     "semantic_hash": ""
   },
   "src/mindmap/app/subscene.py": {
@@ -1339,6 +1339,12 @@
     "mtime": 1797379827.4461186,
     "seen": 1797380175.5779274,
     "ast_hash": "5b4131c1457a9fafd20fc5fdd9b55057",
+    "semantic_hash": ""
+  },
+  "heavySplats.json": {
+    "mtime": 1797380968.1260097,
+    "seen": 1797381002.5537355,
+    "ast_hash": "8c5c15928f69cce0d407e1dcf68e0421",
     "semantic_hash": ""
   }
 }

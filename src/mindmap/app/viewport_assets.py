@@ -83,6 +83,35 @@ class AssetMixin:
         return {"nodes": len(self.asset_nodes), "ready": ready,
                 "pending": self.asset_stats["pending"], "quarantined": err}
 
+    def asset_load_rows(self):
+        """One row per distinct asset file, for the scene-open overlay
+        (app/loading.py). status: "loading" (splat decoder in flight) |
+        "queued" | "done" | "failed"; frac is that file's decode share 0..1.
+        Still-pending work leads the list, manifest order kept within a status."""
+        groups = {}
+        for node in self.asset_nodes:
+            key = (node.get("kind", "glb"), node["file"])
+            g = groups.setdefault(key, {"name": node.get("name") or Path(node["file"]).stem,
+                                        "states": set()})
+            g["states"].add(node["state"])
+        rows = []
+        for (kind, file), g in groups.items():
+            if "pending" in g["states"]:
+                dec = self._splat_decoders.get(file) if kind == "splat" else None
+                if dec is not None:
+                    status, frac = "loading", dec.file_fraction
+                else:
+                    status, frac = "queued", 0.0
+            elif "error" in g["states"]:
+                status, frac = "failed", 1.0
+            else:
+                status, frac = "done", 1.0
+            rows.append({"name": g["name"], "file": file, "kind": kind,
+                         "status": status, "frac": frac})
+        rank = {"loading": 0, "queued": 1, "failed": 2, "done": 3}
+        rows.sort(key=lambda r: rank[r["status"]])
+        return rows
+
     def _asset_pending_sync(self):
         """Progress reporting (loading.py wheel, status line) counts both
         loader queues plus in-flight splat decoders."""
