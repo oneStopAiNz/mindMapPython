@@ -1283,6 +1283,13 @@ viewport keys even when the gallery is open beside the 3D view.
 
 ## 13. Deliberate quirks, retired features & known gaps
 
+- **Splat edge spikes (fixed)**: the perspective Jacobian in `VERT_SPLAT`,
+  `VERT_SPLAT_ATTR`/`splatattr.py` and the browser port `mm-shaders.js` had the
+  sign of its `w2` term flipped. Splats away from the screen centre got a
+  skewed 2D covariance, so needle-thin Gaussians (dragon.ply has ~6k) rendered
+  as long spikes at the edges of the view, most visibly where they meet the
+  ground. Now matches the finite-difference projection gradient.
+
 - **GPU splat order (exact, deterministic)**: the GPU sort is now an exact
   LSD radix sort on the full 32-bit depth (`render/splatsort_passes.py`, three
   stable 11-bit passes). The earlier 1024-bucket sort put splats within one

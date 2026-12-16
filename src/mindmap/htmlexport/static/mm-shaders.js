@@ -265,8 +265,8 @@
     '  vec3 w0 = vec3(VM[0][0], VM[1][0], VM[2][0]);\n' +
     '  vec3 w1 = vec3(VM[0][1], VM[1][1], VM[2][1]);\n' +
     '  vec3 w2 = vec3(VM[0][2], VM[1][2], VM[2][2]);\n' +
-    '  vec3 T0 = u_focal.x * (w0 - cv.x * w2 / d) / d;\n' +
-    '  vec3 T1 = u_focal.y * (w1 - cv.y * w2 / d) / d;\n' +
+    '  vec3 T0 = u_focal.x * (w0 + cv.x * w2 / d) / d;\n' +
+    '  vec3 T1 = u_focal.y * (w1 + cv.y * w2 / d) / d;\n' +
     '  float a = dot(T0, S3 * T0) + 0.3;\n' +
     '  float b = dot(T0, S3 * T1);\n' +
     '  float c = dot(T1, S3 * T1) + 0.3;\n' +
