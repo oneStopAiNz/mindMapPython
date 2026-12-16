@@ -292,6 +292,8 @@ class GpuSplatSorter:
                 np.asarray(cull["model_it"], "f4").T, "f4").tobytes())
             cull["sh_tex"].use(2)
             cs["u_wsh"].value = int(cull["w_sh"])
+            cs["u_shs"].value = int(cull.get("sh_stride", 16))    # full degree 3
+            cs["u_shd"].value = int(cull.get("sh_degree", 3))
             cs["u_has_sh"].value = 1 if cull["has_sh"] else 0
             cs["u_cam_pos"].value = tuple(float(v) for v in cull["cam_pos"])
         else:
@@ -300,6 +302,8 @@ class GpuSplatSorter:
             cs["u_model"].write(mvb)
             cs["u_it"].write(np.zeros(9, "f4").tobytes())   # mat3 uniform
             cs["u_wsh"].value = w_core
+            cs["u_shs"].value = 1
+            cs["u_shd"].value = 0
             cs["u_has_sh"].value = 0
             cs["u_cam_pos"].value = (0.0, 0.0, 0.0)
         if cull:

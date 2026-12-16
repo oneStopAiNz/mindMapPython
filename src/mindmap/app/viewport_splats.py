@@ -95,7 +95,8 @@ def splat_cull_params(rec, mvp, model, view, focal_px, viewport_px, max_radius,
            "viewport": viewport_px, "focal": focal_px,
            "near": SPLAT_NEAR, "alpha_cut": SPLAT_ALPHA_CUT,
            "max_radius": max_radius, "min_px": min_px,
-           "margin": SPLAT_MARGIN, "pad_px": pad_px}
+           "margin": SPLAT_MARGIN, "pad_px": pad_px,
+           "sh_stride": rec.sh_stride, "sh_degree": rec.sh_degree}
     if attr is not None:
         A = M[:3, :3]
         try:
@@ -277,7 +278,8 @@ class SplatMixin:
         # Slice-sized upload: a 5M capture is ~850 MB of textures and packing +
         # writing that in one paint freezes the UI for ~1.4 s (measured).
         rec = SplatGpu(self.ctx, self.p_splat, payload, upload_bytes=0,
-                       prog_attr=getattr(self, "p_splat_attr", None))
+                       prog_attr=getattr(self, "p_splat_attr", None),
+                       sh_degree=self.splat_sh_degree)
         return rec, rec.gpu_bytes
 
     def _splat_free(self, rec):

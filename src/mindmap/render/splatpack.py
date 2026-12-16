@@ -57,13 +57,28 @@ def pack_shape(payload) -> np.ndarray:
     return out
 
 
-def pack_sh(payload) -> np.ndarray:
-    """(n,64) f2 — fifteen coefficient vec3s at texel slots 1..15, interleaved
-    from the ply's channel-major f_rest; zeros when the file has no SH."""
+#: SH coefficients per channel for each band count (degree 1..3)
+SH_COEFFS = {1: 3, 2: 8, 3: 15}
+
+
+def sh_stride(degree: int) -> int:
+    """Texels per splat in u_tex_sh for an SH degree: slot 0 (DC) + coeffs.
+    Degree 0 has no SH texture; the stride is 1 so the layout stays valid."""
+    return 1 + SH_COEFFS.get(degree, 0)
+
+
+def pack_sh(payload, degree: int = 3) -> np.ndarray:
+    """(n, sh_stride(degree)*4) f2 — the first SH_COEFFS[degree] coefficient vec3s
+    at texel slots 1..k, interleaved from the ply's channel-major f_rest; zeros
+    when the file has no SH. Coefficients above ``degree`` are not stored."""
     n = int(payload["n"])
-    shp = np.zeros((n, TEX_SH, 4), "f2")
+    stride = sh_stride(degree)
+    shp = np.zeros((n, stride, 4), "f2")
     sh = payload["sh"]
-    if sh is not None:
-        # f_rest channel-major (15R|15G|15B) -> per-coefficient vec3 (RGB)
-        shp[:, 1:16, :3] = np.asarray(sh, "f2").reshape(n, 3, 15).transpose(0, 2, 1)
-    return shp.reshape(n, TEX_SH * 4)
+    if sh is not None and stride > 1:
+        per_file = np.asarray(sh).shape[1] // 3       # 15 for full degree-3 f_rest
+        k = min(per_file, stride - 1)
+        block = np.asarray(sh, "f2").reshape(n, 3, per_file)[:, :, :k]
+        # f_rest channel-major (RRR|GGG|BBB) -> per-coefficient vec3 (RGB)
+        shp[:, 1:1 + k, :3] = block.transpose(0, 2, 1)
+    return shp.reshape(n, stride * 4)

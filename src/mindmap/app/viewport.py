@@ -55,6 +55,7 @@ from mindmap.app.viewport_relayout import RelayoutMixin
 from mindmap.app.viewport_splat_lod import SplatLodMixin
 from mindmap.app.viewport_splats import SplatMixin
 from mindmap.assets.gpu_cache import GpuCache
+from mindmap.config import splat_sh_degree
 from mindmap.entities import TopicEntity
 from mindmap.render.camera import OrbitCamera
 from mindmap.render.gizmo import Gizmo
@@ -151,6 +152,7 @@ class Viewport(SplatLodMixin, SplatMixin, AssetMixin, PostFxMixin, PaintMixin,
         self._splat_decoders = {}
         self._splat_sort = {}         # id(node) -> (mvp f4, order u4|None, ring)
         self._gpu_sorter = None       # GpuSplatSorter once GL context exists
+        self.splat_sh_degree = splat_sh_degree()      # config/mindmap.json, read at startup
         self._splat_gpu = GpuCache(4 * 1024 ** 3, self._splat_alloc, self._splat_free)
         self._frame_no = 0
         self._asset_draws_budget = 0

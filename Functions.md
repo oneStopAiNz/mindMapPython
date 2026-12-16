@@ -28,6 +28,12 @@ Primary sources: `docs/parity-spec.md` (historical recovery record),
 ```
 (`src/mindmap/app/main.py`)
 
+User configuration file: `config/mindmap.json` (read at startup; restart the app
+after editing). `splat.sh_degree` (0–3, default 3) picks how many spherical-harmonic
+bands are uploaded to the GPU for Gaussian splats: 3 = full detail (unchanged),
+2/1 = fewer view-dependent bands, 0 = DC colour only. Lower degrees shrink the
+splat texture and skip the higher bands in the shaders. An invalid value stops
+startup with a clear error. `MINDMAP_CONFIG=path.json` loads a different file.
 CI/automation boot environment variables: `MINDMAP_GIZMO=translate|rotate|scale`,
 `MINDMAP_SAO=0|1`, `MINDMAP_GLITCH=<uid>`, `MINDMAP_LIGHTOFF=all|uid,uid`,
 `MINDMAP_ADDGLB=a.glb;b.glb`, `MINDMAP_ASSET_LABEL=text`, `MINDMAP_SELECTASSET=i`,
@@ -874,8 +880,12 @@ adjustable **live** through a small modeless dialog (`app/clipping.py`).
 `htmlexport/static/mm-splat.js` + the splat GLSL in `mm-shaders.js`)
 
 - **What**: 3D Gaussian Splatting captures — photoreal point-cloud "photos"
-  rendered as depth-sorted anisotropic gaussians (EWA splatting, full SH
-  bands 0–3). Import the same way as GLBs (`ADD 3D`, drop, `--assets`,
+  rendered as depth-sorted anisotropic gaussians (EWA splatting, SH bands
+  0–3; the band count is `splat.sh_degree` in `config/mindmap.json`, default
+  3 = full). Measured on `dragon.ply` (395k splats, GPU texture bytes incl.
+  the attribute texture): degree 3 = 232 B/splat, 2 = 76 %, 1 = 59 %, 0 = 45 %
+  of that. The HTML export always bakes full degree 3 (the config does not
+  change exported files). Import the same way as GLBs (`ADD 3D`, drop, `--assets`,
   `MINDMAP_ADDGLB`); manifest entries are distinguished by
   `"kind": "splat"` (auto-detected from the `.ply`/`.splat` extension).
 - **Formats**: standard 3DGS binary `.ply` (INRIA/Postshot layout, full or
@@ -1290,6 +1300,11 @@ viewport keys even when the gallery is open beside the 3D view.
 ---
 
 ## 13. Deliberate quirks, retired features & known gaps
+
+- **Splat SH degree vs export / cache accounting**: `splat.sh_degree` does not
+  apply to the HTML export (it always bakes degree 3). The splat cache budget
+  (`GpuCache`) counts the 64 B/splat attribute texture even on the CPU-sort path
+  that never allocates it, so the reported bytes overstate real VRAM use.
 
 - **Splat edge spikes (fixed)**: the perspective Jacobian in `VERT_SPLAT`,
   `VERT_SPLAT_ATTR`/`splatattr.py` and the browser port `mm-shaders.js` had the

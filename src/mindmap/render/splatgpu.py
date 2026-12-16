@@ -47,9 +47,9 @@ from mindmap.render.matrix import mb
 
 # texture layout + packers live in render/splatpack.py so the Qt/GL-free HTML
 # exporter can bake identical bytes; re-exported here for existing imports.
-from mindmap.render.splatpack import (MAX_DIM as _MAX_DIM, TEX_SH as _TEX_SH,
+from mindmap.render.splatpack import (MAX_DIM as _MAX_DIM,
                                       TEX_SHAPE as _TEX_SHAPE, pack_core,
-                                      pack_sh, pack_shape,
+                                      pack_sh, pack_shape, sh_stride,
                                       tile_width as _tile_width)
 from mindmap.render.splatattr import TEX_ATTR
 from mindmap.render.splatsort import draw_command
@@ -104,17 +104,22 @@ class SplatGpu:
     the standalone tools and the GPU tests use that path."""
 
     def __init__(self, ctx: moderngl.Context, prog: moderngl.Program, payload,
-                 upload_bytes=None, prog_attr=None):
+                 upload_bytes=None, prog_attr=None, sh_degree: int = 3):
         self.ctx, self.prog = ctx, prog
         self.payload = payload
         self.n = int(payload["n"])
-        self.has_sh = bool(payload.get("has_sh"))
+        # config splat.sh_degree: texels per splat shrink with the degree, so a
+        # lower degree uploads fewer bytes (see splatpack.sh_stride)
+        self.sh_degree = int(sh_degree)
+        self.sh_stride = sh_stride(self.sh_degree)
+        self.has_sh = bool(payload.get("has_sh")) and self.sh_degree > 0
         self.w_core = _tile_width(max(self.n, 1))
         self.w_shape = _tile_width(max(self.n * _TEX_SHAPE, 1))
-        self.w_sh = _tile_width(self.n * _TEX_SH if self.has_sh else _TEX_SH)
+        self.w_sh = _tile_width(self.n * self.sh_stride if self.has_sh
+                                else self.sh_stride)
         self._rows = ((self.n + self.w_core - 1) // self.w_core,
                       (self.n * _TEX_SHAPE + self.w_shape - 1) // self.w_shape,
-                      ((self.n * _TEX_SH + self.w_sh - 1) // self.w_sh
+                      ((self.n * self.sh_stride + self.w_sh - 1) // self.w_sh
                        if self.has_sh else 1))
         self._sizes = ((self.w_core, self._rows[0], "f4"),
                        (self.w_shape, self._rows[1], "f2"),
@@ -200,7 +205,8 @@ class SplatGpu:
         streams = (
             ("tex_core", 1, 16, pack_core),
             ("tex_shape", _TEX_SHAPE, 8, pack_shape),
-            ("tex_sh", _TEX_SH, 8, pack_sh),
+            ("tex_sh", self.sh_stride, 8,
+             lambda p: pack_sh(p, self.sh_degree)),
         )
         for t, (attr, tps, bpt, packer) in enumerate(streams):
             rows = self._rows[t]
@@ -266,6 +272,8 @@ class SplatGpu:
         _set(p, "u_w_sh", value=self.w_sh)
         _set(p, "u_w_attr", value=self.w_attr)
         _set(p, "u_has_sh", value=1 if self.has_sh else 0)
+        _set(p, "u_sh_stride", value=self.sh_stride)
+        _set(p, "u_sh_deg", value=self.sh_degree)
         _set(p, "u_alpha_cut", value=float(alpha_cut))
         _set(p, "u_max_radius", value=float(max_radius))
         if slim:

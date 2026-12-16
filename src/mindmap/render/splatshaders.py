@@ -40,6 +40,8 @@ uniform sampler2D u_tex_shape;        // RGBA16F x3/splat: quat | scale | rgb
 uniform sampler2D u_tex_sh;           // RGBA16F x16/splat: coef-major RGB
 uniform int u_w_core, u_w_shape, u_w_sh;
 uniform int u_has_sh;
+uniform int u_sh_stride;                 // texels per splat in u_tex_sh (1 + coeffs)
+uniform int u_sh_deg;                    // SH degree uploaded: 1..3 (bands above are skipped)
 uniform float u_alpha_cut;            // skip splats fainter than this
 uniform float u_max_radius;           // px cap on the quad half-extent
 out vec2 v_xy;                        // fragment offset from center, px
@@ -52,7 +54,7 @@ vec4 fetch1(sampler2D t, int lin, int w) {
 }
 
 vec3 sh_at(int si, int j) {           // capture-frame SH coefficient vec3
-    return fetch1(u_tex_sh, si * 16 + j, u_w_sh).rgb;
+    return fetch1(u_tex_sh, si * u_sh_stride + j, u_w_sh).rgb;
 }
 
 void main() {
@@ -135,21 +137,25 @@ void main() {
                     - C1 * X * sh_at(si, 3).b);
         const float D0 = 1.0925484305920792, D1 = -1.0925484305920792;
         const float D2 = 0.31539156525252005, D4 = 0.5462742152960396;
-        vec3 b2 = D0 * xy * sh_at(si, 4) + D1 * yz * sh_at(si, 5)
-                + D2 * (2.0 * zz - xx - yy) * sh_at(si, 6)
-                + D1 * xz * sh_at(si, 7) + D4 * (xx - yy) * sh_at(si, 8);
-        col += b2;
+        if (u_sh_deg >= 2) {
+            vec3 b2 = D0 * xy * sh_at(si, 4) + D1 * yz * sh_at(si, 5)
+                    + D2 * (2.0 * zz - xx - yy) * sh_at(si, 6)
+                    + D1 * xz * sh_at(si, 7) + D4 * (xx - yy) * sh_at(si, 8);
+            col += b2;
+        }
         const float E0 = -0.5900435899266435, E1 = 2.890611442640579;
         const float E2 = -0.4570457994644658, E3 = 0.3731763325901154;
         const float E5 = 1.4453057213202894;
-        vec3 b3 = E0 * Y * (3.0 * xx - yy) * sh_at(si, 9)
-                + E1 * xy * Z * sh_at(si, 10)
-                + E2 * Y * (4.0 * zz - xx - yy) * sh_at(si, 11)
-                + E3 * Z * (2.0 * zz - 3.0 * xx - 3.0 * yy) * sh_at(si, 12)
-                + E2 * X * (4.0 * zz - xx - yy) * sh_at(si, 13)
-                + E5 * Z * (xx - yy) * sh_at(si, 14)
-                + E0 * X * (xx - 3.0 * yy) * sh_at(si, 15);
-        col += b3;
+        if (u_sh_deg >= 3) {
+            vec3 b3 = E0 * Y * (3.0 * xx - yy) * sh_at(si, 9)
+                    + E1 * xy * Z * sh_at(si, 10)
+                    + E2 * Y * (4.0 * zz - xx - yy) * sh_at(si, 11)
+                    + E3 * Z * (2.0 * zz - 3.0 * xx - 3.0 * yy) * sh_at(si, 12)
+                    + E2 * X * (4.0 * zz - xx - yy) * sh_at(si, 13)
+                    + E5 * Z * (xx - yy) * sh_at(si, 14)
+                    + E0 * X * (xx - 3.0 * yy) * sh_at(si, 15);
+            col += b3;
+        }
     }
     v_col = col;
     v_xy = off;

@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from mindmap.render.splatpack import SH_COEFFS
+
 #: RGBA32F texels written per splat (clip | conic+alpha | basis | color+fog)
 TEX_ATTR = 4
 
@@ -35,10 +37,11 @@ uniform mat4 u_model;
 uniform mat3 u_it;
 uniform vec3 u_cam_pos;
 uniform int u_wsh, u_has_sh, u_wa, u_attr_on;
+uniform int u_shs, u_shd;               // SH texels per splat, SH degree uploaded
 uniform sampler2D u_sh;
 uniform writeonly image2D u_attr;
 vec3 sh_at_(int si, int j) {
-    int lin = si * 16 + j;
+    int lin = si * u_shs + j;
     return texelFetch(u_sh, ivec2(lin % u_wsh, lin / u_wsh), 0).rgb;
 }
 """
@@ -106,19 +109,23 @@ PREP_ATTR_BODY = """
                         - C1 * X * sh_at_(i, 3).b);
             const float D0 = 1.0925484305920792, D1 = -1.0925484305920792;
             const float D2 = 0.31539156525252005, D4 = 0.5462742152960396;
-            col += D0 * xy * sh_at_(i, 4) + D1 * yz * sh_at_(i, 5)
-                 + D2 * (2.0 * zz - xx - yy) * sh_at_(i, 6)
-                 + D1 * xz * sh_at_(i, 7) + D4 * (xx - yy) * sh_at_(i, 8);
+            if (u_shd >= 2) {
+                col += D0 * xy * sh_at_(i, 4) + D1 * yz * sh_at_(i, 5)
+                     + D2 * (2.0 * zz - xx - yy) * sh_at_(i, 6)
+                     + D1 * xz * sh_at_(i, 7) + D4 * (xx - yy) * sh_at_(i, 8);
+            }
             const float E0 = -0.5900435899266435, E1 = 2.890611442640579;
             const float E2 = -0.4570457994644658, E3 = 0.3731763325901154;
             const float E5 = 1.4453057213202894;
-            col += E0 * Y * (3.0 * xx - yy) * sh_at_(i, 9)
-                 + E1 * xy * Z * sh_at_(i, 10)
-                 + E2 * Y * (4.0 * zz - xx - yy) * sh_at_(i, 11)
-                 + E3 * Z * (2.0 * zz - 3.0 * xx - 3.0 * yy) * sh_at_(i, 12)
-                 + E2 * X * (4.0 * zz - xx - yy) * sh_at_(i, 13)
-                 + E5 * Z * (xx - yy) * sh_at_(i, 14)
-                 + E0 * X * (xx - 3.0 * yy) * sh_at_(i, 15);
+            if (u_shd >= 3) {
+                col += E0 * Y * (3.0 * xx - yy) * sh_at_(i, 9)
+                     + E1 * xy * Z * sh_at_(i, 10)
+                     + E2 * Y * (4.0 * zz - xx - yy) * sh_at_(i, 11)
+                     + E3 * Z * (2.0 * zz - 3.0 * xx - 3.0 * yy) * sh_at_(i, 12)
+                     + E2 * X * (4.0 * zz - xx - yy) * sh_at_(i, 13)
+                     + E5 * Z * (xx - yy) * sh_at_(i, 14)
+                     + E0 * X * (xx - 3.0 * yy) * sh_at_(i, 15);
+            }
         }
         int lin = i * 4;
         imageStore(u_attr, ivec2((lin + 0) % u_wa, (lin + 0) / u_wa), cp2);
@@ -134,7 +141,7 @@ PREP_ATTR_BODY = """
 
 def attr_cpu(pl, model, view, mvp, focal_px, viewport_px, cam_pos,
              alpha_cut=0.008, near=0.05, max_radius=512.0, min_px=0.35,
-             margin=2.0):
+             margin=2.0, sh_degree=3):
     """(attrs (n,4,4) f4, keep (n,) bool) — the numpy twin of the pre-pass.
 
     attrs[i][k] is texel i*4+k of the GPU attr texture (module docstring).
@@ -221,9 +228,12 @@ def attr_cpu(pl, model, view, mvp, focal_px, viewport_px, cam_pos,
     if shraw is not None and pl.get("has_sh"):
         # pack_sh layout: 16 slots, coefficient j of f_rest in slot j (1..15),
         # slot 0 unused (DC lives in color) — mirror that here.
-        shc = np.asarray(shraw, "f8").reshape(len(c), 3, 15).transpose(0, 2, 1)
+        per = np.asarray(shraw).shape[1] // 3
+        shc = np.asarray(shraw, "f8").reshape(len(c), 3, per).transpose(0, 2, 1)
         shc = np.concatenate([np.zeros((len(c), 1, 3), "f8"), shc], 1)
         shc = shc[j]                                   # (k,16,3) coef-major
+        # the GPU stores and evaluates only the configured degree (splatpack.sh_stride)
+        shc[:, 1 + SH_COEFFS.get(sh_degree, 0):, :] = 0.0
         daw = w[j] - np.asarray(cam_pos, "f8")
         daw = daw / np.maximum(np.linalg.norm(daw, axis=1, keepdims=True), 1e-9)
         IT = np.transpose(np.linalg.inv(m[:3, :3]))
