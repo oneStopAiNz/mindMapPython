@@ -1710,23 +1710,6 @@
                 },
                 {
                     "position": [
-                        -101.01500059490809,
-                        13.459088224006429,
-                        -354.07843809572375
-                    ],
-                    "scale": [
-                        20.0,
-                        26.918176448012858,
-                        20.0
-                    ],
-                    "rotation": [
-                        0.0,
-                        0.0,
-                        0.0
-                    ]
-                },
-                {
-                    "position": [
                         -473.8739345690659,
                         37.72650375561159,
                         -202.5010452248415
@@ -1938,23 +1921,6 @@
                     "scale": [
                         20.0,
                         37.800986381353695,
-                        20.0
-                    ],
-                    "rotation": [
-                        0.0,
-                        0.0,
-                        0.0
-                    ]
-                },
-                {
-                    "position": [
-                        -142.3975119139394,
-                        34.57771159584071,
-                        -326.62688288353826
-                    ],
-                    "scale": [
-                        20.0,
-                        69.15542319168142,
                         20.0
                     ],
                     "rotation": [
@@ -3757,23 +3723,6 @@
                     "scale": [
                         20.0,
                         75.77797986711458,
-                        20.0
-                    ],
-                    "rotation": [
-                        0.0,
-                        0.0,
-                        0.0
-                    ]
-                },
-                {
-                    "position": [
-                        -2.706970810674875,
-                        20.270575831315295,
-                        -338.91273519993933
-                    ],
-                    "scale": [
-                        20.0,
-                        40.54115166263059,
                         20.0
                     ],
                     "rotation": [
@@ -7157,23 +7106,6 @@
                     "scale": [
                         20.0,
                         11.363129442491644,
-                        20.0
-                    ],
-                    "rotation": [
-                        0.0,
-                        0.0,
-                        0.0
-                    ]
-                },
-                {
-                    "position": [
-                        -202.02946564301067,
-                        42.58489413450006,
-                        -342.5706773238076
-                    ],
-                    "scale": [
-                        20.0,
-                        85.16978826900012,
                         20.0
                     ],
                     "rotation": [
@@ -25029,9 +24961,9 @@
                 -222.92748920282096
             ],
             "colorList": [
-                0.0,
-                0.0,
-                0.0
+                0.29411764705882354,
+                0.09803921568627451,
+                0.09803921568627451
             ],
             "scaleList": [
                 74.75627385032014,
@@ -25077,32 +25009,93 @@
                 },
                 "lightHexColorOverride": "#5555ff",
                 "textHexColorOverride": "#ffffff",
-                "boxHexColorOverride": "#000000"
+                "boxHexColorOverride": "#4b1919"
             },
             "links": [],
             "uid": "7e8c50c0-29dd-4be7-815d-1adb45d2427f",
             "subscene": "monkeyPaw/chars.json"
+        },
+        {
+            "posList": [
+                -237.29921629060092,
+                30.470907415457525,
+                -315.3645117328781
+            ],
+            "colorList": [
+                0.3333333432674408,
+                0.6666666865348816,
+                0.0
+            ],
+            "scaleList": [
+                78.68893715099175,
+                26.319757213604927,
+                50.0
+            ],
+            "message": "Props",
+            "addLight": true,
+            "textMesh": {
+                "position": {
+                    "x": -237.29921629060092,
+                    "y": 14.682068569634314,
+                    "z": -315.3645117328781
+                },
+                "size": 1.88,
+                "offset": {
+                    "x": 0.0,
+                    "y": 11.0,
+                    "z": 28.0
+                },
+                "rotation": {
+                    "x": -0.9075712110370514,
+                    "y": 0.0,
+                    "z": 0.0
+                }
+            },
+            "light": {
+                "intensity": 10.0,
+                "enabled": false
+            },
+            "topicBox": {
+                "position": {
+                    "x": -237.29921629060092,
+                    "y": 10.470907415457525,
+                    "z": -315.3645117328781
+                },
+                "rotation": {
+                    "isEuler": true,
+                    "_x": 0.0,
+                    "_y": 0.0,
+                    "_z": 0.0,
+                    "_order": "XYZ"
+                },
+                "lightHexColorOverride": "#ffaa00",
+                "textHexColorOverride": "#ffffff",
+                "boxHexColorOverride": "#55aa00"
+            },
+            "links": [],
+            "uid": "069064ef-63f1-46dc-a0bf-87bdd8f3faf4",
+            "subscene": "monkeyPaw/props.json"
         }
     ],
     "camera": {
         "position": {
-            "x": 330.2872308212362,
-            "y": 232.7885114377548,
-            "z": -376.7374051257199
+            "x": -29.891660628364292,
+            "y": 215.08974699602445,
+            "z": -457.5984697126503
         },
         "rotation": {
             "isEuler": true,
-            "_x": -0.6733928087965666,
-            "_y": 2.83643014810747,
+            "_x": -0.7170958743485432,
+            "_y": 2.7185604715512226,
             "_z": 0.0,
             "_order": "XYZ"
         }
     },
     "target": {
         "position": {
-            "x": 246.79572860132748,
-            "y": 11.090358078479767,
-            "z": -111.68657179758937
+            "x": -126.23009318833421,
+            "y": 10.470907415457525,
+            "z": -243.61500095725722
         }
     },
     "assets": [
@@ -25110,6 +25103,8 @@
             "file": "C:/Users/User/mindMapPython/assets/cemetery_00001.glb",
             "name": "cemetery_00001",
             "uid": "d97eb827-8635-4368-a344-6ed810a8c555",
+            "kind": "glb",
+            "auto_fitted": false,
             "transform": {
                 "position": [
                     -95.00559838564283,
@@ -25160,6 +25155,8 @@
             "file": "C:/Users/User/mindMapPython/assets/parlour_00001.glb",
             "name": "parlour_00001",
             "uid": "573d2ee2-9f47-4004-90a0-fec8177ff4cc",
+            "kind": "glb",
+            "auto_fitted": false,
             "transform": {
                 "position": [
                     -223.73244338543736,
@@ -25210,6 +25207,8 @@
             "file": "C:/Users/User/mindMapPython/assets/lonely-road_00001.glb",
             "name": "lonely-road_00001",
             "uid": "de28492b-4766-4250-ba19-93d959e7e685",
+            "kind": "glb",
+            "auto_fitted": false,
             "transform": {
                 "position": [
                     211.24666345810445,
@@ -25256,6 +25255,8 @@
             "file": "C:/Users/User/mindMapPython/assets/entrance-hall_00001.glb",
             "name": "entrance-hall_00001",
             "uid": "fa3ec4ee-3355-497b-abb8-910b1e7ffdb8",
+            "kind": "glb",
+            "auto_fitted": false,
             "transform": {
                 "position": [
                     447.89515472206057,

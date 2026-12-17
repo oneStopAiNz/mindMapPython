@@ -39,7 +39,7 @@ class ActionsMixin:
             self._u_time += TOPIC.animated_shader_u_time_step   # web: u_time += .01/frame
             anim = True
         if (self._asset_queue or self.perf_frames or self._splat_queue
-                or self._splat_decoders):
+                or self._splat_decoders or self.bundles_busy()):
             anim = True            # keep the pump / perf loop running
         if anim:
             self.tweens.tick(dt)

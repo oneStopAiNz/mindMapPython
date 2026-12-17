@@ -74,6 +74,16 @@ SPEC_BINDINGS: tuple[Binding, ...] = (
     Binding("[", "pose_prev",
             note="web app crashes on empty list; we no-op (decision D4)"),
     Binding("]", "pose_next"),
+    Binding("`", "toggle_diagnostics",
+            note="app addition: live bundle-block boxes (green = near, dark red = other)"),
+    Binding("*", "toggle_lod_rings",
+            note="app addition: LOD ring overlay (wire spheres at each ring boundary, "
+                 "blocks coloured by wanted level)"),
+    Binding("/", "toggle_walk",
+            note="app addition (2026-12-17): first-person walk mode on/off — "
+                 "WASD move, mouse look, Shift sprint, Q/E (or Space/Ctrl) "
+                 "rise/sink, wheel tunes speed; Esc or / exits; other bare "
+                 "keys are inert while walking (app/walk.py)"),
     Binding("Enter", "commit_text", when=("text_popup_open", "ctrl_held"),
             note="only inside the text popup (textAreaEvent); empty selection "
                  "path deletes current selection then creates topic (spec §7.8)"),
@@ -94,6 +104,7 @@ class Keymap:
         "show_text_popup": False,
         "gizmo_enabled": True,      # TransformControls.enabled default in original
         "ctrl_held": False,
+        "walk_active": False,       # app/walk.py: '/' first-person mode owns keys
     })
 
     def register(self, action: str, handler: Callable[[], None]) -> None:
@@ -103,9 +114,12 @@ class Keymap:
         """Return action name executed (for tests/logging). Mirrors handler order."""
         self.state["ctrl_held"] = ctrl
         popup = self.state["show_text_popup"]
+        walking = self.state.get("walk_active", False)
         for b in SPEC_BINDINGS:
             if b.key != key:
                 continue
+            if walking and b.key != "/":
+                continue  # walk mode owns the keyboard; only '/' exits
             if "text_popup_open" in b.when:
                 if not popup or not ctrl:
                     continue

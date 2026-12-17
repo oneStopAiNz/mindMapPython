@@ -1,0 +1,75 @@
+{
+    "fillers": [],
+    "topics": [],
+    "camera": {
+        "position": {
+            "x": -6.548172628299653,
+            "y": 165.31593878157946,
+            "z": 29.785040063188717
+        },
+        "rotation": {
+            "isEuler": true,
+            "_x": 0.0,
+            "_y": -3.141592653589793,
+            "_z": 0.0,
+            "_order": "XYZ"
+        }
+    },
+    "target": {
+        "position": {
+            "x": -6.548172628299653,
+            "y": 165.31593878157946,
+            "z": 149.78504006318872
+        }
+    },
+    "assets": [
+        {
+            "file": "assets/splats/piazzo/lod-meta.json",
+            "name": "lod-meta",
+            "uid": "19cebfc2-5a6a-48a5-af5a-d48849b9c5e9",
+            "kind": "splat",
+            "auto_fitted": true,
+            "transform": {
+                "position": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "rotation": [
+                    -1.5707963267948966,
+                    0.0,
+                    0.0
+                ],
+                "scale": [
+                    22.050857124462766,
+                    22.050857124462766,
+                    22.050857124462766
+                ]
+            },
+            "visible": true,
+            "cullable": true,
+            "message": "",
+            "has_light": false,
+            "light_off": false,
+            "brightness": 1.0,
+            "text_size": 1.0,
+            "text_offset": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "text_rotation": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "color": [
+                1.0,
+                1.0,
+                1.0
+            ],
+            "overrides": {},
+            "subscene": ""
+        }
+    ]
+}

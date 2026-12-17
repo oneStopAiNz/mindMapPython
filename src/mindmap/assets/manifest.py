@@ -57,7 +57,9 @@ def entry_kind(file, e=None) -> str:
     k = str((e or {}).get("kind") or "").lower()
     if k in ("glb", "splat"):
         return k
-    return "splat" if str(file).lower().endswith((".ply", ".splat")) else "glb"
+    from mindmap.assets.sog_lod_tree import is_bundle_path     # Qt-free, lazy
+    return "splat" if (str(file).lower().endswith((".ply", ".splat"))
+                       or is_bundle_path(file)) else "glb"
 
 
 def _xyz(v, default=(0.0, 0.0, 0.0)):

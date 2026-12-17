@@ -127,7 +127,8 @@ layout(std430, binding = 1) buffer R { uint r[2]; } rng;
 layout(std430, binding = 5) buffer O { uint o[]; } outp;
 uniform mat4 mv, mvp;
 uniform sampler2D u_core, u_shape;
-uniform int u_w, u_ws, u_cull;
+uniform int u_w, u_ws, u_cull, u_live;
+layout(std430, binding = 8) buffer L { uint w[]; } live;   // 1 bit/slot (atlas)
 uniform vec2 u_viewport, u_focal;
 uniform float u_near, u_alpha_cut, u_max_radius, u_min_px, u_margin, u_pad_px;
 @ATTRD@
@@ -155,6 +156,7 @@ void main() {
             && abs(cp.x) <= d * (1.0 + 2.0 * mg / u_viewport.x)
             && abs(cp.y) <= d * (1.0 + 2.0 * mg / u_viewport.y);
     }
+    if (u_live != 0 && ((live.w[i >> 5] >> (i & 31)) & 1u) == 0u) keep = false;
     if (!keep) { dep.d[i] = 0u; return; }           // 0 marks "not drawable"
     float dq = max(d, 0.0);
 @ATTR@
@@ -189,6 +191,7 @@ class GpuSplatSorter:
         self.buf_dep = None           # per-splat depth tags, grown on demand
         self._dep_n = 0
         self.buf_cmd_default = ctx.buffer(draw_command(0))   # when no indirect given
+        self.buf_live_none = ctx.buffer(np.zeros(1, "u4").tobytes())   # no live mask
         self._sent = np.full(1, CULL_SLOT, "u4")
         self._readback = None
         self._readback_n = 0
@@ -235,7 +238,7 @@ class GpuSplatSorter:
 
     # ------------------------------------------------------------------ core
     def sort_into(self, n: int, core_tex, w_core: int, model, view, dst,
-                  cull=None, indirect=None) -> None:
+                  cull=None, indirect=None, live=None) -> None:
         """Sort the first n splats of core_tex (RGBA32F center|alpha) far-first,
         writing the u32 permutation directly into dst (the instance order
         VBO, at least n*4 bytes).
@@ -250,9 +253,13 @@ class GpuSplatSorter:
 
         `indirect` (a 16-byte DrawArraysIndirect buffer, e.g. SplatGpu.buf_cmd)
         receives the survivor count as its instanceCount via the scan dispatch,
-        so the draw itself is sized on the GPU: no readback, no stale cap."""
+        so the draw itself is sized on the GPU: no readback, no stale cap.
+
+        `live` (a u32 buffer, bit i = slot i is drawn; needs cull) restricts the
+        sort to the slots a global atlas draw uses (render/splatatlas_gpu.py)."""
         if n == 0:
             return
+        (live if live is not None else self.buf_live_none).bind_to_storage_buffer(binding=8)
         self._grow(n)
         sgroups = (n + GROUP - 1) // GROUP
         self._grow_colpre(sgroups)
@@ -278,6 +285,7 @@ class GpuSplatSorter:
         cs["u_core"].value = 0
         cs["u_w"].value = w_core
         cs["u_cull"].value = 1 if cull else 0
+        cs["u_live"].value = 1 if live is not None else 0
         cs["u_shape"].value = 1
         attr = cull.get("attr") if cull else None
         cs["u_attr"].value = 3
@@ -401,7 +409,8 @@ class GpuSplatSorter:
     def release(self):
         for b in (self.buf_rng, self.buf_start, self.buf_colpre, self.buf_ka,
                   self.buf_kb, self.buf_ia, self.buf_ib,
-                  self.buf_dep, self.buf_cmd_default, self._readback):
+                  self.buf_dep, self.buf_cmd_default, self.buf_live_none,
+                  self._readback):
             if b is not None:
                 try:
                     b.release()

@@ -64,7 +64,7 @@ def split_supported(paths) -> tuple:
         low = s.lower()
         if is_image_path(s):
             images.append(s)
-        elif low.endswith((".glb", ".ply", ".splat")):
+        elif low.endswith((".glb", ".ply", ".splat")) or low.endswith("lod-meta.json"):
             glbs.append(s)
         else:
             other.append(s)

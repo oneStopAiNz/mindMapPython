@@ -25,6 +25,7 @@ import numpy as np
 
 from mindmap.assets.culler import aabb_visible, frustum_planes
 from mindmap.assets.glb import AssetError
+from mindmap.app.viewport_splat_bundle import is_bundle_path
 from mindmap.assets.splat import SplatDecoder
 from mindmap.app.viewport_assets import ASSET_IMPORT_SCALE
 from mindmap.render.matrix import trs
@@ -166,6 +167,13 @@ class SplatMixin:
         deadline = float("inf") if ms is None else time.perf_counter() + ms / 1000.0
         while self._splat_queue and started < 3:      # stagger file opens
             path = self._splat_queue.pop(0)
+            if is_bundle_path(path):                  # SOG LOD bundle (phase 2)
+                try:
+                    self._bundle_open(path)
+                except AssetError as e:
+                    self.asset_stats["quarantined"].append(str(e))
+                    self._splat_fail(path)
+                continue
             if path in self._splat_files:
                 # parsed this session already (scene reload, re-add): mark the
                 # pending nodes ready straight from the sha — never re-decode
@@ -274,6 +282,11 @@ class SplatMixin:
         node["half"] = [float(v) for v in h]
 
     # -------------------------------------------------------------------- gpu
+    def splat_uploads_done(self) -> bool:
+        """True once every resident splat GPU record has all its rows uploaded."""
+        return all(e["rec"] is None or e["rec"].ready
+                   for e in self._splat_gpu.entries.values() if e["resident"])
+
     def _splat_alloc(self, key, payload):
         # Slice-sized upload: a 5M capture is ~850 MB of textures and packing +
         # writing that in one paint freezes the UI for ~1.4 s (measured).
@@ -307,10 +320,23 @@ class SplatMixin:
         SAO composite. Gizmo/mask/post run after this pass."""
         import time as _t
         self._splat_pump(ms=SPLAT_PUMP_MS)
+        self._bundle_poll()
+        self._bundle_refine(mvp, view, eye, self.ctx.viewport[3])
         nodes = [x for x in self.asset_nodes
                  if x.get("kind") == "splat" and x["state"] == "ready"
-                 and x["visible"] and x.get("center") is not None]
+                 and x["visible"] and x.get("center") is not None
+                 and not is_bundle_path(x.get("file", ""))]    # bundles draw as chunks
+        nodes += self._bundle_draw_nodes()
         self.asset_stats["splat_drawn"] = 0
+        frame = getattr(self, "_frame_no", 0)
+        upload_left = SPLAT_UPLOAD_BYTES         # one budget shared by every streaming record
+        upload_end = None                        # its time cap, set by the first streaming record
+        # stream every block's drawn (coarse) record even before the block is
+        # ever on screen — the walk-tilt pop fix; keeps painting while it runs
+        upload_left, upload_end, warming = self._bundle_warm_drawn(
+            frame, upload_left, upload_end)
+        if warming:
+            self.update()
         if not nodes:
             return
         centers = np.array([n["center"] for n in nodes])
@@ -320,11 +346,11 @@ class SplatMixin:
         vis = aabb_visible(centers, halves, planes) | ~cullable
         view = np.asarray(view, "f8")
         depth = -(centers @ view[2, :3] + view[2, 3])       # far first
-        order_i = np.argsort(-depth)
+        order_i = self._bundle_order(nodes, centers, halves, np.argsort(-depth), eye)
         vx, vy, vw, vh = self.ctx.viewport
         focal = 0.5 * vh / np.tan(np.radians(CAMERA.fov) / 2.0)
         drawn = 0
-        frame = getattr(self, "_frame_no", 0)
+        self._atlas_mirror(nodes, frame)
         _sort_ms = _draw_ms = 0.0
         # adaptive quad cap: a splat's screen blob stays bounded relative to
         # the viewport, killing the "needle fringe" oversized quads produce at
@@ -334,10 +360,12 @@ class SplatMixin:
         sorted_recs = []        # records (re)sorted this frame
         eye_np = np.asarray(eye, "f8")
         slim = self._gpu_sorter is not None   # GPU sort writes the attr texture
+        upload_left, upload_end = self._splat_priority_uploads(
+            nodes, order_i, frame, upload_left, upload_end)
         for i in order_i:
-            if not vis[i]:
-                continue
             node = nodes[i]
+            if not vis[i] and not node.get("_prefetch"):   # prefetch uploads ignore the cull
+                continue
             payload = self._splat_payloads.get(node["sha"])
             if payload is None:
                 continue
@@ -345,15 +373,22 @@ class SplatMixin:
             if rec is None:
                 continue
             if not rec.ready:
-                # still streaming to VRAM: advance one time-bounded slice this
-                # frame and ask for another paint; drawing a half-uploaded
-                # capture would show junk.
-                rec.upload(SPLAT_UPLOAD_BYTES,
-                           time.perf_counter() + SPLAT_UPLOAD_MS / 1000.0)
+                # still streaming to VRAM: advance the shared slice this frame
+                # and ask for another paint; drawing a half-uploaded capture
+                # would show junk.
+                if upload_end is None:
+                    upload_end = time.perf_counter() + SPLAT_UPLOAD_MS / 1000.0
+                if upload_left > 0 and time.perf_counter() < upload_end:
+                    rec.upload(upload_left, upload_end)
+                    upload_left -= rec.last_written
                 self.asset_stats["splat_upload"] = round(rec.progress(), 3)
                 self.update()
                 continue
-            M = self._splat_model(node)
+            if node.get("_prefetch"):           # uploaded ahead of its level switch
+                continue
+            if self._atlas_takes(node):         # drawn by the global atlas pass below
+                continue
+            M = node["_model"] if "_model" in node else self._splat_model(node)
             cache = self._splat_sort.get(id(node))
             # Re-sort when the eye moved past the hysteresis gate for THIS node
             # (view_resort_needed), or when another node sharing this payload
@@ -409,9 +444,11 @@ class SplatMixin:
                     rec._last_order = ordr
             t1 = _t.perf_counter()
             rec.draw(view, mvp, M, (vw, vh), (focal, focal), eye,
-                     max_radius=max_radius, attr=slim)
+                     max_radius=max_radius, attr=slim, fade=node.get("_fade", 1.0))
             _draw_ms += (_t.perf_counter() - t1) * 1000.0
             drawn += 1
+        drawn += self._atlas_draw_bundles(nodes, vis, mvp, view, eye, vw, vh,
+                                          focal, max_radius, min_px)
         # rolling averages surfaced through --perf (viewport_postfx collects
         # asset_stats into the perf row; keys match bench_splat_sort.py)
         st = self.asset_stats
@@ -431,7 +468,7 @@ class SplatMixin:
                 if self._splat_lod_step(kept_total):
                     self._splat_sort_invalidate()
         # prune sort caches of nodes that no longer exist
-        live = {id(n) for n in self.asset_nodes}
+        live = {id(n) for n in self.asset_nodes} | {id(n) for n in nodes}
         for k in [k for k in self._splat_sort if k not in live]:
             del self._splat_sort[k]
 

@@ -176,6 +176,7 @@ in float v_fogd;
 layout(location = 0) out vec4 frag;
 layout(location = 1) out vec4 fragCov;   // RT coverage channel: SAO skips these
 uniform float u_fog_off;        // View ▸ Black Fog: 1.0 defeats the exp2 fog
+uniform float u_fade;           // LOD level-switch cross-fade (1 = opaque)
 const vec3 FOG_COLOR = vec3({WORLD.fog_color[0]}, {WORLD.fog_color[1]}, {WORLD.fog_color[2]});
 const float FOG_DENSITY = {WORLD.fog_density_exp2};
 
@@ -185,7 +186,7 @@ void main() {{
     float power = -0.5 * (v_conic.x * dx * dx + v_conic.z * dy * dy)
                   - v_conic.y * dx * dy;
     if (power > 0.0) discard;
-    float al = min(0.99, v_alpha * exp(max(power, -12.0)));
+    float al = min(0.99, v_alpha * exp(max(power, -12.0))) * u_fade;
     if (al < 0.004) discard;
     vec3 outc = max(v_col, 0.0);
     float fog = (1.0 - exp(-FOG_DENSITY * FOG_DENSITY * v_fogd * v_fogd)) * (1.0 - u_fog_off);

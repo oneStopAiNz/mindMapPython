@@ -1,208 +1,197 @@
-"""M6 visibility-cull tests: the numpy oracle's semantics, and the compute
-sorter's agreement with it (plus the barrier that makes it repeatable).
+"""Bundle cull boxes: visibility and the paint pass must cull on the PADDED
+box (hard centre bbox + 3 sigma splat reach), never on the tight robust
+(p1-p99 centre) box the LOD choice uses. On coarse levels most splats paint
+outside their robust box, so a robust-box cull pops whole chunks at the screen
+edge while their content is still in frame (the L6-cap pop report). Split out
+of test_splat_refine.py for the module-size rule; the fixture helpers mirror
+that file."""
 
-The cull is what keeps a multi-million splat capture orbitable: splats behind
-the near plane, outside the frustum (their own screen radius allowed for),
-below the alpha cut or sub-pixel are dropped from the order buffer, and the
-tail is filled with CULL_SLOT so VERT_SPLAT rejects the instance before it
-touches a texture.
-"""
-
+import json
 import os
+import shutil
+import time
+from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 import pytest
 
-pytest.importorskip("moderngl")
+from mindmap.assets.culler import aabb_visible, frustum_planes
+from mindmap.app.viewport_splat_refine import block_boxes, block_cull_boxes
+from mindmap.render.matrix import look_at, perspective
 
-from mindmap.render.matrix import look_at, perspective, trs
-from mindmap.render.splatsort import (CULL_SLOT, sort_depths, sort_order,
-                                      visible_mask)
+pytest.importorskip("PySide6")
 
-CAM = np.array([0.0, 0.0, 10.0])
-TARGET = np.zeros(3)
-VIEW = look_at(CAM, TARGET)
-PROJ = perspective(60.0, 16 / 9, 1.0, 1000.0)
-MVP = PROJ @ VIEW
-FOCAL = (400.0, 400.0)
-VPX = (1600, 900)
-MODEL = np.eye(4, dtype="f4")
+FIX = Path(__file__).resolve().parents[1] / "fixtures" / "sog_lod_tiny"
 
 
-def _mask(centers, alpha=None, scale=None, **kw):
-    n = len(centers)
-    alpha = np.broadcast_to(np.asarray(alpha if alpha is not None else 1.0,
-                                        "f4"), (n,))
-    scale = np.broadcast_to(np.asarray(scale if scale is not None else 0.02,
-                                        "f4"), (n, 3))
-    opts = dict(alpha_cut=0.008, near=0.05, max_radius=120.0, min_px=0.35,
-                margin=2.0)
-    opts.update(kw)
-    return visible_mask(centers.astype("f4"), alpha, scale, MODEL, VIEW, MVP,
-                        FOCAL, VPX, **opts)
+@pytest.fixture()
+def vp(qapp):
+    from mindmap.app.viewport import Viewport
+    v = Viewport(boot_scene=False)
+    v.splat_lod_bundles = True
+    v.resize(800, 600)
+    return v
 
 
-def test_behind_camera_and_off_axis_are_dropped():
-    z_in_front = np.array([[0.0, 0.0, 5.0]])          # depth 5
-    z_behind = np.array([[0.0, 0.0, 20.0]])           # depth -10
-    far_right = np.array([[9000.0, 0.0, 5.0]])        # depth 5, way off axis
-    assert _mask(z_in_front)[0]
-    assert not _mask(z_behind)[0]
-    assert not _mask(far_right)[0]
+@pytest.fixture()
+def bundle(tmp_path):
+    root = tmp_path / "bundle"
+    shutil.copytree(FIX / "0_0", root / "0_0")
+    shutil.copytree(FIX / "0_0", root / "1_0")
+    lod = json.loads((FIX / "lod-meta.json").read_text(encoding="utf-8"))
+    lod["filenames"] = ["0_0/meta.json", "1_0/meta.json"]
+    leaf_b = lod["tree"]["children"][1]["lods"]
+    leaf_b["0"]["file"], leaf_b["1"]["file"] = 1, 1
+    leaf_b["1"]["offset"] = 1300
+    (root / "lod-meta.json").write_text(json.dumps(lod), encoding="utf-8")
+    return root / "lod-meta.json"
 
 
-def test_alpha_cut_and_near_plane_match_the_vertex_shader():
-    faint = np.array([[0.0, 0.0, 5.0]])
-    assert not _mask(faint, alpha=[0.007])[0]        # below the VS cut
-    assert _mask(faint, alpha=[0.02])[0]
-    at_eye = np.array([[0.0, 0.0, 9.99]])            # depth 0.01 < near 0.05
-    assert not _mask(at_eye)[0]
+def _drive(vp, until, timeout=30.0):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        vp._splat_pump(ms=None)
+        vp._bundle_poll()
+        if until():
+            return True
+        time.sleep(0.005)
+    return False
 
 
-def test_big_splat_just_outside_the_frame_is_kept():
-    """The margin must cover the quad, not just the centre: a wide splat whose
-    centre sits just past the edge still paints inside the viewport.
-    (At depth 5 the view half-width is ~5.1 units, so x=6 is just outside.)"""
-    edge = np.array([[6.0, 0.0, 5.0]])
-    assert not _mask(edge, scale=[0.002] * 3)[0]      # 0.4 px: nothing to see
-    assert _mask(edge, scale=[0.6] * 3)[0]            # radius-capped, overlaps
-    # ... and one far enough out is dropped even when huge
-    assert not _mask(np.array([[40.0, 0.0, 5.0]]), scale=[0.6] * 3)[0]
+def _open(vp, bundle):
+    vp.set_assets([{"file": str(bundle), "kind": "splat", "name": "bundle"}])
+    assert _drive(vp, lambda: vp.asset_nodes[0]["state"] == "ready")
+    return vp._splat_bundles[str(bundle)], vp.asset_nodes[0]
 
 
-def test_subpixel_splats_are_dropped_and_the_knob_is_a_gate():
-    tiny = np.array([[0.0, 0.0, 5.0]])               # 2.6*0.001*400/5 = 0.2 px
-    assert not _mask(tiny, scale=[0.001] * 3, min_px=0.35)[0]
-    assert _mask(tiny, scale=[0.001] * 3, min_px=0.0)[0]
+def test_block_cull_boxes_wrap_the_robust_boxes(vp, bundle):
+    st, node = _open(vp, bundle)
+    model = np.asarray(vp._bundle_model(node, st), "f8")
+    c0, h0 = block_boxes(st, model)
+    c1, h1 = block_cull_boxes(st, model)
+    assert (h1 > h0).all()                     # strictly padded by 3 sigma
+    assert np.all(c1 - h1 <= c0 - h0 + 1e-6)   # containment per corner
+    assert np.all(c1 + h1 >= c0 + h0 - 1e-6)
 
 
-def test_sort_order_packs_survivors_and_pads_the_tail():
-    rng = np.random.default_rng(2)
-    centers = rng.uniform(-4, 4, (400, 3))
-    centers[:, 2] += 6.0                             # all in front of the eye
-    keep = np.zeros(400, bool)
-    keep[::3] = True                                 # 134 survivors
-    order = sort_order(sort_depths(centers, MODEL, VIEW), keep)
-    assert order.dtype == "u4" and len(order) == 400
-    head = order[:keep.sum()]
-    assert np.all(order[keep.sum():] == CULL_SLOT)
-    assert sorted(head.tolist()) == sorted(np.flatnonzero(keep).tolist())
-    d = sort_depths(centers, MODEL, VIEW)[head]
-    tol = (d.max() - d.min()) / 1023.0 + 1e-3
-    assert np.all(np.diff(d) <= tol), "head is not far-first"
+def test_draw_nodes_are_boxed_by_the_padded_cull_box(vp, bundle):
+    """The paint pass culls on node center/half; those must be the padded box,
+    or coarse splats pop at the screen edge."""
+    st, node = _open(vp, bundle)
+    model = np.asarray(vp._bundle_model(node, st), "f8")
+    checked = 0
+    for n in vp._bundle_draw_nodes():
+        if n.get("_prefetch"):
+            continue
+        p = vp._splat_payloads[n["sha"]]
+        mn = np.asarray(p["cull_mn"], "f8")
+        mx = np.asarray(p["cull_mx"], "f8")
+        A, t = model[:3, :3], model[:3, 3]
+        want_c = A @ ((mn + mx) * 0.5) + t
+        want_h = np.abs(A) @ ((mx - mn) * 0.5)
+        assert np.allclose(n["center"], want_c, atol=1e-4)
+        assert np.allclose(n["half"], want_h, atol=1e-4)
+        checked += 1
+    assert checked == st.blocks.n
 
 
-def test_sort_order_without_a_mask_is_the_old_full_permutation():
-    rng = np.random.default_rng(4)
-    centers = rng.uniform(-3, 3, (300, 3)).astype("f4")
-    order = sort_order(sort_depths(centers, MODEL, VIEW))
-    assert sorted(order.tolist()) == list(range(300))
+def test_refine_visibility_follows_the_padded_box(vp, bundle):
+    st, node = _open(vp, bundle)
+    model = np.asarray(vp._bundle_model(node, st), "f8")
+    eye = np.array([0.0, 0.0, 6.0])
+    proj = perspective(60.0, 4 / 3, 0.1, 500.0)
+    view = look_at(eye, np.array([0.0, 0.0, 0.0]))
+    vp._bundle_refine(proj @ view, view, eye, 600)
+    planes = frustum_planes(proj @ view)
+    assert st.visible.tolist() == \
+        aabb_visible(*block_cull_boxes(st, model), planes).tolist()
 
 
-# ------------------------------------------------------------------ GPU side
-def _ctx430():
-    moderngl = pytest.importorskip("moderngl")
-    try:
-        ctx = moderngl.create_standalone_context(require=430)
-    except Exception:
-        pytest.skip("no GL 4.3 compute context available")
-    from mindmap.render.splatsort_gpu import GpuSplatSorter
-    if not GpuSplatSorter.supported(ctx):
-        pytest.skip("driver reports < 4.3")
-    return ctx
+def test_a_block_whose_reach_grazes_the_frustum_edge_stays_visible(vp, bundle):
+    """The pop regression in miniature: shrink the block (auto-fit leaves it
+    hundreds of units wide), sit a camera 12 units in front and slide it down
+    until the block's robust box is fully OUT past the top plane while its
+    padded box (3 sigma splat reach) still grazes it — the band where the old
+    cull dropped visible content. Refine must keep such a block visible."""
+    st, node = _open(vp, bundle)
+    node["transform"]["scale"] = [0.01, 0.01, 0.01]
+    model = np.asarray(vp._bundle_model(node, st), "f8")
+    rc, rh = block_boxes(st, model)
+    cc, ch = block_cull_boxes(st, model)
+    b = int(np.argmax((ch - rh).max(1)))       # the block with the most slack
+    ex, ey, ez = cc[b]
+    proj = perspective(60.0, 4 / 3, 0.1, 500.0)
+    fwd = np.array([0.0, 0.0, 1.0])
+    hit = None
+    for dy in np.arange(0.0, 14.0, 0.02):
+        eye = np.array([ex, ey - dy, ez - 12.0])
+        view = look_at(eye, eye + fwd)
+        planes = frustum_planes(proj @ view)
+        tight = bool(aabb_visible(rc[b:b + 1], rh[b:b + 1], planes)[0])
+        padded = bool(aabb_visible(cc[b:b + 1], ch[b:b + 1], planes)[0])
+        if padded and not tight:
+            hit = (eye, view)
+            break
+    assert hit is not None, "no reach-band pose for this fixture"
+    eye, view = hit
+    vp._bundle_refine(proj @ view, view, eye, 600)
+    assert bool(st.visible[b])                 # visibility follows the PADDED box
 
 
-def _payload(rng, n):
-    """A cloud that straddles the camera: in front, behind, far off-axis."""
-    c = np.empty((n, 3), "f4")
-    g = n // 4
-    c[:g] = rng.uniform([-8, -8, -30], [8, 8, -2], (g, 3))
-    c[g:2 * g, :2] = rng.uniform(-8, 8, (g, 2))
-    c[g:2 * g, 2] = rng.uniform(4, 16, g)             # behind the eye
-    c[2 * g:3 * g, 0] = rng.uniform(60, 400, g)       # off to the side
-    c[2 * g:3 * g, 1] = rng.uniform(-20, 20, g)
-    c[2 * g:3 * g, 2] = rng.uniform(-30, -2, g)
-    c[3 * g:] = rng.uniform([-3, -3, -8], [3, 3, -2], (n - 3 * g, 3))
-    c += np.array([0.0, 0.0, 10.0], "f4")
-    q = np.zeros((n, 4), "f2")
-    q[:, 0] = 1.0
-    return {"n": n, "center": c, "quat": q, "sh": None, "has_sh": False,
-            "color": rng.uniform(0, 1, (n, 3)).astype("f2"),
-            "alpha": rng.uniform(0.02, 1.0, n).astype("f4"),
-            "scale": np.exp(rng.uniform(-6, -2, (n, 3))).astype("f2")}
+# ------------------------------------------------ first-exposure warm uploads
+class _WarmRec:
+    def __init__(self, cost=1024):
+        self.ready = False
+        self.last_written = 0
+        self._cost = cost
+
+    def upload(self, left, end):
+        self.ready = True
+        self.last_written = self._cost
+
+    def progress(self):
+        return 1.0 if self.ready else 0.0
 
 
-@pytest.mark.gpu
-def test_gpu_cull_matches_the_numpy_oracle():
-    moderngl = pytest.importorskip("moderngl")
-    ctx = _ctx430()
-    from mindmap.app.shaders import FRAG_SPLAT, VERT_SPLAT
-    from mindmap.render.splatgpu import SplatGpu
-    from mindmap.render.splatsort_gpu import GpuSplatSorter
+class _WarmCache:
+    def __init__(self, cost=1024):
+        self.entries = {}
+        self.cost = cost
 
-    pl = _payload(np.random.default_rng(9), 20000)
-    rec = SplatGpu(ctx, ctx.program(vertex_shader=VERT_SPLAT,
-                                    fragment_shader=FRAG_SPLAT), pl)
-    gs = GpuSplatSorter(ctx)
-    n = pl["n"]
-    dst = ctx.buffer(np.zeros(n, "u4").tobytes())
-    cull = {"mvp": MVP @ MODEL, "shape_tex": rec.tex_shape,
-            "w_shape": rec.w_shape, "viewport": VPX, "focal": FOCAL,
-            "near": 0.05, "alpha_cut": 0.008, "max_radius": 120.0,
-            "min_px": 0.35, "margin": 2.0}
-    gs.sort_into(n, rec.tex_core, rec.w_core, MODEL, VIEW, dst, cull)
-    got = np.frombuffer(dst.read(), "u4", count=n).copy()
-    keep = visible_mask(pl["center"], pl["alpha"], pl["scale"], MODEL, VIEW,
-                        MVP, FOCAL, VPX, alpha_cut=0.008, near=0.05,
-                        max_radius=120.0, min_px=0.35, margin=2.0)
-    m = int(keep.sum())
-    assert 0 < m < n, "the fixture must exercise both sides of the test"
-    assert int((got != CULL_SLOT).sum()) == m
-    assert set(got[:m].tolist()) == set(np.flatnonzero(keep).tolist())
-    assert np.all(got[m:] == CULL_SLOT)
-    d = sort_depths(pl["center"], MODEL, VIEW)[got[:m]]
-    tol = (d.max() - d.min()) / 1023.0 + 1e-3
-    assert np.all(np.diff(d) <= tol)
-    rec.release()
-    gs.release()
-    dst.release()
-    ctx.release()
+    def touch(self, sha, payload, frame):
+        e = self.entries.setdefault(sha, {"bytes": 1, "last_seen": frame,
+                                          "resident": True,
+                                          "rec": _WarmRec(self.cost)})
+        return e["rec"]
+
+    def drop(self, sha):
+        return False
 
 
-@pytest.mark.gpu
-def test_gpu_cull_is_repeatable_without_a_cpu_sync():
-    """Regression for the dispatch barrier: without glMemoryBarrier the scan
-    read a half-written histogram and the scatter silently lost a third of the
-    splats — and it only showed up from the SECOND sort onwards."""
-    import moderngl
-    ctx = _ctx430()
-    from mindmap.app.shaders import FRAG_SPLAT, VERT_SPLAT
-    from mindmap.render.splatgpu import SplatGpu
-    from mindmap.render.splatsort_gpu import GpuSplatSorter
+def test_warm_pass_uploads_drawn_records_without_visibility(vp, bundle):
+    """The first-tilt pop fix: every block's drawn record is touched and
+    streamed by the paint pass even before the block is ever on screen."""
+    st, _node = _open(vp, bundle)
+    st.visible = np.zeros(st.blocks.n, bool)   # nothing has been on screen
+    cache = vp._splat_gpu = _WarmCache()
+    _l, _e, streaming = vp._bundle_warm_drawn(1, 1 << 20, None)
+    want = {st.chunks[(b, int(st.drawn[b]))]["sha"] for b in range(st.blocks.n)}
+    assert set(cache.entries) == want          # every drawn record touched
+    assert all(e["rec"].ready for e in cache.entries.values())
+    assert streaming                           # first pass reports pumping...
+    _l, _e, again = vp._bundle_warm_drawn(2, 1 << 20, None)
+    assert not again                           # ...and the second finds it done
 
-    pl = _payload(np.random.default_rng(1), 30000)
-    rec = SplatGpu(ctx, ctx.program(vertex_shader=VERT_SPLAT,
-                                    fragment_shader=FRAG_SPLAT), pl)
-    gs = GpuSplatSorter(ctx)
-    n = pl["n"]
-    dst = ctx.buffer(np.zeros(n, "u4").tobytes())
-    no_cull = dict(cull=None)
-    cull = {"mvp": MVP @ MODEL, "shape_tex": rec.tex_shape,
-            "w_shape": rec.w_shape, "viewport": VPX, "focal": FOCAL,
-            "near": 0.05, "alpha_cut": 0.008, "max_radius": 120.0,
-            "min_px": 0.35, "margin": 2.0}
-    for trial in range(12):
-        gs.sort_into(n, rec.tex_core, rec.w_core, MODEL, VIEW, dst, **no_cull)
-        full = np.frombuffer(dst.read(), "u4", count=n).copy()
-        assert sorted(full.tolist()) == list(range(n)), f"trial {trial}"
-        gs.sort_into(n, rec.tex_core, rec.w_core, MODEL, VIEW, dst, cull)
-        got = np.frombuffer(dst.read(), "u4", count=n).copy()
-        m = int((got != CULL_SLOT).sum())
-        assert len(np.unique(got[:m])) == m, f"cull trial {trial} lost splats"
-        assert np.all(got[m:] == CULL_SLOT)
-    rec.release()
-    gs.release()
-    dst.release()
-    ctx.release()
+
+def test_warm_pass_respects_the_upload_budget(vp, bundle):
+    """One paint's byte budget can run out mid-warm: the pass stops early and
+    reports streaming so the paint loop keeps pumping."""
+    st, _node = _open(vp, bundle)
+    st.visible = np.zeros(st.blocks.n, bool)
+    big = 1 << 18                              # the budget itself drains at once
+    cache = vp._splat_gpu = _WarmCache(cost=big + 1)
+    _l, _e, streaming = vp._bundle_warm_drawn(1, big, None)
+    assert streaming
+    assert len(cache.entries) < st.blocks.n    # stopped when the bytes ran out

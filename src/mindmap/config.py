@@ -11,6 +11,20 @@ Keys (all optional):
                             2 = 8 coeffs, 3 = 15 coeffs (full). Lower degrees
                             shrink the SH texture and skip the higher bands in
                             the shaders. Default 3 = unchanged behaviour.
+    splat.gpu_cache_gb  0.5..64  VRAM budget (GB) for resident Gaussian splat
+                            records (LRU). Default 4. Sized for a 6 GB card.
+    splat.lod_budget    100000..20000000  drawn-splat budget for LOD bundles
+                            (sum over all visible chunks). Default 6000000.
+    splat.lod_bundles   true/false  load SOG LOD bundles (lod-meta.json). Off by
+                            default; when off, a bundle import is quarantined
+                            with the reason. Replaces the old MINDMAP_SPLAT_LOD
+                            environment variable.
+    splat.lod_cpu_cache_gb  0.25..32  CPU RAM budget (GB) for decoded LOD block
+                            records; least-recently-wanted ones are dropped and
+                            decoded again on demand. Default 2.
+    splat.lod_density   0.05..16  target splats per projected screen pixel for
+                            LOD bundles; the finest level at or below it is
+                            drawn. Default 1.0.
 """
 
 from __future__ import annotations
@@ -21,7 +35,12 @@ from pathlib import Path
 
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "config" / "mindmap.json"
 SH_DEGREES = (0, 1, 2, 3)
-_DEFAULTS = {"splat": {"sh_degree": 3}}
+GPU_CACHE_GB_RANGE = (0.5, 64.0)
+LOD_BUDGET_RANGE = (100_000, 20_000_000)
+LOD_DENSITY_RANGE = (0.05, 16.0)
+LOD_CPU_CACHE_GB_RANGE = (0.25, 32.0)
+_DEFAULTS = {"splat": {"sh_degree": 3, "gpu_cache_gb": 4, "lod_budget": 6_000_000,
+                       "lod_density": 1.0, "lod_bundles": False, "lod_cpu_cache_gb": 2}}
 
 
 def config_path() -> Path:
@@ -56,3 +75,59 @@ def splat_sh_degree(cfg: dict | None = None) -> int:
         raise ValueError(
             f"splat.sh_degree must be one of {list(SH_DEGREES)}, got {value!r}")
     return int(value)
+
+
+def splat_gpu_cache_bytes(cfg: dict | None = None) -> int:
+    """Validated ``splat.gpu_cache_gb`` as bytes (default 4 GB)."""
+    cfg = cfg if cfg is not None else load_config()
+    value = cfg["splat"]["gpu_cache_gb"]
+    lo, hi = GPU_CACHE_GB_RANGE
+    if isinstance(value, bool) or not isinstance(value, (int, float)) \
+            or not lo <= value <= hi:
+        raise ValueError(
+            f"splat.gpu_cache_gb must be a number from {lo} to {hi}, got {value!r}")
+    return int(float(value) * 1024 ** 3)
+
+
+def splat_lod_budget(cfg: dict | None = None) -> int:
+    """Validated ``splat.lod_budget`` (drawn splats per frame, default 6 M)."""
+    cfg = cfg if cfg is not None else load_config()
+    value = cfg["splat"]["lod_budget"]
+    lo, hi = LOD_BUDGET_RANGE
+    if isinstance(value, bool) or not isinstance(value, int) or not lo <= value <= hi:
+        raise ValueError(
+            f"splat.lod_budget must be an integer from {lo} to {hi}, got {value!r}")
+    return value
+
+
+def splat_lod_bundles(cfg: dict | None = None) -> bool:
+    """Validated ``splat.lod_bundles`` (default False)."""
+    cfg = cfg if cfg is not None else load_config()
+    value = cfg["splat"]["lod_bundles"]
+    if not isinstance(value, bool):
+        raise ValueError(f"splat.lod_bundles must be true or false, got {value!r}")
+    return value
+
+
+def splat_lod_cpu_cache_bytes(cfg: dict | None = None) -> int:
+    """Validated ``splat.lod_cpu_cache_gb`` as bytes (default 2 GB)."""
+    cfg = cfg if cfg is not None else load_config()
+    value = cfg["splat"]["lod_cpu_cache_gb"]
+    lo, hi = LOD_CPU_CACHE_GB_RANGE
+    if isinstance(value, bool) or not isinstance(value, (int, float)) \
+            or not lo <= value <= hi:
+        raise ValueError(
+            f"splat.lod_cpu_cache_gb must be a number from {lo} to {hi}, got {value!r}")
+    return int(float(value) * 1024 ** 3)
+
+
+def splat_lod_density(cfg: dict | None = None) -> float:
+    """Validated ``splat.lod_density`` (splats per projected pixel, default 1.0)."""
+    cfg = cfg if cfg is not None else load_config()
+    value = cfg["splat"]["lod_density"]
+    lo, hi = LOD_DENSITY_RANGE
+    if isinstance(value, bool) or not isinstance(value, (int, float)) \
+            or not lo <= value <= hi:
+        raise ValueError(
+            f"splat.lod_density must be a number from {lo} to {hi}, got {value!r}")
+    return float(value)

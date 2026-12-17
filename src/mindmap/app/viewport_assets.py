@@ -80,8 +80,11 @@ class AssetMixin:
     def asset_report(self):
         ready = sum(1 for x in self.asset_nodes if x["state"] == "ready")
         err = len(self.asset_stats["quarantined"])
+        in_flight = sum(len(st.futures) + (st.place_fut is not None)
+                        for st in self._splat_bundles.values()
+                        if not st.complete())          # refinement is not "loading"
         return {"nodes": len(self.asset_nodes), "ready": ready,
-                "pending": self.asset_stats["pending"], "quarantined": err}
+                "pending": self.asset_stats["pending"] + in_flight, "quarantined": err}
 
     def asset_load_rows(self):
         """One row per distinct asset file, for the scene-open overlay
@@ -98,7 +101,10 @@ class AssetMixin:
         for (kind, file), g in groups.items():
             if "pending" in g["states"]:
                 dec = self._splat_decoders.get(file) if kind == "splat" else None
-                if dec is not None:
+                bundle = self._splat_bundles.get(file) if kind == "splat" else None
+                if bundle is not None and bundle.error is None:
+                    status, frac = "loading", bundle.progress()   # chunks ready / total
+                elif dec is not None:
                     status, frac = "loading", dec.file_fraction
                 else:
                     status, frac = "queued", 0.0

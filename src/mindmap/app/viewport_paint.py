@@ -216,6 +216,8 @@ class PaintMixin:
         # everything they are nearer than (depth-tested, no depth write); the
         # coverage attachment tells the SAO composite to skip those pixels.
         self._paint_splats(mvp, view, eye)
+        self._paint_diag(mvp, eye)
+        self._paint_lod_rings(mvp, eye)
         self._paint_gizmo(ctx, eye, mvp)
         # selection silhouette mask (stroke added in the post chain)
         self._paint_selection_mask(ctx, w, h, mvp)

@@ -51,6 +51,20 @@ class GpuCache:
             e["rec"] = None
             self.evictions += 1
 
+    def drop(self, key: str) -> bool:
+        """Release one record the caller no longer references (a bundle block
+        whose partial upload can never progress any more — see the refine
+        pass's GPU prune). The entry stays (LRU bookkeeping intact); a later
+        touch() re-allocates and re-uploads from the CPU payload."""
+        e = self.entries.get(key)
+        if e is None or not e["resident"]:
+            return False
+        self._release(e["rec"])
+        e["rec"] = None
+        e["bytes"] = 0
+        e["resident"] = False
+        return True
+
     def resident_bytes(self) -> int:
         return sum(e["bytes"] for e in self.entries.values() if e["resident"])
 

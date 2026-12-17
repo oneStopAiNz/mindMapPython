@@ -20,6 +20,7 @@ setup and the Qt event handlers. The rest arrives via mixins:
     viewport_postfx.py render targets, SAO chain, present blit, grab, perf
     viewport_actions.py camera tweens, map edits, scene save/load
     viewport_relayout.py Edit ▸ Re-Arrange Map (§6.15)
+    walk.py              '/' first-person walk mode (WASD + mouse look)
 
 (Phase 10's viewport_widget.py — the radial floating-button UI — was retired
 whole; its Qt-free layout/pick helpers remain in mindmap.render.widget for a
@@ -52,10 +53,19 @@ from mindmap.app.viewport_paint import PaintMixin
 from mindmap.app.viewport_pick import PickMixin
 from mindmap.app.viewport_postfx import PostFxMixin
 from mindmap.app.viewport_relayout import RelayoutMixin
+from mindmap.app.viewport_diag import DiagMixin
+from mindmap.app.viewport_lod_rings import LodRingsMixin
+from mindmap.app.viewport_splat_atlas import SplatAtlasMixin
+from mindmap.app.viewport_splat_bundle import SplatBundleMixin
+from mindmap.app.viewport_splat_refine import SplatRefineMixin
 from mindmap.app.viewport_splat_lod import SplatLodMixin
+from mindmap.app.viewport_splat_upload import SplatUploadMixin
 from mindmap.app.viewport_splats import SplatMixin
+from mindmap.app.walk import WalkController
 from mindmap.assets.gpu_cache import GpuCache
-from mindmap.config import splat_sh_degree
+from mindmap.config import (splat_gpu_cache_bytes, splat_lod_bundles,
+                            splat_lod_budget, splat_lod_cpu_cache_bytes,
+                            splat_lod_density, splat_sh_degree)
 from mindmap.entities import TopicEntity
 from mindmap.render.camera import OrbitCamera
 from mindmap.render.gizmo import Gizmo
@@ -77,7 +87,9 @@ __all__ = [
 ]
 
 
-class Viewport(SplatLodMixin, SplatMixin, AssetMixin, PostFxMixin, PaintMixin,
+class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
+               SplatUploadMixin, SplatRefineMixin, SplatLodMixin, SplatMixin, AssetMixin,
+                PostFxMixin, PaintMixin,
                OutlineMixin, PickMixin, RelayoutMixin, ActionsMixin,
                HistoryMixin, QOpenGLWidget):
     # Every selection flip (pick click, outliner row, undo restore) funnels
@@ -104,6 +116,7 @@ class Viewport(SplatLodMixin, SplatMixin, AssetMixin, PostFxMixin, PaintMixin,
         self.ctx: moderngl.Context | None = None
         self.camera = OrbitCamera()
         self.tweens = TweenSystem()
+        self.walk = WalkController(self)   # '/' first-person mode (app/walk.py)
         if boot_scene:
             self.topics = [TopicEntity(t) for t in boot_topics()]
             self.links = boot_links()
@@ -150,10 +163,15 @@ class Viewport(SplatLodMixin, SplatMixin, AssetMixin, PostFxMixin, PaintMixin,
         self._splat_files = {}
         self._splat_queue = []
         self._splat_decoders = {}
+        self._splat_bundles = {}      # manifest file -> SplatBundleMixin state
         self._splat_sort = {}         # id(node) -> (mvp f4, order u4|None, ring)
         self._gpu_sorter = None       # GpuSplatSorter once GL context exists
         self.splat_sh_degree = splat_sh_degree()      # config/mindmap.json, read at startup
-        self._splat_gpu = GpuCache(4 * 1024 ** 3, self._splat_alloc, self._splat_free)
+        self.splat_lod_bundles = splat_lod_bundles()
+        self.splat_lod_density = splat_lod_density()
+        self.splat_lod_budget = splat_lod_budget()
+        self.splat_lod_cpu_bytes = splat_lod_cpu_cache_bytes()
+        self._splat_gpu = GpuCache(splat_gpu_cache_bytes(), self._splat_alloc, self._splat_free)
         self._frame_no = 0
         self._asset_draws_budget = 0
         self.asset_stats = {"loaded": 0, "quarantined": [], "drawn_parts": 0,
@@ -279,7 +297,7 @@ class Viewport(SplatLodMixin, SplatMixin, AssetMixin, PostFxMixin, PaintMixin,
 
     # ------------------------------------------------------------------ qt events
     def mousePressEvent(self, e):
-        if not self.ctx:
+        if not self.ctx or self.walk.active:
             return
         x, y = e.position().x(), e.position().y()
         if e.button() == Qt.LeftButton and self.select_mode and self.gizmo.visible:
@@ -314,6 +332,10 @@ class Viewport(SplatLodMixin, SplatMixin, AssetMixin, PostFxMixin, PaintMixin,
             self.update()
 
     def mouseMoveEvent(self, e):
+        if self.walk.active:
+            if self.walk.look(e):
+                self.update()
+            return
         x, y = e.position().x(), e.position().y()
         if self._gizmo_dragging:
             o, d = self._ray(x, y)
@@ -360,6 +382,8 @@ class Viewport(SplatLodMixin, SplatMixin, AssetMixin, PostFxMixin, PaintMixin,
         self._drag = None
 
     def mouseDoubleClickEvent(self, e):
+        if self.walk.active:
+            return
         sel = self.pick(e.position().x(), e.position().y())
         if sel:
             kind, key = sel
@@ -421,5 +445,9 @@ class Viewport(SplatLodMixin, SplatMixin, AssetMixin, PostFxMixin, PaintMixin,
         return f"seekable video topic [{format_tc(tsec)}] — double-click to play"
 
     def wheelEvent(self, e):
+        if self.walk.active:
+            self.walk.speed_step(e.angleDelta().y())
+            self.update()
+            return
         self.camera.wheel_dolly(e.angleDelta().y() * -1)
         self.update()

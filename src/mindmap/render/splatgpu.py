@@ -208,6 +208,7 @@ class SplatGpu:
             ("tex_sh", self.sh_stride, 8,
              lambda p: pack_sh(p, self.sh_degree)),
         )
+        start = int(budget)
         for t, (attr, tps, bpt, packer) in enumerate(streams):
             rows = self._rows[t]
             if self._curs[t] >= rows or budget <= 0:
@@ -236,6 +237,7 @@ class SplatGpu:
             self._curs[t] = r0 + dr
             budget -= dr * w * bpt
         self.ready = all(c >= r for c, r in zip(self._curs, self._rows))
+        self.last_written = max(0, start - int(budget))
         return self.ready
 
     def progress(self) -> float:
@@ -253,7 +255,7 @@ class SplatGpu:
         self.buf_cmd.write(draw_command(min(self.n, int(k))))
 
     def draw(self, view, viewproj, model, viewport_px, focal_px, cam_pos,
-             alpha_cut=0.008, max_radius=512.0, attr=False):
+             alpha_cut=0.008, max_radius=512.0, attr=False, fade=1.0):
         if not self.n or not self.ready:
             return
         slim = (attr and self.vao_attr is not None and
@@ -276,6 +278,7 @@ class SplatGpu:
         _set(p, "u_sh_deg", value=self.sh_degree)
         _set(p, "u_alpha_cut", value=float(alpha_cut))
         _set(p, "u_max_radius", value=float(max_radius))
+        _set(p, "u_fade", value=float(fade))
         if slim:
             self.tex_attr.use(0)
         else:

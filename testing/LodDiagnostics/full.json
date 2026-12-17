@@ -1,0 +1,75 @@
+{
+    "fillers": [],
+    "topics": [],
+    "camera": {
+        "position": {
+            "x": -6.622075943792879,
+            "y": 165.10015207908054,
+            "z": 29.78622870460731
+        },
+        "rotation": {
+            "isEuler": true,
+            "_x": 0.0,
+            "_y": -3.141592653589793,
+            "_z": 0.0,
+            "_order": "XYZ"
+        }
+    },
+    "target": {
+        "position": {
+            "x": -6.622075943792879,
+            "y": 165.10015207908054,
+            "z": 149.7862287046073
+        }
+    },
+    "assets": [
+        {
+            "file": "assets/splats/piazzo.ply",
+            "name": "piazzo",
+            "uid": "571f5fce-1cf3-4264-a783-d574d49be15f",
+            "kind": "splat",
+            "auto_fitted": true,
+            "transform": {
+                "position": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "rotation": [
+                    -1.5707963267948966,
+                    0.0,
+                    0.0
+                ],
+                "scale": [
+                    22.01764928872279,
+                    22.01764928872279,
+                    22.01764928872279
+                ]
+            },
+            "visible": true,
+            "cullable": true,
+            "message": "",
+            "has_light": false,
+            "light_off": false,
+            "brightness": 1.0,
+            "text_size": 1.0,
+            "text_offset": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "text_rotation": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "color": [
+                1.0,
+                1.0,
+                1.0
+            ],
+            "overrides": {},
+            "subscene": ""
+        }
+    ]
+}

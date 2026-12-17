@@ -27,7 +27,9 @@ MOUSE_ROWS = (
     ("Double-click node", "fly to it"),
     ("Double-click ground", "move insertion marker"),
     ("Shift+click", "multi-select (2 topics -> 'l' links them)"),
-    ("Drag .glb/.ply/.splat onto window", "import asset(s)"),
+    ("Walk mode: move mouse", "look around — cursor is re-centred while walking (no pointer lock)"),
+    ("Walk mode: wheel", "tune walk speed (10–1200 u/s)"),
+    ("Drag .glb/.ply/.splat or lod-meta.json onto window", "import asset(s)"),
     ("Drag a video (.mp4/.mkv/…) onto window", "transcribe + distill into a new map"),
     ("Drag images onto window", "attach to the selected topic/asset "
                                 "(with tags) — or the Unsorted gallery"),
@@ -62,6 +64,8 @@ def _action_labels() -> dict:
         "commit_text": "commit text (inside popup, Ctrl)",
         "toggle_fullscreen": "viewport-only fullscreen (chrome hidden)",
         "exit_fullscreen": "leave fullscreen (F12 mode only)",
+        "toggle_walk": "WALK mode on/off: WASD move · mouse look · Shift sprint · "
+                       "Q/E (or Space/Ctrl) rise/sink · wheel speed · Esc or / exits",
     }
     return labels
 
@@ -197,7 +201,9 @@ def install_menus(window) -> dict:
     # Splat raster cost dial (F2/F4): fixed sub-pixel gates + adaptive modes
     # that steer the gate toward a drawn-splat budget. An exclusive
     # QActionGroup keeps the ticks honest on click, so no window-side sync.
-    from mindmap.app.viewport_splat_lod import SPLAT_DETAIL_ITEMS
+    from mindmap.app.viewport_splat_lod import (SPLAT_DETAIL_ITEMS,
+                                                SPLAT_LOD_CAP_ITEMS,
+                                                SPLAT_LOD_CAP_NONE)
     m.addSeparator()
     det = m.addMenu("Splat &Detail")
     group = QActionGroup(window)
@@ -212,6 +218,26 @@ def install_menus(window) -> dict:
         group.addAction(act)
         detail[mode] = act
     toggles["splat_detail"] = detail
+    # Finest-level cap: selecting Lk means nothing finer than Lk is loaded, so
+    # adaptive chunk loading transitions between the coarsest fallback (the
+    # lowest LOD) and the selected highest detail Lk. L6 = coarsest only.
+    cur_cap = (SPLAT_LOD_CAP_NONE if vp.splat_lod_max_level is None
+               else str(vp.splat_lod_max_level))
+    lod_m = m.addMenu("Max Splat &LOD")
+    cap_group = QActionGroup(window)
+    lod_cap = {}
+    for value, label in SPLAT_LOD_CAP_ITEMS:
+        act = add(lod_m, label,
+                  lambda _=False, vv=value: (
+                      vp.set_splat_lod_cap(vv),
+                      window.set_status(
+                          "splat max LOD: "
+                          + ("no cap (all levels)" if vp.splat_lod_max_level is None
+                             else f"finest loaded L{vp.splat_lod_max_level}"))),
+                  checkable=True, checked=cur_cap == value)
+        cap_group.addAction(act)
+        lod_cap[value] = act
+    toggles["splat_lod_cap"] = lod_cap
     add(m, "Image &Gallery…", window.act_gallery, shortcut="Ctrl+Shift+G")
     # Scene outliner: the dock's own toggle-view action keeps its checkmark in
     # sync whichever way visibility changed (menu, OUTLINER button, window X).

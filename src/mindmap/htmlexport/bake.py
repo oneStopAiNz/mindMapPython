@@ -28,6 +28,7 @@ import numpy as np
 from mindmap.assets.culler import bounds_from_parts
 from mindmap.assets.glb import AssetError, load_payload
 from mindmap.assets.splat import is_splat_file
+from mindmap.assets.sog_lod_tree import is_bundle_path
 from mindmap.assets.splat import load_payload as load_splat_payload
 from mindmap.entities import AssetEntity
 from mindmap.render.matrix import trs
@@ -106,6 +107,12 @@ class AssetBaker:
         payload = None
         if self._provider is not None:
             payload = self._provider(path)
+        if payload is None and is_bundle_path(path):
+            # LOD bundles are viewport-only until the export gets a chunked format
+            self.failed[key] = "bundle:SOG LOD bundles are not exported to HTML yet"
+            self._by_path[key] = None
+            self._log(f"html-export: skipped LOD bundle {path.name}")
+            return None
         if payload is None:
             try:
                 fn = (load_splat_payload if is_splat_file(path)

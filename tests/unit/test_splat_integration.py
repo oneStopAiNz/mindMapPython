@@ -265,3 +265,60 @@ def test_splat_detail_menu_contract(qapp):
         assert acts["adaptive60"].isChecked()
     finally:
         win.close()
+
+
+# ------------------------------------------------- View ▸ Max Splat LOD (cap)
+class _StubBundle:
+    """Just the fields set_splat_lod_cap touches on an open bundle."""
+
+    def __init__(self, futures, raw):
+        self.futures = dict(futures)
+        self.raw = dict(raw)
+
+
+def test_splat_lod_cap_state_and_cancel(vp):
+    """The cap normalises junk to None (open), clamps negatives to 0 (= L0 =
+    the full ramp), and on tightening cancels queued decodes and drops
+    finished-but-unplaced records FINER than the cap — open bundles then
+    re-select at Lk or coarser on the next paint."""
+    assert vp.splat_lod_max_level is None          # uncapped by default
+    assert vp.set_splat_lod_cap("bogus") is None
+    assert vp.set_splat_lod_cap("-2") == 0         # 0 == no restriction
+    assert vp.set_splat_lod_cap(3) == 3
+
+    class _Fut:
+        def __init__(self):
+            self.cancelled = False
+        def cancel(self):
+            self.cancelled = True
+
+    fine, coarse, raw_fine = _Fut(), _Fut(), object()
+    st = vp._splat_bundles["x/lod-meta.json"] = _StubBundle(
+        {(0, 1): fine, (1, 4): coarse}, {(1, 0): raw_fine})
+    vp.set_splat_lod_cap(3)
+    assert vp.splat_lod_max_level == 3
+    assert (0, 1) not in st.futures and fine.cancelled    # finer than L3: gone
+    assert (1, 4) in st.futures and not coarse.cancelled  # coarser stays in play
+    assert st.raw == {}
+    del vp._splat_bundles["x/lod-meta.json"]
+
+
+def test_splat_lod_cap_menu_contract(qapp):
+    """View ▸ Max Splat LOD: exclusive radio group, one ticked, the click
+    drives the viewport cap and Qt keeps the tick on the clicked entry."""
+    from mindmap.app.window import MainWindow
+    win = MainWindow(boot_scene=False)
+    try:
+        acts = win.menu_actions.get("splat_lod_cap")
+        assert acts and set(acts) == {"none", "1", "2", "3", "4", "5", "6"}
+        assert sum(a.isChecked() for a in acts.values()) == 1
+        assert acts["none"].isChecked()
+        acts["2"].trigger()
+        assert win.viewport.splat_lod_max_level == 2
+        assert acts["2"].isChecked()
+        assert sum(a.isChecked() for a in acts.values()) == 1
+        acts["none"].trigger()
+        assert win.viewport.splat_lod_max_level is None
+        assert acts["none"].isChecked()
+    finally:
+        win.close()

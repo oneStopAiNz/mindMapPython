@@ -1,0 +1,101 @@
+{
+  "final": {
+    "file": "assets/splats/piazzo.ply",
+    "state": "ready",
+    "transform": {
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        -1.5707963267948966,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        22.01764928872279,
+        22.01764928872279,
+        22.01764928872279
+      ]
+    },
+    "auto_fitted": true,
+    "seat": 139.5536079803132,
+    "center": [
+      -6.622075943792879,
+      165.10015207908054,
+      29.78622870460731
+    ],
+    "half": [
+      139.99999623687017,
+      121.9299087611098,
+      109.76737814928312
+    ],
+    "pending": 0,
+    "uploads_done": true,
+    "quarantined": [],
+    "splat_drawn": 1,
+    "splat_upload": 1.0,
+    "pending_uploads": [],
+    "stranded_uploads": 0,
+    "gpu_cache": {
+      "resident_bytes": 679772160,
+      "cap_bytes": 8589934592,
+      "keys": 1,
+      "resident": 1,
+      "uploads": 1,
+      "evictions": 0
+    }
+  },
+  "history": [
+    {
+      "file": "assets/splats/piazzo.ply",
+      "state": "ready",
+      "transform": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          -1.5707963267948966,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          22.01764928872279,
+          22.01764928872279,
+          22.01764928872279
+        ]
+      },
+      "auto_fitted": true,
+      "seat": 139.5536079803132,
+      "center": [
+        -6.622075943792879,
+        165.10015207908054,
+        29.78622870460731
+      ],
+      "half": [
+        139.99999623687017,
+        121.9299087611098,
+        109.76737814928312
+      ],
+      "pending": 0,
+      "uploads_done": true,
+      "quarantined": [],
+      "splat_drawn": 1,
+      "splat_upload": 1.0,
+      "pending_uploads": [],
+      "stranded_uploads": 0,
+      "gpu_cache": {
+        "resident_bytes": 679772160,
+        "cap_bytes": 8589934592,
+        "keys": 1,
+        "resident": 1,
+        "uploads": 1,
+        "evictions": 0
+      }
+    }
+  ],
+  "seconds": 6.2
+}

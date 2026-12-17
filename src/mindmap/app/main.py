@@ -143,6 +143,7 @@ def gui(scene: str | None = None, screenshot: str | None = None,
     QSurfaceFormat.setDefaultFormat(fmt)
 
     app = QApplication(sys.argv[:1])
+    from mindmap.app.refine_status import RefineStatus
     from mindmap.app.window import MainWindow
 
     # A scene file on the CLI replaces the whole default map, so don't build
@@ -150,6 +151,7 @@ def gui(scene: str | None = None, screenshot: str | None = None,
     # open_scene() streams straight into the floating progress wheel.
     win = MainWindow(boot_scene=scene is None)
     win.show()
+    win.refine_status = RefineStatus(win, win.viewport)     # splat LOD status-bar line
 
     # headless/CI video distill: MINDMAP_VIDEO_IMPORT=<video>[;<out.json>] runs
     # the full pipeline at boot, then opens the generated scene (app/videoimport.py)
@@ -244,7 +246,8 @@ def gui(scene: str | None = None, screenshot: str | None = None,
 
             def attempt():
                 rep = win.viewport.asset_report()
-                if rep["pending"] == 0 or attempt.left <= 0:
+                uploaded = win.viewport.splat_uploads_done()
+                if (rep["pending"] == 0 and uploaded) or attempt.left <= 0:
                     if rep["pending"]:
                         print(f"[screenshot] capturing with {rep['pending']} "
                               f"asset loads still pending")

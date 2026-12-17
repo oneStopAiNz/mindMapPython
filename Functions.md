@@ -33,7 +33,16 @@ after editing). `splat.sh_degree` (0–3, default 3) picks how many spherical-ha
 bands are uploaded to the GPU for Gaussian splats: 3 = full detail (unchanged),
 2/1 = fewer view-dependent bands, 0 = DC colour only. Lower degrees shrink the
 splat texture and skip the higher bands in the shaders. An invalid value stops
-startup with a clear error. `MINDMAP_CONFIG=path.json` loads a different file.
+startup with a clear error. `splat.gpu_cache_gb` (0.5–64, default 4) is the VRAM budget
+for resident Gaussian splat records (LRU eviction past it); the GLB asset cache keeps its
+own fixed 4 GB. `splat.lod_budget` (100000–20000000, default 6000000) is the drawn-splat
+budget for LOD bundles (§7.1a); it is read at startup and takes effect once LOD selection
+lands. `splat.lod_density` (0.05–16, default 1.0) was the target splats per projected screen
+pixel for the old density-based LOD choice; neither the ring ramp nor its replacement
+(§7.1a) reads it — the ramp calibrates each block by its own splat size instead. `splat.lod_bundles` (`true`/`false`, default
+`false`) turns on SOG LOD bundles (`lod-meta.json`, §7.1a); `config/mindmap.json` in this
+repo sets it to `true`.
+`MINDMAP_CONFIG=path.json` loads a different file.
 CI/automation boot environment variables: `MINDMAP_GIZMO=translate|rotate|scale`,
 `MINDMAP_SAO=0|1`, `MINDMAP_GLITCH=<uid>`, `MINDMAP_LIGHTOFF=all|uid,uid`,
 `MINDMAP_ADDGLB=a.glb;b.glb`, `MINDMAP_ASSET_LABEL=text`, `MINDMAP_SELECTASSET=i`,
@@ -116,7 +125,7 @@ next to the exe).
   - **File**: Save Scene… `Ctrl+S` · Load Scene… `Ctrl+O` · Go Back `Alt+Left` / Scene Home `Alt+Home` / Go Forward `Alt+Right` (§6.11) · Add 3D Assets… `Ctrl+I` (GLB + splats, §7) · **Import Video → Mind Map…** `Ctrl+Shift+V` (§6.14) · **Export HTML Viewer…** `Ctrl+Shift+H` (§6.13) · Exit `Ctrl+Q`
   - **Edit**: Undo `Ctrl+Z` · Redo `Ctrl+Shift+Z` · Add Topic… `Ctrl+T` · Duplicate `Ctrl+D` · Delete · Focus Selection `Ctrl+F` · **Re-Arrange Map** `Ctrl+R` (by video time) / **scene order** `Ctrl+Shift+R` (§6.15) · **Camera Clipping Planes…** (§6.16) · Edit Text · Topic Color · **Attach Images…** `Ctrl+Shift+I` (`i`) (§6.12) · **Sub-Scene (open/create)** `Ctrl+Shift+O` (§6.10) · **Jump to Video Point** `Ctrl+Shift+B` (`v`) (§6.14)
   - **Transform**: Translate/Rotate/Scale gizmo · Local/World space toggle · Gizmo Bigger `Ctrl++` · Gizmo Smaller `Ctrl+-` · Gizmo Size Reset `Ctrl+0`
-  - **View** (checkable, kept in sync with keyboard state): Camera Home `Ctrl+H` · **Fullscreen Viewport** `F12` (§2) · Show Link Helpers `Ctrl+L` · Select/Edit Mode `Ctrl+E` · Screen-Space Panning `Ctrl+Shift+S` · **Free Zoom** (§8) · Shadow Toggle (SAO) `Ctrl+A` · **Black Fog** `Ctrl+B` (§9) · **Splat Detail ▸ Full / Balanced / Fast / Adaptive 60 / Adaptive 120** radio (§7.1) · **Image Gallery…** `Ctrl+Shift+G` (§6.12) · **Scene Outliner** `Ctrl+G` (the checkmark mirrors the window state — closing it from its own title bar unticks it too)
+  - **View** (checkable, kept in sync with keyboard state): Camera Home `Ctrl+H` · **Fullscreen Viewport** `F12` (§2) · Show Link Helpers `Ctrl+L` · Select/Edit Mode `Ctrl+E` · Screen-Space Panning `Ctrl+Shift+S` · **Free Zoom** (§8) · Shadow Toggle (SAO) `Ctrl+A` · **Black Fog** `Ctrl+B` (§9) · **Splat Detail ▸ Full / Balanced / Fast / Adaptive 60 / Adaptive 120** radio (§7.1) · **Max Splat LOD ▸ No cap / L1…L6** radio — finest level loaded (§7.1a) · **Image Gallery…** `Ctrl+Shift+G` (§6.12) · **Scene Outliner** `Ctrl+G` (the checkmark mirrors the window state — closing it from its own title bar unticks it too)
   - **Help**: Mouse && Shortcuts… — a controls sheet **generated live from the keymap**, so it can never drift from actual bindings.
 - **Status bar**: every action reports there (selections, edits, imports, undo state).
 - **Fullscreen viewport mode (`F12`)** (`app/fullscreen.py`, 2026-12-14): F12
@@ -1005,6 +1014,23 @@ adjustable **live** through a small modeless dialog (`app/clipping.py`).
   older GPUs. Switching modes drops the per-node sort snapshots so the next
   paint re-sorts at the new gate; `asset_stats` gains `splat_kept` (adaptive
   modes only) / `splat_min_px`.
+- **View ▸ Max Splat LOD**: exclusive submenu — *No cap (all levels)* (the default),
+  *L1 — no L0 chunks* … *L6 — coarsest only* — sets the FINEST bundle level the LOD
+  loader may use (`viewport.splat_lod_max_level`; `set_splat_lod_cap` in
+  `app/viewport_splat_lod.py`, entries in `SPLAT_LOD_CAP_ITEMS`). Selecting Lk means
+  nothing finer than Lk is ever selected, requested or drawn: the ramp — primary
+  level, blend partner and ring boundaries alike — floors per block at its first
+  PRESENT level ≥ k (`window_finest` in `assets/sog_lod_rings.py`), so adaptive chunk
+  loading transitions between the lowest LOD (the coarsest fallback Stage A always
+  loads) and the selected highest detail Lk. On the 7-level heavy bundle **L6 shows
+  no high-res chunks at all**; L1 keeps everything except full-resolution L0 records.
+  The near-pin gate is rebased on the floor, so a block at the cap is pinned there
+  (budget pressure moves it no finer, and the ramp only coarsens past it on budget).
+  Tightening the cap mid-session cancels queued decodes and drops unplaced records
+  finer than it; blocks keep drawing their current record until a capped one is
+  ready (no hole), and the stranded fine payloads drain through the LRU CPU eviction.
+  A block with no present level within the window falls back to its own coarsest
+  present level instead of vanishing.
 - **Dispatch barriers (M6 bug fix)**: the compute passes communicate through
   SSBOs, and shader writes to an SSBO are *not* coherent with the next
   dispatch unless the app calls `glMemoryBarrier`. Without it the scan read a
@@ -1058,6 +1084,229 @@ adjustable **live** through a small modeless dialog (`app/clipping.py`).
   same `render/splatpack.py` texel layout the GPU upload uses; the embedded
   WebGL2 viewer sorts and draws them with a port of this pipeline (CPU
   bucket sort only — no compute sorter in a browser).
+
+### 7.1a SOG LOD bundles (`lod-meta.json`) — phases 1–3, behind `splat.lod_bundles`
+
+(`app/viewport_splat_bundle.py`, `app/viewport_splat_refine.py`, `assets/sog_lod_tree.py`,
+`assets/sog_lod.py`, `assets/sog_lod_rings.py` (the ramp oracle;
+`assets/sog_lod_select.py` is the old density oracle, still tested but unused in the
+viewport); plan: `.opencode/plan/splatLODimplmentation.md`)
+
+- **What**: a PlayCanvas / splat-transform LOD bundle — a folder with
+  `lod-meta.json`, a spatial tree and 189 WebP chunk folders — loads as ONE
+  splat asset. Turn it on with `"splat": {"lod_bundles": true}` in
+  `config/mindmap.json` (restart after editing; off by default). Without it a bundle
+  import is quarantined with the reason shown in the status line.
+- **Chunk formats**: each chunk's `meta.json` may be SOG version 2 or 3 (splat-transform
+  3.13+ writes v3 by default). v3 differs only in its encodings (exp-map rotations, the
+  opacity curve, 24-bit SH labels), which the decoder reads. Opacity above 1 (a v3 feature)
+  is clamped to 1 on import, like v2. Other versions are still quarantined as
+  `only SOG meta versions 2 and 3 are supported`.
+- **Importing from the UI**: **ADD 3D** now lists `lod-meta.json` (its own "SOG LOD
+  bundle" filter, and in the all-3D filter), and dragging a `lod-meta.json` onto the
+  window imports it through the same per-asset prompt as a `.glb`/`.ply`. The asset is
+  recorded as a manifest entry `{"kind": "splat", "file": ".../lod-meta.json"}` (the
+  entry is recognised as a splat by its file name). `MINDMAP_ADDGLB` also accepts it.
+- **Blocks**: the tree's leaves are grouped in tree order into about 256 spatial
+  blocks (`assets/sog_lod_blocks.py`; 248 on the heavy bundle, 6 leaves each). A
+  block is the unit of GPU records and of LOD choice. Each leaf's slices sit in a
+  different chunk file at every level, so a block's record is merged from several
+  files.
+- **Loading**: the COARSEST LOD level of every block is loaded first (Stage A; the
+  heavy bundle: 838,717 splats, ~1.2 s CPU on 4 worker threads) — that coarsest
+  record set is the fallback the whole scene is on screen with, and it stays that
+  way no matter what **View ▸ Max Splat LOD** is set to (the cap restricts how FAR
+  refinement goes the other way, never the fallback). The node is placed
+  from a bounded **level-0** sample (262k splats, fixed seed) of the bundle's own
+  means textures — not from the coarsest level — so its pivot (median), seat
+  (1st-percentile floor) and fit (p1–p99 extent) match what the same capture produces
+  as a `.ply`. (An earlier version placed from the COARSEST level; decimation thins
+  the sparse tail that p1/p99 measure, so the bundle loaded ~3 % mis-scaled and
+  floated ~10 world units vs the PLY. Placement falls back to the coarsest-level
+  stats only if the level-0 means cannot be sampled.) Transform, gizmo, picking and
+  auto-fit behave as for a `.ply`. The asset's row in the loading wheel shows the
+  fraction decoded.
+- **Level choice (Stage B, every paint): a splat-screen-size ramp with spatial blending.**
+  Each visible block's continuous detail level is `need + q`, where `need` is the level whose
+  average splat projects to about **1 screen pixel** for that block's distance and its own
+  splat size (the median splat radius of its coarse record, `sog_lod_rings.level_need`; the
+  eye inside a block means `need` 0), and `q` is one global offset bisectioned to the
+  smallest value whose drawn total fits `splat.lod_budget` — applied through a **near-pin
+  gate** (`q_gate`, `NEAR_KEEP`): blocks whose finest record already projects splats of
+  ~1 px or larger (need ~ 0 — the foreground the viewer looks THROUGH) keep that level
+  whatever the budget does, so far geometry can no longer pay for foreground blur (an
+  ungated q lifted the eye-touching canopy blocks to L1 and their smears stayed smeared).
+  Decodes are budgeted by the same
+  law, so the fit is continuous — no exponential width cliffs like the old ring model, where
+  one small refit flung distant blocks from level 2 straight to the coarsest and the near
+  cluster's full-resolution records starved every chunk behind them — the heavy scene's
+  authored view had 101 of 126 visible blocks stuck at the coarsest level, the "chunks that
+  never load"). In the last half of each level step (`BLEND_BAND`) the block **draws both
+  records**, cross-faded by distance: the coarser one fades in as its weight `s` ramps 0→1,
+  so the boundary sweeps past as a gradient between the 7 LODs instead of popping a chunk
+  a full level at a time. The partner record is requested on the pool like any other (it is
+  the cheaper, coarser one). `q` only re-fits when it moves by more than 0.15, so a still
+  camera keeps its levels. Perf stats: `lod_ramp_q` (the fitted offset), `lod_blending`
+  (blocks drawing both records right now), `lod_ring_width` (radius of the outermost level
+  boundary for a median block), `lod_hist`/`lod_drawn_hist` (level histograms wanted/drawn).
+  `splat.lod_density` plays no part (the ramp self-calibrates per block). The projection uses
+  each block's robust (p1–p99) box.
+  The distance is measured to the block's true box in its own frame (`block_distances`,
+  `app/viewport_splat_refine.py`), so a rotated or tilted parent gets the same ramp as at rest;
+  before this, the world AABB of the tilted box read up to ~25 % closer and switched blocks to
+  finer levels early. Under a **Max Splat LOD** cap the window oracle
+  (`window_finest`) floors every block at its first PRESENT level ≥ cap, the
+  near-pin gate is rebased on that floor, and `boundary_radii` blanks the inner
+  boundaries (with them the `*` ring overlay stops drawing rings for levels the
+  cap refuses); selection, blend partner and stats therefore span
+  L(cap)..coarsest only, and an ample budget stops refining at the cap.
+- **Chunk culling uses the PADDED reach box (edge-pop fix)**: visibility and the
+  draw-node box are built from the record's hard centre bbox + a 3σ p95 splat-reach
+  pad (`cull_mn/cull_mx` per record in `viewport_splat_bundle._bundle_shift`,
+  block-level `st.cull_mn/cull_mx` + `block_cull_boxes` in
+  `viewport_splat_refine.py`) — not the tight robust p1–p99 centre box the LOD
+  choice still measures. The old robust-box cull dropped whole chunks whose
+  splats were still painting: on the heavy bundle 78–100 % of a block's splats
+  reach past its robust box (worst on the COARSEST levels, where splats are ~8×
+  wider — the L6-cap "chunks popping when I move the camera" report). A coarse
+  chunk no longer blinks out at the screen edge while its blur is on screen.
+- **Upload pruning is staleness-gated (flicker-hole fix)**: `_bundle_prune_gpu`
+  releases a not-ready, unreferenced record only after its GPU entry has sat
+  untouched for `PRUNE_STALL_FRAMES` (60) paints. Before, a block whose box
+  flickered at the frustum edge had its in-progress upload released every
+  out-frame, so re-entry restarted it from 0 % — the block drew nothing while
+  not-ready (a hole in the middle of the view) and "popped" back when the
+  upload finally finished. Fresh partial uploads now ride out the flicker and
+  RESUME; long-stranded records still age out, so the `--screenshot` readiness
+  gate (`splat_uploads_done`) still clears. Repro/diag driver:
+  `testing/LodDiagnostics/sweep_cap.py` (counts switches, holes and the blocks
+  the old cull would have dropped).
+- **Drawn records warm-upload before first exposure** (walk-tilt pop fix): the
+  paint pass streams every block's DRAWN record eagerly
+  (`_bundle_warm_drawn` in `app/viewport_splat_upload.py` — a `SplatUploadMixin`
+  split from the bundle module; capped at `WARM_PER_PAINT` = 8 allocations per
+  paint inside the shared upload byte/time budget). Records were previously
+  touched only once their draw node existed — i.e. when the block first came
+  on screen — so a Stage-A chunk that had never been seen entered view
+  NOT-READY and drew nothing for a frame or two: chunks "disappearing and
+  reappearing" wherever the camera tilted next (measured in walk mode with the
+  L6 cap: pop-frames with up to 3 visible blocks stuck uploading while
+  `splat_drawn < lod_visible_blocks`). The coarse set is ~90 MB on the heavy
+  bundle, so it is pinned warm within ~30 paints of loading and a chunk is
+  ready the first frame it is visible — 300 tilt frames, zero hole-frames.
+  Probe driver: `testing/LodDiagnostics/walk_pop_probe.py` (loads the real
+  scene, enters walk mode, oscillates pitch, counts per-frame holes/switches).
+- **Level switches cross-fade (no pop)**: when a block's primary record changes level, the
+  record it replaces fades out while the new one fades in over 0.25 s (`FADE_SECONDS`,
+  `app/viewport_splat_bundle.py`, `_bundle_fade`; the fade is the `u_fade` alpha multiplier in
+  the splat fragment shader; a temporal fade suppresses that frame's spatial blend so the two
+  never stack). Both records are drawn during the fade, so the blocks that just switched cost
+  double draw for a quarter second. A fade starts only when the old record is still on the GPU.
+  Fade-old records are now exempt from the CPU-cache eviction (they were evictable mid-fade,
+  which cut a cross-fade short with a visible pop). The atlas draw
+  (`MINDMAP_SPLAT_ATLAS=draw`) does not draw fading or blending blocks; they take the
+  per-block path. Perf stat `lod_fading` = blocks mid-fade.
+- **Refinement without stalls**: a block switches to its wanted level only once
+  that GPU record is uploaded; until then the level already on screen stays. Wanted
+  records are decoded on a 4-thread pool in VIEW-PRIORITY order (per paint at most 6
+  in flight, 4 new): the block that fills the centre of the frame is requested first,
+  the ones grazing the screen edge or behind the eye last, with box face distance only
+  breaking ties — face distance alone put the eye-surrounding shells (distance 0,
+  mostly not even seen) ahead of the chunk being looked at, which is what made
+  scene-open feel like "the front chunks never load". The per-frame upload budget
+  (`SPLAT_UPLOAD_BYTES` / `SPLAT_UPLOAD_MS`, one budget for all streaming records) is
+  spent in the same priority order (`_splat_priority_uploads`) instead of the
+  painter's far→near loop order, so a decoded record dead ahead is not queued behind
+  every farther one. A record that failed to decode once is quarantined
+  and skipped — previously it stayed at the head of the nearest-first queue and
+  starved every farther block's loads forever. Records whose block went off-screen or
+  changed level **while still partially uploaded** are released from the splat GPU
+  cache (`_bundle_prune_gpu` in `viewport_splat_refine.py`, perf stat `lod_gpu_pruned`;
+  fully-uploaded off-screen records stay for cheap re-entry, and a dropped one
+  re-uploads if its block returns). Without that, a stranded half-uploaded record sat
+  in the cache forever and the cache-wide `splat_uploads_done()` — the "fully
+  uploaded" signal `--screenshot` waits on — never cleared for a bundle (measured:
+  109 stranded records on the piazzo LOD import).
+- **CPU memory**: decoded block records are kept within `splat.lod_cpu_cache_gb`
+  (default 2 GB); the least-recently-wanted ones that are neither drawn nor
+  prefetched are dropped and decode again on demand.
+- **Drawing**: each drawn block is its own GPU record in the splat cache, frustum
+  culled, and drawn with the existing splat pass. The bundle's own row in the
+  outliner stays one item.
+- **Visibility**: a block is drawn when its box is in the view frustum. Blocks next to
+  the camera stay visible even when their centre is behind the eye (an earlier depth
+  test on the centre left holes in the foreground).
+- **Measured** (heavy bundle, RTX 2060, `--perf 1500`, authored view, sh_degree 1,
+  budget 6 M (the default now), nearest-first — pre-ramp figures, kept for reference;
+  the ramp changes the level mix, re-measure with `--perf 1500`):
+  15.3 ms per frame against a 16.7 ms (60 fps) target;
+  at a 2.4 M budget it was 13.9 ms with 3 blocks at full resolution;
+  169 blocks in view, 3 at full resolution, 2 at level 1, 3 at level 2, the rest coarse;
+  refinement converged. At a 6 M budget: 15.3 ms per frame, 11 blocks at full resolution.
+  A low-density run of the same view (coarse everywhere) lines up with the refined
+  screenshot: no shift between levels.
+- **Refining status line**: while blocks wait for a finer level, the status bar shows
+  `refining N/M chunks` (N blocks still refining, M blocks in view). It is a permanent,
+  non-modal label (`app/refine_status.py`), empty when nothing refines. The loading
+  wheel closes after the coarse pass; refinement does not keep it open.
+- **Draw order**: blocks are drawn in a painter's order from their separating planes
+  (`assets/splat_order.py`): where a plane separates two blocks, the one on the eye's side
+  is drawn later. The order is exact for about two thirds of the block pairs at the
+  authored view and is recomputed only when the camera or the boxes change.
+- **Known limit**: for the other third of the pairs (overlapping boxes, 4,467 of 14,196 at
+  the authored view), no plane separates the blocks, so their order is approximate and a
+  large background block can still draw over a foreground one. Exact order needs a per-splat
+  sort (phase 4, plan section 12).
+- **Popping**: with the camera still and the refinement done, no block switches level
+  (perf stat `lod_switches` = 0); the whole 1,500-frame run had 14 switches, all while the
+  view was settling. While moving, level boundaries no longer snap chunks: each boundary
+  band cross-fades (see the ramp bullet above) and the drawn levels of a simulated
+  600-unit dolly through the heavy scene changed at most once per frame sampled.
+- **Not yet** (known gaps, see §13): no global sort across blocks (per-block sorting), no
+  HTML export of bundles, and the worst-case frame (camera at the scene with every
+  block in view) is not measured.
+- **Splat atlas mirror (phase 4 step 2, experimental, OFF by default)**: env
+  `MINDMAP_SPLAT_ATLAS=1` also writes every bundle record into one shared atlas
+  (`render/splatatlas_gpu.py`, `app/viewport_splat_atlas.py`): core, shape and SH textures
+  with one slot per record. The drawn picture does not change; the per-record path still draws.
+  Capacity = `splat.gpu_cache_gb` in splats, capped at 2 × `splat.lod_budget`. At degree 1 and
+  the 6 M budget that is 12 M splats, about 864 MB of extra VRAM while the switch is on.
+  `MINDMAP_SPLAT_ATLAS=check` also reads each finished record back from the GPU and
+  counts mismatches (perf stats `atlas_checked`, `atlas_bad`). Perf stats `atlas_used`,
+  `atlas_capacity`, `atlas_full` show the slots in use.
+- **Global atlas draw (phase 4 step 3, `MINDMAP_SPLAT_ATLAS=draw`, OFF by default)**: the
+  bundle blocks that are complete in the atlas are drawn from it instead of per block. One
+  GPU depth sort covers their slots (a live mask keeps only the slots drawn this frame, the
+  frustum and alpha cull still apply), then one instanced draw. So the depth order is exact
+  across blocks, with no per-block painter's order and no overlap limit. The re-sort reuses
+  the view gate (1° / 1 % of the eye distance) and runs when the live set or the bundle's
+  transform changes. A block not yet in the atlas keeps the per-block draw, so nothing
+  disappears during a level switch. The atlas draw runs after the per-block pass, so a
+  bundle is not interleaved with other splat assets in the same scene. Perf stats:
+  `atlas_sorts`, `atlas_sort_n` (slots sorted), `atlas_live` (blocks drawn from the atlas).
+  Measured at the authored heavy view (`--perf 1500`): 150 blocks drawn, 6.0 M slots sorted,
+  7.98 ms per frame at rest against 15.3 ms for the per-block path; a screenshot shows the
+  same blocks with sharper overlap regions (church door, tree edges) and no holes.
+- **Diagnostics overlay (`` ` ``, app addition, off by default)**: draws the robust box of
+  every visible bundle block as wire lines (`app/viewport_diag.py`, drawn after the splat
+  pass and depth-tested against opaque geometry, so boxes show through the splats). Green:
+  the 12 nearest visible blocks by distance to the nearest face (a ranking aid; the ramp
+  itself is per-block, not a nearest-N cap).
+  Dark red: the other visible blocks. Pressing the key again hides it. Perf stats
+  `diag_boxes`, `diag_near`. Not written to the scene and not in the HTML export.
+- **LOD ring overlay (`*`, app addition, off by default)**: draws the level boundaries the
+  ramp uses (§7.1a) as wire spheres centred on the eye — one sphere per boundary, radius
+  `st.ring_d[k]`, the distance at which a block of the median splat size crosses into level
+  k (so consecutive spheres are √2 apart) — and boxes every visible bundle block in the
+  colour of the primary level it is wanted at (cyan = L0 finest, green L1, yellow L2, orange
+  L3, red L4, magenta L5, violet L6 coarsest). Blocks in the blend band are colour-coded by
+  their primary record; the coarser partner fades in beyond that box's inner half. Drawn
+  after the splat pass with the diagnostics shader (`app/viewport_lod_rings.py`,
+  `LodRingsMixin`). Pressing the key again hides it. Not written to the scene or the HTML
+  export.
+- **Heavy scene**: `heavySplatsLOD.json` is `heavySplats.json` with the asset
+  pointed at `assets/splats/scene/lod-meta.json`; open it with File ▸ Load scene (or
+  `main.py heavySplatsLOD.json`) with `splat.lod_bundles` on.
 
 ### 7.2 Text-to-3D asset **stubs** + prompt sidecars (video distill, §6.14)
 
@@ -1123,6 +1372,26 @@ drop-in survives a re-import.
   pan speed scales with distance, so far-out drags sweep huge ground; and a
   distant view can run past the far clip plane — retune it via §6.16.
   Session-only, like the other camera settings (no key chord; menu surface).
+- **Walk mode (`/`)** — app addition (2026-12-17): press `/` to drop into a
+  first-person walker. `W A S D` move along the heading (yaw only — looking
+  down doesn't slow you), the **mouse looks around** (the cursor is warped
+  back to the viewport centre each move — a soft pointer lock, not a real
+  capture), `Shift` sprints ×3, `Q`/`E` (also `Space`/`Ctrl`) rise/sink, and
+  the **wheel tunes walk speed** (10–1200 u/s, default 150). Motion is
+  exponentially damped, mirroring the orbit rig's feel: the mouse drives a
+  yaw/pitch *target* the camera eases toward (~80 ms time constant) and the
+  walk velocity glides toward the key-desired vector (~150 ms), so taps never
+  jerk the view and releases coast to a stop. While active the keymap answers
+  only `/` (exit route) — `w/e/r/s/f/d/…` never touch the gizmo or selection
+  — and viewport clicks, double-click fly-to and wheel-dolly are ignored.
+  `Esc` also exits (before any dialog behind it gets its Esc). On exit the
+  orbit rig is restored: heading kept, pivot placed at the saved orbit
+  distance straight ahead of the eye, elevation re-clamped to the 0–30° band.
+  Implemented as `app/walk.py` driving the existing `OrbitCamera` (pivot kept
+  4 units ahead, so paint, picking and post-FX read the same state as always);
+  scene loads / camera tweens happening under the walker disarm it on the next
+  tick ("camera moved externally"). Session-only like the other camera
+  settings — never written to `scene.json`, not present in the HTML export.
 
 ---
 
@@ -1244,9 +1513,12 @@ the tree forwards every press to the keymap/menu chain first (§2).
 | `v` | Video-distill topics: open the source video at this topic's timestamp (§6.14) |
 | `PageDown` / `PageUp` | Tour linked children back / forward |
 | `[` / `]` | Camera pose history prev / next |
+| `` ` `` (backtick) | Diagnostics overlay on/off: bounding boxes of the visible splat-bundle blocks; green = the 12 nearest, dark red = the rest (§7.1a) |
+| `*` | LOD ring overlay on/off: wire spheres around the eye at each ring boundary, visible blocks coloured by wanted LOD level (§7.1a) |
+| `/` | **Walk mode** on/off — first-person WASD + mouse look, Q/E rise/sink; keys frozen for other actions while walking (§8) |
 | `Ctrl+Enter` | (inside text popup) commit text / create topic |
 | `F12` | Toggle **fullscreen viewport mode** — whole display, chrome hidden (§2) |
-| `Esc` | (inside text popup) close + revert un-applied preview · exit fullscreen mode (§2) |
+| `Esc` | (inside text popup) close + revert un-applied preview · exit fullscreen mode (§2) · exit walk mode first (§8) |
 | `Ctrl+S` / `Ctrl+O` | Save / Load scene |
 | `Ctrl+I` | Add 3D assets (GLB models + Gaussian splat captures) |
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / Redo |
@@ -1289,8 +1561,10 @@ viewport keys even when the gallery is open beside the 3D view.
 | Middle-drag | Pan up/down (world Y) |
 | Right-drag | Orbit |
 | Wheel | Dolly |
+| Walk mode: move mouse | Look around — cursor re-centred per move (soft pointer lock, §8) |
+| Walk mode: wheel | Tune walk speed (10–1200 u/s) instead of dollying (§8) |
 | Gizmo drag | Move/rotate/scale with live link-curve rebuild |
-| Drag `.glb` onto window | Import asset(s) |
+| Drag `.glb` / `.ply` / `.splat` / `lod-meta.json` onto window | Import asset(s) (a LOD bundle needs `splat.lod_bundles`, §7.1a) |
 | Drag a video/audio file onto window | Start the Video → Mind Map import (§6.14) |
 | Drag image files onto window | Attach to the selected topic/asset with a tag prompt (no selection → Unsorted shelf, §6.12) |
 | Gallery: wheel | Zoom the canvas at the cursor |
@@ -1301,6 +1575,11 @@ viewport keys even when the gallery is open beside the 3D view.
 
 ## 13. Deliberate quirks, retired features & known gaps
 
+- **SOG LOD bundles (phases 2–3)**: blocks sort independently (order at block seams
+  can be wrong), no HTML export (the export skips the bundle and says why), no
+  per-splat order at overlapping blocks (phase 4 not finished), and the bundle requires `splat.lod_bundles: true`
+  in `config/mindmap.json` (the old `MINDMAP_SPLAT_LOD` environment variable was
+  removed).
 - **Splat SH degree vs export / cache accounting**: `splat.sh_degree` does not
   apply to the HTML export (it always bakes degree 3). The splat cache budget
   (`GpuCache`) counts the 64 B/splat attribute texture even on the CPU-sort path
@@ -1462,6 +1741,15 @@ viewport keys even when the gallery is open beside the 3D view.
   (~15 ms at 1M splats — big captures stay interactive but re-sort less
   often below 4.3). Legacy 16-byte `.splat`
   files carry no shape data and render as uniform tiny spheres.
+- **Ring LOD choice retired (2026-12-17, §7.1a)**: the first Stage-B oracle placed
+  every block by `floor(face_distance / width)` with one globally fitted width. On the
+  heavy scene this collapsed the width to ~4 units (101 of 126 visible blocks pinned at
+  the coarsest level — chunks that looked like they "never loaded") and every refit moved
+  all boundaries at once with hard one-level steps (visible popping). Replaced by the
+  splat-screen-size ramp with continuous budget offset `q` and per-boundary spatial
+  cross-fade. Two related latent fixes came with it: permanently failed records no longer
+  starve the nearest-first decode queue, and fade-old records are no longer CPU-evictable
+  mid-fade.
 - **Video distill gaps (2026-12-14, §6.14)**: *ASR is environment-dependent.*
   Stock Ollama in 2026 has **no runnable whisper** — the official library entry
   was retired and community weights (`mannix/whisper:large-v3-turbo`) need the
@@ -1499,6 +1787,15 @@ viewport keys even when the gallery is open beside the 3D view.
   Chrome rejects (RED, UNSIGNED_BYTE) reads there; read it as
   (RGBA, UNSIGNED_BYTE) with `UNPACK_ALIGNMENT = 1` (test-tool knowledge —
   the viewer itself only samples coverage).
+- **Walk mode gaps (2026-12-17, §8)**: no collisions and no floor snap — the
+  eye keeps the height walk started at and you can glide straight through
+  topics, fillers and the ground plane; mouse look is a cursor-warp trick, not
+  OS pointer lock, so a click outside the window or a second monitor edge can
+  interrupt it; `Esc` while walking is swallowed by walk mode (a modal dialog
+  behind it needs a second Esc); movement keys are captured only inside the
+  main-window/outliner widget chain — text fields, menus, spinners and foreign
+  top-levels (gallery) keep typing normally, meaning WASD does nothing if some
+  other window holds focus; desktop-only, not in the HTML export viewer.
 - **Not wired**: USDZ export/import existed latently in the web bundle and is
   not exposed here.
 - **Known gaps** (PLAN §7): framing-matched SSIM harness (Phase 13),
@@ -1524,6 +1821,7 @@ viewport keys even when the gallery is open beside the 3D view.
 | **Re-Arrange Map (§6.15)**: timestamp order + no-overlap layout | pure algorithm `src/mindmap/render/relayout.py` (seed wedges → AABB relax → compact → scale-out), viewport action + window helper `src/mindmap/app/viewport_relayout.py`, tests `tests/unit/test_relayout.py` |
 | **Camera Clipping Planes (§6.16)**: live near/far sliders | state + clamps `src/mindmap/render/camera.py` (`set_clipping`), viewport action `app/viewport_actions.py`, modeless dialog `src/mindmap/app/clipping.py`, consumers `viewport_paint.py`/`viewport_pick.py`/`viewport_postfx.py`, tests `tests/unit/test_clipping.py` |
 | **Free Zoom (View)**: dolly clamp 100–800 → 5–20000 | state + rails `src/mindmap/render/camera.py` (`free_zoom`, `set_free_zoom`, `FREE_MIN/MAX_DISTANCE`), viewport action `app/viewport_actions.py` (`toggle_free_zoom`), menu toggle `app/menubar.py`, action `app/window.py`, tests `tests/unit/test_free_zoom.py` |
+| **Walk mode (`/`, §8)**: first-person WASD + mouse look | controller + key-capture filter `src/mindmap/app/walk.py` (`WalkController`), binding + freeze guard `app/keymap.py` (`toggle_walk`, `walk_active`), viewport hooks `app/viewport.py` (move/press/dblclick/wheel branches), handler `app/window.py`, tests `tests/unit/test_walk_mode.py` + `tests/unit/test_keymap_contract.py` |
 | Sub-scenes (`o`): seed, folder naming, link persistence | `src/mindmap/app/subscene.py` |
 | HTML viewer export: scenes/assets/textures packing, payload, viewer | `src/mindmap/htmlexport/` (`collect.py`, `build.py`, `bake.py`, `pack.py`, `style.py` + `static/*.js`), GUI glue `src/mindmap/app/export_html.py`, CLI `--export-html` / `MINDMAP_EXPORT` |
 | Image attachments: uid store, sidecar tags, search | `src/mindmap/images.py` (Qt-free), `src/mindmap/app/images_ui.py` |
@@ -1533,9 +1831,10 @@ viewport keys even when the gallery is open beside the 3D view.
 | Scene back/home/forward history + header pills (§6.11) | `src/mindmap/app/scenenav.py` |
 | Undo/redo snapshots | `src/mindmap/app/history.py` |
 | GLB pipeline | `src/mindmap/app/viewport_assets.py`, `src/mindmap/assets/` |
-| Gaussian splats: decode / sort / GPU draw / scene pass / HTML export | `src/mindmap/assets/splat.py` (streaming decoder, `file_fraction` for the load bar), `src/mindmap/assets/splat_math.py` (quaternion/sigmoid helpers, robust stats `_bbox_and_percentiles`), `src/mindmap/render/splatsort.py` (CPU oracle + `visible_mask`/`CULL_SLOT`/`kept_count`), `src/mindmap/render/splatpack.py` (shared texel packers), `src/mindmap/render/splatsort_gpu.py` (GL 4.3 compute sort + M6 cull + barriers + indirect draw count, F1), `src/mindmap/render/splatsort_passes.py` (deterministic GPU sort passes: group histogram, column scan, in-group bitonic scatter), `src/mindmap/render/splatattr.py` (F3 prep-dispatch attribute chunks + `attr_cpu` oracle), `src/mindmap/render/splatgpu.py` (textures incl. attr, streamed upload, slim/fat indirect draw), `src/mindmap/render/splatshaders.py` (`VERT_SPLAT`/`FRAG_SPLAT`/`VERT_SPLAT_ATTR`), `src/mindmap/app/viewport_splats.py` (pump, cull params, draw pass, View ▸ Splat detail F2/F4 + adaptive LOD); viewer twin `src/mindmap/htmlexport/static/mm-splat.js` + the GLSL in `mm-shaders.js`; spike `scripts/diag_splat_standalone.py`, bench `scripts/bench_splat_sort.py`, scene FPS `scripts/bench_splat_fps.py`, e2e smoke `scripts/smoke_export_splat.py`; tests `tests/unit/test_splat_cull.py`, `test_splat_sort_gpu.py`, `test_splat_render.py`, `test_splat_attr.py` (F1/F3 GPU gates), `test_splat_integration.py` (detail modes/menu/adaptive) |
+| Gaussian splats: decode / sort / GPU draw / scene pass / HTML export | `src/mindmap/assets/splat.py` (streaming decoder, `file_fraction` for the load bar), `src/mindmap/assets/splat_math.py` (quaternion/sigmoid helpers, robust stats `_bbox_and_percentiles`), `src/mindmap/render/splatsort.py` (CPU oracle + `visible_mask`/`CULL_SLOT`/`kept_count`), `src/mindmap/render/splatpack.py` (shared texel packers), `src/mindmap/render/splatsort_gpu.py` (GL 4.3 compute sort + M6 cull + barriers + indirect draw count, F1), `src/mindmap/render/splatsort_passes.py` (deterministic GPU sort passes: group histogram, column scan, in-group bitonic scatter), `src/mindmap/render/splatattr.py` (F3 prep-dispatch attribute chunks + `attr_cpu` oracle), `src/mindmap/render/splatgpu.py` (textures incl. attr, streamed upload, slim/fat indirect draw), `src/mindmap/render/splatshaders.py` (`VERT_SPLAT`/`FRAG_SPLAT`/`VERT_SPLAT_ATTR`), `src/mindmap/app/viewport_splats.py` (pump, cull params, draw pass), `src/mindmap/app/viewport_splat_lod.py` (View ▸ Splat detail F2/F4 + adaptive LOD controller, View ▸ Max Splat LOD cap `set_splat_lod_cap`); viewer twin `src/mindmap/htmlexport/static/mm-splat.js` + the GLSL in `mm-shaders.js`; spike `scripts/diag_splat_standalone.py`, bench `scripts/bench_splat_sort.py`, scene FPS `scripts/bench_splat_fps.py`, e2e smoke `scripts/smoke_export_splat.py`; tests `tests/unit/test_splat_cull.py`, `test_splat_sort_gpu.py`, `test_splat_render.py`, `test_splat_attr.py` (F1/F3 GPU gates), `test_splat_integration.py` (detail modes/menu/adaptive, LOD cap/menu) |
 | Scene codec (`scene.json`) | `src/mindmap/io/scene_json.py` |
 | Staged loading + progress wheel | `src/mindmap/app/loading.py` |
+| SOG LOD bundles (`lod-meta.json`): tree index, chunk decode, viewport chunk nodes, ramp LOD | `src/mindmap/assets/sog_lod_tree.py`, `src/mindmap/assets/sog_lod.py` (chunk decode + `sample_positions` level-0 placement sample), `src/mindmap/app/viewport_splat_bundle.py`, `src/mindmap/app/viewport_splat_refine.py` (`_bundle_refine` + `block_cull_boxes` padded culling + staleness-gated `_bundle_prune_gpu`), `src/mindmap/app/viewport_splat_upload.py` (`SplatUploadMixin`: `_bundle_warm_drawn` first-exposure warm uploads + `_splat_priority_uploads`) + `src/mindmap/assets/sog_lod_rings.py` (level ramp + blend + the View ▸ Max Splat LOD window, `window_finest`), `src/mindmap/app/viewport_lod_rings.py` (overlay) (Qt-free decoders; draw path in `viewport_splats.py`) |
 | Camera, tweens, gizmo, SAO, text geometry | `src/mindmap/render/` |
 | **Black Fog toggle (§9, View ▸ `Ctrl+B`)** | state `fog_enabled` in `app/viewport.py`, `set_fog`/`_apply_fog_uniform` in `app/viewport_paint.py`, `u_fog_off` gate in the six fog programs of `app/shaders.py`, menu + action `app/menubar.py`/`app/window.py` |
 | Tuning constants | `src/mindmap/spec_constants.py` |

@@ -21,7 +21,8 @@ EXPECTED_ACTIONS = {
     "jump_video",
     "tour_child_back", "tour_child_forward",
     "pose_prev", "pose_next", "commit_text",
-    "toggle_fullscreen", "exit_fullscreen",
+    "toggle_fullscreen", "exit_fullscreen", "toggle_diagnostics",
+    "toggle_lod_rings", "toggle_walk",
 }
 
 
@@ -128,3 +129,31 @@ def test_gizmo_size_keys_dispatch(key, expect):
     out = km.dispatch(key)
     assert out == f"gizmo_{expect}"
     assert hits == [expect]
+
+
+def test_walk_key_bound():
+    """App addition (2026-12-17): '/' toggles first-person walk mode."""
+    rows = [b for b in SPEC_BINDINGS if b.action == "toggle_walk"]
+    assert [b.key for b in rows] == ["/"]
+    assert "/" in GLOBAL_KEYS               # suppressed while a popup is open
+    km = Keymap()
+    hits = []
+    km.handlers["toggle_walk"] = lambda: hits.append("walk")
+    assert km.dispatch("/") == "toggle_walk"
+    assert hits == ["walk"]
+
+
+def test_walk_freezes_other_keys():
+    """While walk_active, dispatch answers ONLY '/' (the exit route); the
+    movement keys (w/s/d...) and Escape stay frozen for the walk filter."""
+    km = Keymap()
+    hits = []
+    km.handlers.update({b.action: (lambda a=b.action: hits.append(a))
+                        for b in SPEC_BINDINGS})
+    km.state["walk_active"] = True
+    for key in ("w", "e", "r", "s", "d", "f", "[", "]", "`", "*"):
+        assert km.dispatch(key) is None
+    assert km.dispatch("Escape") is None    # Esc belongs to the walk filter
+    assert not hits
+    assert km.dispatch("/") == "toggle_walk"  # '/' still exits the mode
+

@@ -261,8 +261,8 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
             "tour_child_forward": lambda: self.act_tour("up"),
             "pose_prev": self.viewport.pose_prev,
             "pose_next": self.viewport.pose_next,
-            "toggle_fullscreen": self.act_toggle_fullscreen,
-            "exit_fullscreen": self.act_exit_fullscreen,
+            "toggle_fullscreen": self.act_toggle_fullscreen, "exit_fullscreen": self.act_exit_fullscreen,
+            "toggle_diagnostics": self.viewport.toggle_diagnostics, "toggle_lod_rings": self.viewport.toggle_lod_rings, "toggle_walk": self.viewport.walk.toggle,
         })
 
     def act_jump_video(self):
@@ -488,8 +488,8 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
         last = getattr(self, "_last_asset_dir", None) or str(Path.home())
         files, _ = QFileDialog.getOpenFileNames(
             self, "Import 3D assets", last,
-            "3D assets (*.glb *.ply *.splat);;GLB models (*.glb);"
-            "Gaussian splats (*.ply *.splat)")
+            "3D assets (*.glb *.ply *.splat *lod-meta.json);;GLB models (*.glb);"
+            "Gaussian splats (*.ply *.splat);;SOG LOD bundle (lod-meta.json)")
         if not files:
             return
         self._last_asset_dir = str(Path(files[0]).parent)

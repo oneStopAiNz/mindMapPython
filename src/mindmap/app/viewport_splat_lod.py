@@ -1,4 +1,5 @@
-"""View ▸ Splat detail: the F2/F4 gate knob and adaptive LOD controller.
+"""View ▸ Splat detail / Max Splat LOD: the F2/F4 gate knob, the adaptive LOD
+controller and the bundle level cap.
 
 Split out of app/viewport_splats.py (module-size rule). SplatLodMixin is
 composed into the Viewport BEFORE SplatMixin; it owns the live sub-pixel
@@ -37,16 +38,58 @@ SPLAT_LOD_STEP = 1.35             # multiplicative step when out of band
 SPLAT_LOD_BAND = 1.25             # ±25 % deadband around the budget
 SPLAT_LOD_COOLDOWN = 2            # survivor samples between gate steps (1 per 8 paints)
 
+# View ▸ Max Splat LOD: the FINEST bundle level the loader may use. Bundle
+# levels run L0 (full resolution) down to the coarsest; "none" leaves the ramp
+# open over all of them. A chosen cap Lk means nothing finer than Lk is ever
+# decoded or drawn, so adaptive chunk loading transitions between the lowest
+# LOD (the coarsest fallback Stage A always loads) and the selected highest
+# detail Lk — "6" on the 7-level heavy bundle = coarsest only, no high-res.
+SPLAT_LOD_CAP_NONE = "none"
+SPLAT_LOD_CAP_ITEMS = ((SPLAT_LOD_CAP_NONE, "&No cap (all levels)"),
+                       ("1", "&L1 — no L0 chunks"), ("2", "L&2"), ("3", "&L3"),
+                       ("4", "L&4"), ("5", "&L5"),
+                       ("6", "L6 — &coarsest only"))
+
 
 class SplatLodMixin:
-    """Detail-mode state; needs self._splat_sort (app/viewport.py) and
-    self.update()."""
+    """Detail-mode state; needs self._splat_sort (app/viewport.py),
+    self._splat_bundles and self.update()."""
 
     splat_min_px = SPLAT_MIN_PX     # live sub-pixel gate used by both sorters
     splat_detail_mode = "full"
+    splat_lod_max_level = None      # View ▸ Max Splat LOD (finest level cap)
     _splat_lod = None               # EMA of survivor totals (adaptive modes)
     _splat_lod_wait = 0             # cooldown samples between gate steps
     _splat_kept_tick = 0            # paints since the last survivor sample
+
+    def set_splat_lod_cap(self, value) -> int | None:
+        """View ▸ Max Splat LOD: the FINEST bundle level the loader may use —
+        a chosen cap Lk means nothing finer than Lk is selected, requested or
+        blended, and adaptive chunk loading transitions between the always-
+        loaded coarsest fallback (the lowest LOD) and Lk. None / "none" opens
+        the ramp to full detail (cap 0 is the same thing). Bundles already
+        open re-select on the next paint; queued decodes and finished-but-
+        unplaced records finer than the cap are cancelled, and blocks keep
+        drawing their current record until a capped one is ready (no holes) —
+        stranded fine records then drain through the LRU CPU eviction. Caps
+        beyond a bundle's level count pin it to its own coarsest level.
+        Returns the cap actually set."""
+        cap = None
+        if value is not None and str(value) != SPLAT_LOD_CAP_NONE:
+            try:
+                cap = max(0, int(value))
+            except (TypeError, ValueError):
+                cap = None
+        self.splat_lod_max_level = cap
+        for st in self._splat_bundles.values():
+            if cap is None:
+                break
+            for key in [k for k in st.futures if k[1] < cap]:
+                st.futures.pop(key).cancel()
+            for key in [k for k in st.raw if k[1] < cap]:
+                st.raw.pop(key)
+        self.update()
+        return cap
 
     def set_splat_detail(self, mode: str) -> str:
         """View ▸ Splat detail: runtime sub-pixel cull threshold. Fixed modes
