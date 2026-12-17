@@ -1,16 +1,32 @@
-"""Splat atlas (plan phase 4, steps 2-3). Off unless MINDMAP_SPLAT_ATLAS is set.
+"""Splat atlas (plan phase 4 steps 2-3; P1 of redesignSplatRender.md).
 
-Mode ``1`` (or ``check``): every bundle record the paint pass sees is also written
-into the shared atlas (render/splatatlas_gpu.py), in a shared per-paint byte budget.
-The per-record path still draws everything, so the picture does not change.
-``check`` also reads each finished record back from the GPU once and counts
-mismatches in perf stats.
+Mode resolution — env ``MINDMAP_SPLAT_ATLAS`` overrides config ``splat.atlas``;
+``"auto"`` currently resolves to ``off`` (P1 hold, see resolve_mode): the
+atlas draw mode's machinery is all in — convergence, fades, throttle, probes —
+but its steady-state frame cost lost to the per-record slim path until P1.5
+lands the atlas attribute pass. Legacy env value ``1`` means ``check``.
 
-Mode ``draw`` (step 3): bundle nodes whose record is complete in the atlas are drawn
-from the atlas instead: one global GPU sort over their slots (live mask = the slots
-drawn this frame) and one instanced draw per bundle file, so the depth order is exact
-across blocks. Nodes not yet in the atlas keep the per-record path (no gap during a
-level switch). Atlas draws come after the per-record pass in the frame.
+``off``   the classic per-record path only.
+
+``check`` every bundle record the paint pass sees is also written into the
+          shared atlas (render/splatatlas_gpu.py), in a shared per-paint byte
+          budget, while the per-record path still draws everything; the mode
+          also reads each finished record back once and counts mismatches
+          (perf stats ``atlas_checked``/``atlas_bad``).
+
+``draw``  THE bundle draw path: bundle records live ONLY in the atlas — no
+          per-record copies are allocated (``viewport_splat_upload`` skips
+          bundle chunks, ``viewport_splat_refine`` gates level switches and
+          the ``--screenshot`` readiness on ``atlas.ready``), the coarse drawn
+          set is warmed through the atlas itself, and one global GPU sort per
+          model group (live mask = the slots drawn this frame) plus one
+          instanced draw covers every resident block, so the depth order is
+          exact across blocks. Blocks mid level-switch (cross-fade) or mid
+          spatial blend ride the SAME draw: their per-slot weights travel in
+          the ``u_fade_ranges`` uniform table (render/splatshaders.py).
+          Single-file splat payloads keep the per-record path. Atlas draws
+          come after the per-record pass, so a bundle is not interleaved with
+          other splat assets in the same scene (documented limitation).
 """
 
 from __future__ import annotations
@@ -21,22 +37,97 @@ from types import SimpleNamespace
 import numpy as np
 
 from mindmap.app.viewport_splats import (SPLAT_SORT_ANGLE_DEG, SPLAT_SORT_POS_FRAC,
-                                         splat_cull_params)
+                                         _ema, splat_cull_params)
 from mindmap.config import splat_gpu_cache_bytes, splat_lod_budget
 from mindmap.render.splatsort import view_resort_needed
 
 ATLAS_ENV = "MINDMAP_SPLAT_ATLAS"
 ATLAS_UPLOAD_BYTES = 16 << 20       # per paint, shared by all atlas writes
 ATLAS_MAX_BUDGET_RATIO = 2          # capacity cap: 2 x lod_budget splats
+ATLAS_STALL_FRAMES = 12             # paints an UNREFERENCED partial atlas
+                                    # record survives before age_out frees it
+                                    # (short: stranded partials eat the very
+                                    # capacity the drawn set needs; a band
+                                    # flicker inside 12 paints keeps its slot)
+# Intake throttle (P1 fix after the BASE-8M bench exposed the storm): with the
+# atlas as the bundle records' only copy, an over-full atlas evicts, re-packs
+# and RE-SLOTS blend partners every paint — the slot changes flip the live
+# tuple, so the global sort re-runs over the whole address space every frame
+# (measured static 789 ms). Above HIGH the mirror refuses NEW secondary
+# records (blend partners, fade-olds, prefetched upgrades) until pressure
+# drops below LOW; the drawn + warm set is always served. Blocks then simply
+# keep their primary record while tight — slightly firmer boundaries, never a
+# hole or an eviction spiral.
+ATLAS_PRESSURE_HIGH = 0.80
+ATLAS_PRESSURE_LOW = 0.72
+# Upload-intake window: at most this many SECONDARY records (prefetches, blend
+# partners, fade-olds) may sit partially uploaded at once. The 130-prefetch
+# queue of the 8 M BASE cannot physically fit the atlas (130 x 524 k splats
+# vs 16 M slots), and placing them all only builds an eviction treadmill.
+ATLAS_INFLIGHT = 8
+SECONDARY_ROLES = ("pf", "bpf", "fb", "fo")
 
 
-def atlas_mode() -> str:
-    return os.environ.get(ATLAS_ENV, "").strip().lower()
+def atlas_mode(default: str = "") -> str:
+    """Raw env override (legacy scripts/tests); '' when unset."""
+    return os.environ.get(ATLAS_ENV, default).strip().lower()
+
+
+def resolve_mode(env_value: str | None, cfg_value: str | None,
+                 bundles_on: bool) -> str:
+    """One source of truth for what atlas mode is ACTIVE.
+
+    "auto" resolves to OFF for now (redesignSplatRender.md P1 hold): the
+    atlas-only draw path converged and byte-checked correct, but its steady-
+    state frame cost is 40x the per-record slim path on the same content
+    (contract §10 P1 findings) — P1.5 must land the atlas attribute pass
+    before "auto" may mean "draw" again. Set splat.atlas="draw" (or the env)
+    explicitly to experiment."""
+    m = (env_value or "").strip().lower()
+    if m in ("draw", "check", "off"):
+        return m
+    if m == "1":
+        return "check"
+    c = (cfg_value or "auto").strip().lower()
+    if c in ("draw", "check", "off"):
+        return c
+    return "off"
+
+
+def fade_table(members, atlas) -> list:
+    """(start, end, weight) rows for the members actually cross-fading —
+    weight < 1 — sorted by start (the shader binary-searches the table).
+    Records without an atlas range (not placed yet) or fully weighted ones
+    are absent, which the shader reads as weight 1."""
+    rows = {}                                        # slot start -> (end, weight)
+    for node in members:
+        w = float(node.get("_fade", 1.0))
+        if w >= 0.999:
+            continue
+        rng = atlas.atlas.range_of(node["sha"])
+        if rng is None:
+            continue
+        start, length = rng
+        cur = rows.get(start)
+        if cur is None or w < cur[1]:                # same slot twice: dimmer wins
+            rows[start] = (start + length, w)
+    return sorted((s, e, w) for s, (e, w) in rows.items())
 
 
 class SplatAtlasMixin:
     """State: ``_atlas`` (SplatAtlasGpu or None), ``_atlas_checked`` (set of keys),
     ``_atlas_draw_obj`` (AtlasDraw, draw mode), ``_atlas_sorted`` (last global sort)."""
+
+    splat_atlas = "auto"            # set from config splat.atlas at startup
+
+    def _atlas_mode(self) -> str:
+        mode = getattr(self, "_atlas_active", None)
+        if mode is None:
+            mode = resolve_mode(os.environ.get(ATLAS_ENV),
+                                getattr(self, "splat_atlas", "auto"),
+                                bool(getattr(self, "splat_lod_bundles", False)))
+            self._atlas_active = mode
+        return mode
 
     def _atlas_new(self):
         from mindmap.render.splatatlas_gpu import SplatAtlasGpu, bytes_per_splat
@@ -45,52 +136,162 @@ class SplatAtlasMixin:
         cap = min(by_cache, ATLAS_MAX_BUDGET_RATIO * splat_lod_budget())
         return SplatAtlasGpu(self.ctx, cap, sh)
 
-    def _atlas_mirror(self, nodes, frame: int):
-        mode = atlas_mode()
-        if not mode:
-            return
+    # ------------------------------------------------------------- residency
+    def _atlas_mirror(self, nodes, frame: int) -> bool:
+        """Place + upload the bundle records this paint references, in priority
+        order: visible primaries, then the warm drawn set (every block's drawn
+        record, on-screen or not — in draw mode this IS the warm pass the
+        per-record ``_bundle_warm_drawn`` used to be), then SECONDARIES (blend
+        partners, fade-olds, prefetched upgrades). While the atlas is tight
+        (``pressure`` above HIGH, released below LOW with hysteresis) new
+        secondaries are refused intake: they would evict drawn slots and set
+        off the pack/re-sort spiral the 8 M BASE measured (static 789 ms).
+        Returns True while some live record is still streaming (caller repaints)."""
+        mode = self._atlas_mode()
+        if mode == "off":
+            return False
         if getattr(self, "_atlas", None) is None:
             self._atlas = self._atlas_new()
+        if getattr(self, "_atlas_checked", None) is None:
             self._atlas_checked = set()
+        if getattr(self, "_atlas_tight", None) is None:
+            self._atlas_tight = False
+        import time as _time
+        t0 = _time.perf_counter()
+        streaming = self._atlas_mirror_inner(nodes, frame, mode)
+        self.asset_stats["atlas_mirror_ms"] = round(_ema(
+            self.asset_stats.get("atlas_mirror_ms"),
+            (_time.perf_counter() - t0) * 1000.0), 2)
+        return streaming
+
+    def _atlas_mirror_inner(self, nodes, frame: int, mode: str) -> bool:
         atlas = self._atlas
-        st = self.asset_stats
+        st_stats = self.asset_stats
         budget = ATLAS_UPLOAD_BYTES
-        full = 0
+        full = skipped = 0
+        streaming = False
+
+        p = atlas.pressure()
+        if p > ATLAS_PRESSURE_HIGH:
+            self._atlas_tight = True
+        elif p < ATLAS_PRESSURE_LOW:
+            self._atlas_tight = False
+        tight = self._atlas_tight and mode == "draw"
+        order, payload_of = [], {}
+        inflight = atlas.partial_count()
+
+        def feed(key, payload, secondary: bool) -> bool:
+            nonlocal full, skipped, inflight
+            if key in payload_of:
+                return atlas.ready(key)
+            if secondary and (tight or inflight >= ATLAS_INFLIGHT):
+                skipped += 1
+                return False
+            if atlas.place(key, payload["n"], frame) is None:
+                full += 1
+                return False
+            payload_of[key] = payload
+            order.append(key)
+            if not atlas.ready(key):
+                inflight += 1
+                return False
+            return True
+
+        primaries, secondaries = [], []
         for node in nodes:
             if not node.get("_bundle"):
                 continue
-            key = node["sha"]
-            payload = self._splat_payloads.get(key)
+            payload = self._splat_payloads.get(node["sha"])
             if payload is None:
                 continue
-            if atlas.place(key, payload["n"], frame) is None:
-                full += 1
-                continue
-            if not atlas.ready(key):
-                if budget > 0:
-                    budget -= atlas.upload(key, payload, budget)
-                continue
-            if mode == "check" and key not in self._atlas_checked:
+            if node.get("_role") in SECONDARY_ROLES:
+                secondaries.append((float(node.get("_lod_prio") or 0.0), payload))
+            else:
+                primaries.append(payload)
+        secondaries.sort(key=lambda t: -t[0])   # centre of view first
+        secondaries = [pl for _p, pl in secondaries]
+        warm = []
+        if mode == "draw":
+            for bst in self._splat_bundles.values():
+                if not bst.complete():
+                    continue
+                for b in range(bst.blocks.n):
+                    payload = bst.chunks.get((b, int(bst.drawn[b])))
+                    if payload is not None:
+                        warm.append(payload)
+        for payload in primaries:
+            key = payload["sha"]
+            if feed(key, payload, False) and mode == "check" \
+                    and key not in self._atlas_checked:
                 self._atlas_checked.add(key)
                 if not atlas.check(key, payload):
-                    st["atlas_bad"] = st.get("atlas_bad", 0) + 1
-        st["atlas_used"] = atlas.atlas.used()
-        st["atlas_capacity"] = atlas.capacity
-        st["atlas_full"] = full
-        st["atlas_checked"] = len(self._atlas_checked)
+                    st_stats["atlas_bad"] = st_stats.get("atlas_bad", 0) + 1
+        for payload in warm:
+            feed(payload["sha"], payload, False)
+        for payload in secondaries:
+            feed(payload["sha"], payload, True)
+        # SERIAL upload policy: one record's rows per paint, oldest first. The
+        # round-robin this replaces spread the 16 MB budget across every
+        # partial record, so under demand no L0 upgrade ever completed — the
+        # refine gate waited forever (lod_refining stuck at 80 for minutes).
+        for key in order:
+            if not atlas.ready(key):
+                streaming = True
+                if budget > 0:
+                    atlas.upload(key, payload_of[key], budget)
+                break
+        st_stats["atlas_used"] = atlas.atlas.used()
+        st_stats["atlas_capacity"] = atlas.capacity
+        st_stats["atlas_full"] = full
+        st_stats["atlas_resident"] = len(payload_of)
+        st_stats["atlas_inflight"] = inflight
+        st_stats["atlas_pressure"] = round(100.0 * p, 1)
+        st_stats["atlas_tight"] = int(tight)
+        st_stats["atlas_skipped"] = skipped
+        st_stats["atlas_checked"] = len(self._atlas_checked)
+        return streaming
 
+    def chunk_ready(self, sha) -> bool:
+        """Residency gate for one bundle chunk record: the atlas in draw mode,
+        the per-record GPU cache otherwise (viewport_splat_refine)."""
+        if self._atlas_mode() == "draw":
+            atlas = getattr(self, "_atlas", None)
+            return atlas is not None and atlas.ready(sha)
+        e = self._splat_gpu.entries.get(sha)
+        return e is not None and e["rec"] is not None \
+            and bool(getattr(e["rec"], "ready", False))
+
+    def atlas_settled(self) -> bool:
+        """Draw-mode half of ``splat_uploads_done``: every drawn chunk record
+        that exists is complete in the atlas (the warm pass converges)."""
+        if self._atlas_mode() != "draw":
+            return True
+        atlas = getattr(self, "_atlas", None)
+        if atlas is None:
+            return True
+        for st in self._splat_bundles.values():
+            if not st.complete():
+                continue
+            for b in range(st.blocks.n):
+                payload = st.chunks.get((b, int(st.drawn[b])))
+                if payload is not None and not atlas.ready(payload["sha"]):
+                    return False
+        return True
+
+    # ------------------------------------------------------------------ draw
     def _atlas_takes(self, node) -> bool:
         """True when the atlas draws this bundle node this frame (draw mode, the
-        record is complete in the atlas, and it is not a prefetch)."""
-        if not node.get("_bundle") or node.get("_prefetch") or node.get("_fading"):
+        record is complete in the atlas, and it is not a prefetch). Fading and
+        blending nodes ARE taken: their weight rides the fade table."""
+        if not node.get("_bundle") or node.get("_prefetch"):
             return False
         atlas = getattr(self, "_atlas", None)
-        if atlas is None or self._gpu_sorter is None or atlas_mode() != "draw":
+        if atlas is None or self._gpu_sorter is None or self._atlas_mode() != "draw":
             return False
-        return atlas.atlas.range_of(node["sha"]) is not None and atlas.ready(node["sha"])
+        return atlas.range_ready(node["sha"])
 
-    def _atlas_draw_bundles(self, nodes, vis, mvp, view, eye, vw, vh, focal,
-                            max_radius, min_px) -> int:
+    def _atlas_draw_bundles(self, nodes, vis, mvp, view, eye, vw, vh,
+                            focal, max_radius, min_px) -> int:
         """Global draw of the bundle nodes the atlas holds; returns nodes drawn."""
         groups = {}
         for i, node in enumerate(nodes):
@@ -104,7 +305,8 @@ class SplatAtlasMixin:
 
     def _atlas_draw_group(self, key, members, mvp, view, eye, vw, vh, focal,
                           max_radius, min_px) -> int:
-        from mindmap.render.splatatlas_gpu import AtlasDraw, live_words
+        import time as _time
+        from mindmap.render.splatatlas_gpu import AtlasDraw
         atlas = self._atlas
         first = members[0]
         M = first["_model"] if "_model" in first else self._splat_model(first)
@@ -114,16 +316,22 @@ class SplatAtlasMixin:
         if getattr(self, "_atlas_draw_obj", None) is None:
             self._atlas_draw_obj = AtlasDraw(self.ctx, self.p_splat, atlas.capacity)
         draw = self._atlas_draw_obj
+        # per-slot cross-fade weights (level-switch fades + spatial blends);
+        # a weight change never invalidates the sort — only the live set does
+        table = fade_table(members, atlas)
         has_sh = bool(self._splat_payloads[first["sha"]].get("has_sh"))
         eye_np = np.asarray(eye, "f8")
         dist = float(np.linalg.norm(np.asarray(first["center"], "f8") - eye_np))
         cache = getattr(self, "_atlas_sorted", None)
         stale = (cache is None or cache["mk"] != key or cache["live"] != live
+                 or cache["layout"] != atlas.layout
                  or not np.array_equal(cache["M"], M)
                  or view_resort_needed(view, cache["view"], dist,
                                        SPLAT_SORT_ANGLE_DEG, SPLAT_SORT_POS_FRAC))
         if cache is None or cache["mk"] != key or cache["live"] != live:
-            draw.buf_live.write(live_words(ranges, atlas.capacity).tobytes())
+            self.asset_stats["atlas_live_bytes"] = draw.set_live(ranges)
+        st = self.asset_stats
+        t0 = _time.perf_counter()
         if stale:
             rec = SimpleNamespace(tex_shape=atlas.tex[1], w_shape=atlas.w[1],
                                   sh_stride=atlas.stride, sh_degree=atlas.sh_degree)
@@ -132,12 +340,59 @@ class SplatAtlasMixin:
             self._gpu_sorter.sort_into(count, atlas.tex[0], atlas.w[0], M, view,
                                        draw.buf_order, cull, indirect=draw.buf_cmd,
                                        live=draw.buf_live)
-            self._atlas_sorted = {"mk": key, "live": live, "M": np.array(M, "f8"),
+            self._atlas_sorted = {"mk": key, "live": live, "layout": atlas.layout,
+                                  "M": np.array(M, "f8"),
                                   "view": np.array(view, "f8")}
-            st = self.asset_stats
             st["atlas_sorts"] = st.get("atlas_sorts", 0) + 1
             st["atlas_sort_n"] = count
-        draw.draw(atlas, view, mvp, M, (vw, vh), (focal, focal), eye, has_sh,
-                  max_radius=max_radius)
-        self.asset_stats["atlas_live"] = len(members)
+        st["atlas_sort_ms"] = round(_ema(st.get("atlas_sort_ms"),
+                                         (_time.perf_counter() - t0) * 1000.0), 2)
+        if os.environ.get("MINDMAP_SPLAT_PROFILE") == "1" and stale:
+            self.ctx.finish()   # attribution probe: sort GPU cost alone
+            st["prof_sort_gpu_ms"] = round(_ema(
+                st.get("prof_sort_gpu_ms"),
+                (_time.perf_counter() - t0) * 1000.0), 2)
+        t1 = _time.perf_counter()
+        if os.environ.get("MINDMAP_SPLAT_PROFILE") == "1":
+            try:  # instanceCount + CPU twin of the vertex program's quad
+                # radii at both ends of the survivor list (why does fill blow?)
+                from mindmap.render.splatprof import atlas_rpx
+                ic = int(np.frombuffer(draw.buf_cmd.read(size=4, offset=4),
+                                       "u4")[0])
+                st["atlas_ic"] = ic
+                if ic > 32:
+                    head = np.frombuffer(draw.buf_order.read(size=64),
+                                         "u4", count=16)
+                    tail = np.frombuffer(
+                        draw.buf_order.read(size=64, offset=(ic - 16) * 4),
+                        "u4", count=16)
+                    st["atlas_rpx_far"] = atlas_rpx(atlas, draw.buf_order, head,
+                                                    M, view, focal, max_radius)
+                    st["atlas_rpx_near"] = atlas_rpx(atlas, draw.buf_order, tail,
+                                                     M, view, focal, max_radius)
+            except Exception:               # noqa: BLE001 — probe only
+                pass
+        if os.environ.get("MINDMAP_SPLAT_NOATLASDRAW") != "1":
+            _r = os.environ.get("MINDMAP_SPLAT_RAD")
+            if _r:
+                max_radius = float(_r)      # diagnostic quad-size clamp
+            iccap = os.environ.get("MINDMAP_SPLAT_ICCAP")
+            if iccap:  # diagnostic: clamp the indirect instanceCount
+                try:
+                    ic = int(np.frombuffer(draw.buf_cmd.read(size=4, offset=4),
+                                           "u4")[0])
+                    if ic > int(iccap):
+                        draw.buf_cmd.write(
+                            np.array([4, int(iccap), 0, 0], "u4").tobytes())
+                except Exception:               # noqa: BLE001 — probe only
+                    pass
+            draw.draw(atlas, view, mvp, M, (vw, vh), (focal, focal), eye, has_sh,
+                      max_radius=max_radius, fade_ranges=table)
+        st["atlas_draw_ms"] = round(_ema(st.get("atlas_draw_ms"),
+                                         (_time.perf_counter() - t1) * 1000.0), 2)
+        st["atlas_live"] = len(members)
+        st["atlas_ranges"] = len(ranges)
+        st["atlas_ranges_sum"] = getattr(draw, "ranges_sum", 0)
+        st["atlas_mask_pop"] = getattr(draw, "mask_pop", 0)
+        st["atlas_fade_ranges"] = len(table)
         return len(members)

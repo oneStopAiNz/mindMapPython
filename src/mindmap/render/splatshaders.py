@@ -15,6 +15,11 @@ from mindmap.spec_constants import WORLD
 
 
 # -----------------------------------------------------------------------------
+# P1 (redesignSplatRender.md): cross-fade range table capacity for the GLOBAL
+# atlas draw. Keep in sync with "#define FADE_MAX" in VERT_SPLAT below —
+# render/splatatlas_gpu.py sizes the uniform upload with this value.
+FADE_MAX = 64
+
 # Gaussian splats (splat plan M2). One instanced TRIANGLE_STRIP quad per splat;
 # all per-splat data arrives via texelFetch (GL 3.3-safe random access — no
 # SSBO needed), so the SAME shader pair serves the CPU-sort fallback and the
@@ -44,13 +49,33 @@ uniform int u_sh_stride;                 // texels per splat in u_tex_sh (1 + co
 uniform int u_sh_deg;                    // SH degree uploaded: 1..3 (bands above are skipped)
 uniform float u_alpha_cut;            // skip splats fainter than this
 uniform float u_max_radius;           // px cap on the quad half-extent
+// P1 (redesignSplatRender): per-slot cross-fade weights for the GLOBAL atlas
+// draw, where one draw covers many (block, level) ranges with different
+// fade states. u_fade_ranges holds up to FADE_MAX sorted (start, end-excl,
+// weight) records for the slot ranges currently fading/blending; u_n_ranges=0
+// disables the lookup (the per-record path passes 0 and uses u_fade alone).
+#define FADE_MAX 64
+uniform int u_n_ranges;
+uniform vec4 u_fade_ranges[FADE_MAX];
 out vec2 v_xy;                        // fragment offset from center, px
 out vec3 v_conic;                     // inverse 2D cov (a, b, c)
 out vec3 v_col;                       // DC + SH sum (unclamped)
 out float v_alpha, v_fogd;
+out float v_fade;                     // per-slot weight (1 = opaque)
 
 vec4 fetch1(sampler2D t, int lin, int w) {
     return texelFetch(t, ivec2(lin % w, lin / w), 0);
+}
+
+float slot_weight(int si) {           // binary search: range containing slot si
+    if (u_n_ranges <= 0) return 1.0;
+    int lo = 0, hi = u_n_ranges - 1;
+    while (lo < hi) {                 // first range whose end exceeds si
+        int mid = (lo + hi) / 2;
+        if (float(si) >= u_fade_ranges[mid].y) lo = mid + 1; else hi = mid;
+    }
+    vec4 r = u_fade_ranges[lo];
+    return (float(si) >= r.x && float(si) < r.y) ? r.z : 1.0;
 }
 
 vec3 sh_at(int si, int j) {           // capture-frame SH coefficient vec3
@@ -160,6 +185,7 @@ void main() {
     v_col = col;
     v_xy = off;
     v_alpha = core.w;
+    v_fade = slot_weight(si);         // 1.0 unless this slot is cross-fading
     v_fogd = length(wp.xyz - u_cam_pos);
     vec2 ndc = cp.xy / cp.w + off * 2.0 / u_viewport;
     gl_Position = vec4(ndc, cp.z / cp.w, 1.0);
@@ -173,6 +199,7 @@ in vec3 v_conic;
 in vec3 v_col;
 in float v_alpha;
 in float v_fogd;
+in float v_fade;
 layout(location = 0) out vec4 frag;
 layout(location = 1) out vec4 fragCov;   // RT coverage channel: SAO skips these
 uniform float u_fog_off;        // View ▸ Black Fog: 1.0 defeats the exp2 fog
@@ -186,7 +213,7 @@ void main() {{
     float power = -0.5 * (v_conic.x * dx * dx + v_conic.z * dy * dy)
                   - v_conic.y * dx * dy;
     if (power > 0.0) discard;
-    float al = min(0.99, v_alpha * exp(max(power, -12.0))) * u_fade;
+    float al = min(0.99, v_alpha * exp(max(power, -12.0))) * u_fade * v_fade;
     if (al < 0.004) discard;
     vec3 outc = max(v_col, 0.0);
     float fog = (1.0 - exp(-FOG_DENSITY * FOG_DENSITY * v_fogd * v_fogd)) * (1.0 - u_fog_off);
@@ -219,6 +246,7 @@ out vec2 v_xy;                        // fragment offset from center, px
 out vec3 v_conic;                     // inverse 2D cov (a, b, c)
 out vec3 v_col;                       // DC + SH sum (unclamped)
 out float v_alpha, v_fogd;
+out float v_fade;                     // FRAG pair shared: no slot table here
 
 vec4 fetch1(sampler2D t, int lin, int w) {
     return texelFetch(t, ivec2(lin % w, lin / w), 0);
@@ -226,6 +254,7 @@ vec4 fetch1(sampler2D t, int lin, int w) {
 
 void main() {
     int si = in_ord;
+    v_fade = 1.0;                     // the slim (per-record) path fades via u_fade
     // culled slots never reach a sort's head, so their attr rows are stale —
     // reject before any fetch, exactly like VERT_SPLAT does.
     if (si < 0) { gl_Position = vec4(2.0, 2.0, 0.0, 1.0); return; }

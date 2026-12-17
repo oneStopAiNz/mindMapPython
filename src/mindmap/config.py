@@ -25,6 +25,19 @@ Keys (all optional):
     splat.lod_density   0.05..16  target splats per projected screen pixel for
                             LOD bundles; the finest level at or below it is
                             drawn. Default 1.0.
+    splat.atlas         "off" | "draw" | "check"  the global splat atlas
+                            (plan redesignSplatRender.md P1): bundle records
+                            live in ONE shared texture set, are drawn by one
+                            global sort + one instanced draw per model group,
+                            and the per-record copies are not uploaded at all.
+                            ``"check"`` keeps drawing per record while the
+                            atlas mirrors and verifies uploads; ``"off"`` is
+                            the classic path. Default ``"auto"``: currently
+                            ``off`` — the atlas draw mode converged but its
+                            steady-state cost is uncompetitive until P1.5
+                            (atlas attribute pass) lands; set ``"draw"``
+                            explicitly to experiment. Env
+                            ``MINDMAP_SPLAT_ATLAS`` overrides either way.
 """
 
 from __future__ import annotations
@@ -39,8 +52,10 @@ GPU_CACHE_GB_RANGE = (0.5, 64.0)
 LOD_BUDGET_RANGE = (100_000, 20_000_000)
 LOD_DENSITY_RANGE = (0.05, 16.0)
 LOD_CPU_CACHE_GB_RANGE = (0.25, 32.0)
+ATLAS_MODES = ("auto", "off", "draw", "check")
 _DEFAULTS = {"splat": {"sh_degree": 3, "gpu_cache_gb": 4, "lod_budget": 6_000_000,
-                       "lod_density": 1.0, "lod_bundles": False, "lod_cpu_cache_gb": 2}}
+                       "lod_density": 1.0, "lod_bundles": False, "lod_cpu_cache_gb": 2,
+                       "atlas": "auto"}}
 
 
 def config_path() -> Path:
@@ -131,3 +146,15 @@ def splat_lod_density(cfg: dict | None = None) -> float:
         raise ValueError(
             f"splat.lod_density must be a number from {lo} to {hi}, got {value!r}")
     return float(value)
+
+
+def splat_atlas(cfg: dict | None = None) -> str:
+    """Validated ``splat.atlas``: "auto" | "off" | "draw" | "check". The raw
+    config value; ``viewport_splat_atlas.resolve_atlas_mode`` folds in the
+    env override and what "auto" means for the active bundle setting."""
+    cfg = cfg if cfg is not None else load_config()
+    value = cfg["splat"]["atlas"]
+    if value not in ATLAS_MODES:
+        raise ValueError(
+            f"splat.atlas must be one of {list(ATLAS_MODES)}, got {value!r}")
+    return str(value)

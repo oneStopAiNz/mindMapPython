@@ -33,8 +33,14 @@ class SplatUploadMixin:
     def _bundle_warm_drawn(self, frame, upload_left, upload_end):
         """Upload every block's drawn record even before the block is on
         screen (see module doc). Returns (upload_left, upload_end, streaming)
-        — ``streaming`` True while some warmed record still needs a paint."""
+        — ``streaming`` True while some warmed record still needs a paint.
+
+        Atlas draw mode (P1): bundle chunks exist only in the atlas, and the
+        mirror pass warms them there — this per-record pass would only re-add
+        the copy we are trying not to have, so it does nothing for bundles."""
         from mindmap.app.viewport_splats import SPLAT_UPLOAD_MS
+        if self._atlas_mode() == "draw":
+            return upload_left, upload_end, False
         allocs = WARM_PER_PAINT
         streaming = False
         for st in self._splat_bundles.values():
@@ -72,8 +78,10 @@ class SplatUploadMixin:
         Without this, a freshly decoded chunk dead ahead waits behind every
         farther or screen-edge block the draw loop happens to reach first."""
         from mindmap.app.viewport_splats import SPLAT_UPLOAD_MS
+        atlas_only = self._atlas_mode() == "draw"
         idx = [i for i in order_i
-               if nodes[i].get("_bundle") and nodes[i].get("_lod_prio")]
+               if nodes[i].get("_bundle") and nodes[i].get("_lod_prio")
+               and not atlas_only]
         for i in sorted(idx, key=lambda k: -nodes[k]["_lod_prio"]):
             node = nodes[i]
             payload = self._splat_payloads.get(node["sha"])

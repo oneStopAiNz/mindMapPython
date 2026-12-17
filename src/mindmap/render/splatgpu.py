@@ -279,6 +279,9 @@ class SplatGpu:
         _set(p, "u_alpha_cut", value=float(alpha_cut))
         _set(p, "u_max_radius", value=float(max_radius))
         _set(p, "u_fade", value=float(fade))
+        # the atlas draw (shared p_splat) may have left a fade-range table
+        # bound; the per-record path fades through u_fade alone
+        _set(p, "u_n_ranges", value=0)
         if slim:
             self.tex_attr.use(0)
         else:

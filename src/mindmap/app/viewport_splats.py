@@ -19,6 +19,7 @@ composite can skip splat pixels (revised D-b, see plan log).
 from __future__ import annotations
 
 import math
+import os
 import time
 
 import numpy as np
@@ -283,9 +284,11 @@ class SplatMixin:
 
     # -------------------------------------------------------------------- gpu
     def splat_uploads_done(self) -> bool:
-        """True once every resident splat GPU record has all its rows uploaded."""
+        """True once every resident splat GPU record has all its rows uploaded
+        (and, in atlas draw mode, every warm chunk record too — P1)."""
         return all(e["rec"] is None or e["rec"].ready
-                   for e in self._splat_gpu.entries.values() if e["resident"])
+                   for e in self._splat_gpu.entries.values() if e["resident"]) \
+            and self.atlas_settled()
 
     def _splat_alloc(self, key, payload):
         # Slice-sized upload: a 5M capture is ~850 MB of textures and packing +
@@ -319,9 +322,13 @@ class SplatMixin:
         over what is behind, nearer opaque clips, coverage channel fades the
         SAO composite. Gizmo/mask/post run after this pass."""
         import time as _t
+        _prof = os.environ.get("MINDMAP_SPLAT_PROFILE") == "1"
+        from mindmap.render.splatprof import span
         self._splat_pump(ms=SPLAT_PUMP_MS)
-        self._bundle_poll()
-        self._bundle_refine(mvp, view, eye, self.ctx.viewport[3])
+        with span(self, _prof, "prof_poll_ms"):
+            self._bundle_poll()
+        with span(self, _prof, "atlas_refine_ms"):
+            self._bundle_refine(mvp, view, eye, self.ctx.viewport[3])
         nodes = [x for x in self.asset_nodes
                  if x.get("kind") == "splat" and x["state"] == "ready"
                  and x["visible"] and x.get("center") is not None
@@ -350,7 +357,8 @@ class SplatMixin:
         vx, vy, vw, vh = self.ctx.viewport
         focal = 0.5 * vh / np.tan(np.radians(CAMERA.fov) / 2.0)
         drawn = 0
-        self._atlas_mirror(nodes, frame)
+        if self._atlas_mirror(nodes, frame):
+            self.update()               # atlas streaming keeps repainting
         _sort_ms = _draw_ms = 0.0
         # adaptive quad cap: a splat's screen blob stays bounded relative to
         # the viewport, killing the "needle fringe" oversized quads produce at
@@ -360,6 +368,8 @@ class SplatMixin:
         sorted_recs = []        # records (re)sorted this frame
         eye_np = np.asarray(eye, "f8")
         slim = self._gpu_sorter is not None   # GPU sort writes the attr texture
+        if slim and os.environ.get("MINDMAP_SPLAT_FAT") == "1":
+            slim = False        # diagnostic: draw per-record with the fat program
         upload_left, upload_end = self._splat_priority_uploads(
             nodes, order_i, frame, upload_left, upload_end)
         for i in order_i:
@@ -369,6 +379,8 @@ class SplatMixin:
             payload = self._splat_payloads.get(node["sha"])
             if payload is None:
                 continue
+            if node.get("_bundle") and self._atlas_mode() == "draw":
+                continue        # P1: the atlas is this chunk's only GPU copy
             rec = self._splat_gpu.touch(node["sha"], payload, frame)
             if rec is None:
                 continue
@@ -417,7 +429,7 @@ class SplatMixin:
                         payload["n"], rec.tex_core, rec.w_core, M, view,
                         rec.buf_order, params, indirect=rec.buf_cmd)
                     rec._attr_valid = "attr" in params
-                    sorted_recs.append(rec)
+                    sorted_recs.append((rec, M))
                 else:                                     # CPU bucket sorter
                     keep = visible_mask(
                         payload["center"], payload["alpha"], payload["scale"],
@@ -431,7 +443,7 @@ class SplatMixin:
                     rec.update_order(ordr)
                     rec._last_order = ordr
                     rec.set_draw_count(kept_count(ordr))
-                    sorted_recs.append(rec)
+                    sorted_recs.append((rec, M))
                 self._splat_sort[id(node)] = (
                     key if slim else np.array(view, "f8"), ordr)
                 rec._last_owner = id(node)
@@ -447,8 +459,12 @@ class SplatMixin:
                      max_radius=max_radius, attr=slim, fade=node.get("_fade", 1.0))
             _draw_ms += (_t.perf_counter() - t1) * 1000.0
             drawn += 1
-        drawn += self._atlas_draw_bundles(nodes, vis, mvp, view, eye, vw, vh,
-                                          focal, max_radius, min_px)
+        if _prof:
+            from mindmap.render.splatprof import record_paint
+            record_paint(self, sorted_recs, view, focal, max_radius)
+        with span(self, _prof, "prof_atlasdraw_ms"):
+            drawn += self._atlas_draw_bundles(nodes, vis, mvp, view, eye,
+                                              vw, vh, focal, max_radius, min_px)
         # rolling averages surfaced through --perf (viewport_postfx collects
         # asset_stats into the perf row; keys match bench_splat_sort.py)
         st = self.asset_stats
@@ -463,7 +479,7 @@ class SplatMixin:
         if sorted_recs and self.splat_detail_mode in SPLAT_DETAIL_ADAPTIVE:
             self._splat_kept_tick += 1
             if self._splat_kept_tick % SPLAT_KEPT_EVERY == 0:
-                kept_total = sum(self._splat_kept_read(r) for r in sorted_recs)
+                kept_total = sum(self._splat_kept_read(r) for r, _m in sorted_recs)
                 st["splat_kept"] = kept_total
                 if self._splat_lod_step(kept_total):
                     self._splat_sort_invalidate()

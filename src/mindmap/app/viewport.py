@@ -63,7 +63,7 @@ from mindmap.app.viewport_splat_upload import SplatUploadMixin
 from mindmap.app.viewport_splats import SplatMixin
 from mindmap.app.walk import WalkController
 from mindmap.assets.gpu_cache import GpuCache
-from mindmap.config import (splat_gpu_cache_bytes, splat_lod_bundles,
+from mindmap.config import (splat_atlas, splat_gpu_cache_bytes, splat_lod_bundles,
                             splat_lod_budget, splat_lod_cpu_cache_bytes,
                             splat_lod_density, splat_sh_degree)
 from mindmap.entities import TopicEntity
@@ -168,6 +168,7 @@ class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
         self._gpu_sorter = None       # GpuSplatSorter once GL context exists
         self.splat_sh_degree = splat_sh_degree()      # config/mindmap.json, read at startup
         self.splat_lod_bundles = splat_lod_bundles()
+        self.splat_atlas = splat_atlas()              # "auto"|"off"|"draw"|"check"
         self.splat_lod_density = splat_lod_density()
         self.splat_lod_budget = splat_lod_budget()
         self.splat_lod_cpu_bytes = splat_lod_cpu_cache_bytes()

@@ -1,0 +1,546 @@
+# Splat render & LOD redesign — adapt the supersplat-viewer architecture
+
+Status: **CONTRACT — not started.** This file is the contract for the work.
+Mark each gate checkbox `[x]` with a date and the measured number next to it
+when it passes. If a phase fails its acceptance gate, revert it (see
+§9 Fallback) and record why in §10 Status log before starting the next phase.
+Do not stack a phase on a failing one.
+
+Source of the ideas: `github.com/playcanvas/supersplat-viewer`, commit
+`1f3e986b3278fb66b089d174df0319e42405ed14` (main, 2026-11-26), directory
+`src/render/` + `src/quality.ts` + `src/viewer.ts`. A shallow clone used for
+this study lived at `C:\Users\User\AppData\Local\Temp\opencode\supersplat-viewer`
+(temporary; re-clone if the citations below need opening again).
+
+> NOTE: written in plan mode, which confines it to this directory. Move it to
+> `C:\Users\User\mindMapPython\.opencode\plan\redesignSplatRender.md` (the
+> repo's established contract location, cf. `splatLODimplmentation.md`) as the
+> first action of the first implementation session.
+
+## 1. Goals
+
+1. **FPS on large scenes.** The heavy SOG bundle (`heavySplatsLOD.json`,
+   248 blocks, ~150–169 visible at the authored view) currently costs
+   ~15.3 ms/frame per-block, ~7.98 ms/frame on the experimental atlas path
+   (Functions.md §7.1a). Target: the atlas-class frame time becomes the
+   default, plus survivor-proportional sorting and occlusion culling, so
+   orbit/walk frames stay under the P0-measured baseline p50 and the p95
+   spike band shrinks.
+2. **LOD loading without performance popping.** A block level switch today
+   allocates a whole new GPU record (textures + order VBO + indirect cmd),
+   CPU-numpy-packs its rows inside paint in budget slices, re-owns the shared
+   order buffer, and double-draws during the 0.25 s cross-fade. After this
+   plan, a level switch is a slot write + a live-mask flip: bounded, mostly
+   GPU-side, with no per-record re-sort cascade and no new allocations per
+   switched block.
+
+Both goals must hold on the RTX 2060 dev machine (the target the shipped
+labels are sized for), and must not regress the correctness the earlier plans
+bought: exact GPU depth order (no bucket flicker), no edge pops, no
+half-upload holes, deterministic screenshots.
+
+## 2. Non-goals
+
+- HTML export viewer changes (`mm-splat.js` / `mm-shaders.js` keep the current
+  sorted path; the browser port is not adapted in any phase here).
+- Formats other than the existing ones (PLY / splat / SOG v2 / v3 bundles).
+- Removing the per-record path: it stays for single-file splats and as the
+  fallback for every phase (config/env switchable).
+- XR / variable-rate shading (`xr-rate-map.ts` is not ported).
+- Changing the ramp oracle's blend-band design itself — only its input
+  distances and re-fit triggers change (P5).
+
+## 3. What supersplat-viewer does (the architecture being adapted)
+
+Their frame pipeline, in order, and the local analogue:
+
+| Upstream (`src/render/…`) | What it is | Local counterpart today |
+|---|---|---|
+| `resident-set.ts` | The engine keeps octree LOD + splat budget + streaming + a **block allocator**; the renderer just consumes a versioned resident set (node → slot range, `changedAllocIds`, world bounds per node). Level switches never allocate renderer resources. | `SplatAtlasGpu` + `SlotAtlas` + `live_words` (phase 4, env-gated, off) |
+| `projector.ts` compute | One 256-thread workgroup per chunk: project + cull (frustum, prev-frame depth, contribution-while-moving) → survivors atomically append into a **dense cache, 6×u32 = 24 B/splat** (ndc, depth, basis, alpha, bucket, rgb, id). | prep dispatch of `GpuSplatSorter` runs over the **full payload n** and writes a **64 B/splat** attr texture per record |
+| `order.ts` | 256-bucket counting sort **over survivors only**, front-to-back for early-Z; never over culled splats. | exact 3-pass 2048-digit LSD radix over full n (kept as the correctness bar) |
+| `raster.ts` | Indirect instanced draw of a 128-quad mesh over the ordered list into own colour+depth target; stochastic alpha (fragment kept with probability α), hardware depth; no blend sort. | blended painter's-order draw per record |
+| `taa.ts` + `compose.ts` | Temporal accumulation (rest cap high, moving cap low, neighbourhood clamp), composed over the scene with depth write. | none |
+| `reduce.ts` | Prev-frame depth → 8 px grid → 32 px grid = occlusion cull; `auto` suspends the test when it culls <8 % of splats. | none |
+| `splat-source-direct.ts` | Files repacked **once at load on the GPU** into 2 compact textures, read in place — zero copies per LOD change. Chosen because the work-buffer copies cost more than they save under churn. | numpy packers in `splatpack.py` run on CPU inside paint, sliced per budget |
+| `quality.ts` | Device-fitted splat budget ladders (desktop 2/4/8/16 M), memory model per renderer, resident set ≤ budget × 1.1; `lodBehindPenalty = 5`, `lodUpdateAngle = 90`, `colorUpdateAngle = 0.2°` (1° at performance). | fixed `splat.lod_budget` (6 M) config, per-paint ramp re-fit, per-frame colour rebake |
+
+The local app already invented the resident-set idea (phase 4 atlas) and the
+attribute pre-pass (F3) and measured the payoff (7.98 vs 15.3 ms). This plan
+finishes that trajectory and ports the survivor-compaction, culling,
+GPU-repack and hysteresis pieces.
+
+## 4. Current state (verified 2026-12-18, anchors for every later claim)
+
+- `_paint_splats` (`app/viewport_splats.py`): per-node loop; GPU sorter when
+  present, and on that **slim path the sort key is an exact float tuple
+  (`_slim_key`) — any camera movement re-sorts every visible record**, each
+  re-sort = prep + init + 3×(ghist+colscan+scatter) dispatches with a
+  `glMemoryBarrier` between every dispatch (~10 barriers per record).
+- `SplatGpu` (`render/splatgpu.py`): per record core RGBA32F (16 B/splat),
+  shape RGBA16F (24 B), SH RGBA16F (stride×8 B), attr RGBA32F×4 (64 B);
+  upload = numpy `pack_*` inside paint, byte/time-sliced.
+- Sorter (`render/splatsort_gpu.py`, `splatsort_passes.py`): exact 11-bit×3
+  stable LSD radix over **n**, culled entries ride as sentinels through the
+  passes; survivor count lands in the indirect cmd (F1).
+- Bundles (`app/viewport_splat_bundle.py`, `_refine.py`, `_lod.py`): ramp
+  oracle `need + q` bisectioned to `splat.lod_budget` with near-pin gate,
+  `BLEND_BAND` double-draw, `FADE_SECONDS=0.25` cross-fades, prefetch upload,
+  4-thread decode pool (6 in flight / 4 new per paint), LRU CPU cache
+  (2 GB default), stall-gated GPU prune (60 paints), warm-upload of drawn
+  records. Adaptive modes steer `splat_min_px` toward 2.4 M / 1.1 M survivors.
+- Atlas (`render/splatatlas_gpu.py`, `app/viewport_splat_atlas.py`), env
+  `MINDMAP_SPLAT_ATLAS`: **off by default**; draw mode excludes fading /
+  blending / prefetch blocks and runs after the per-record pass; one sort per
+  model group with a live bitmask over the range union.
+- F3 slim path is ON in the app (Functions.md ~L972): orbit ≈ 22 ms sort +
+  17 ms draw (pre-ramp figures); the earlier unexplained 160–650 ms p95
+  spikes were re-measured with GPU timer queries and no frame >100 ms was
+  found (~1200 slim frames, Functions.md ~L1610). Keep the probe discipline
+  (§8).
+- Known gaps from Functions.md §7.1a: no global sort across blocks in the
+  default path (separating-plane order ambiguous for ~⅓ of pairs), worst-case
+  frame not measured, HTML export has no bundle support.
+
+## 5. Phases
+
+Each phase: what to build, files, acceptance gate (checkboxes), rollback.
+Every phase updates `Functions.md` §7.1/§7.1a (+ key/config tables) in the
+same change and runs the §8 verification checklist.
+
+---
+
+### P0 — Baseline harness (no behaviour change)
+
+Freeze the numbers every gate compares against.
+
+- Confirm GPU idle (`nvidia-smi --query-gpu=utilization.gpu --format=csv`,
+  abort above 5 %) before each run; log it next to the number.
+- Run 3× and record medians (static + orbit + walk):
+  1. `--perf 1500` on `heavySplatsLOD.json` (per-record path):
+     `splat_sort_ms`, `splat_draw_ms`, `lod_switches`, `lod_blending`,
+     `lod_fading`, `lod_refining`, p50/p95 paint.
+  2. Same with `MINDMAP_SPLAT_ATLAS=draw`.
+  3. `scripts/bench_splat_fps.py splat_scene.json` (5 M single-file PLY scene)
+     and `testing/LodDiagnostics/walk_pop_probe.py` (hole/switch counts).
+  4. Add a per-frame time series dump (already partly in `--perf`) with a
+     p95/max column, so "no popping" is a number, not a feeling.
+- Record the results in §10 as the baseline row. Gates below reference it as
+  `BASE`.
+
+Gates:
+- [x] P0.1 baseline table filled in §10 (three runs, GPU idle, dated) — 2026-12-18, 8 M BASE row + 6 M reference rows; orbit analysis row notes the real orbit cost. Artifacts under `%LOCALAPPDATA%\Temp\opencode\p0\`.
+
+Files: none (measurement only). Rollback: n/a.
+
+---
+
+### P1 — Make the global atlas the default bundle path
+
+The measured 2× (Functions.md §7.1a) becomes the shipped behaviour; fading
+blocks stop falling off the atlas.
+
+Design:
+- Config `splat.atlas: "off" | "draw" | "check"` (validated in
+  `config.py` like the other `splat.*` knobs); env `MINDMAP_SPLAT_ATLAS`
+  keeps overriding for experiments. Default `draw` when `splat.lod_bundles`
+  is on, `off` otherwise.
+- **Per-slot fade/blend weights** so blend/fade nodes draw from the atlas:
+  a small `R32F` texture (or SSBO) of slot-range → weight, written per paint
+  for live ranges only (≤256 entries); `VERT_SPLAT_ATTR`/`VERT_SPLAT` reads
+  the weight instead of the `u_fade` uniform for atlas draws. A fading block
+  is then just two ranges with two weights in one sort and one draw.
+- Wire atlas eviction to `_bundle_evict` / `st.used`: a CPU record dropped →
+  its atlas slot released (LRU); re-visible blocks re-place as today.
+- Prune path: `_bundle_prune_gpu` ages atlas-resident records the same way.
+- **Atlas-only for bundle records (BASE finding, P0):** when the atlas draws
+  a bundle, the per-record path must NOT also upload/keep that chunk's
+  `SplatGpu` record (today both paths pay the numpy pack — atlas LOAD worst
+  675 ms vs 288 per-record, 4 GB cache pinned with 38 evictions during
+  orbit). Bundle chunks exist ONLY in the atlas; the per-record path stays
+  for single-file splats.
+- **Incremental live mask (BASE finding, P0):** `live_words` rebuilds a
+  16 M-bit numpy mask + uploads 2 MB every paint the visible-block set
+  changes (which is most orbit frames). Keep the previous word array CPU-side
+  and write only the changed word ranges (or a sub-viewport span).
+- **Honest GPU-side timers:** add `GL_TIME_ELAPSED` query pairs around the
+  atlas sort chain and the draw (EMA into `splat_sort_gpu_ms` /
+  `splat_draw_gpu_ms` perf stats); the current EMAs time submission only and
+  hid where orbit time actually goes.
+- Keep `atlas_*` perf stats; add `atlas_ranges`, `atlas_fade_ranges`.
+- Group ordering: atlas draws for all model groups still run after
+  per-record draws (unchanged limitation, documented).
+
+Files: `app/viewport_splat_atlas.py`, `render/splatatlas_gpu.py`,
+`app/viewport_splat_refine.py` (evict/prune), `app/viewport_splats.py`
+(fade weights plumbing), `render/splatshaders.py` (weight fetch),
+`config.py`, tests `test_splat_atlas_gpu.py` + new fade test.
+
+Acceptance gate:
+- [ ] P1.1 heavy authored view median frame time ≤ P1-era `BASE.atlas` number
+      (≈7.98 ms class) and ≤ 65 % of `BASE.per_record` — **FAILED, held.**
+      Converged draw-mode static (glFinish, authored view): **1682 ms** vs
+      BASE per-record 41.9 ms. See §10 P1 rows for the full autopsy.
+- [x] P1.2 walk probe: 0 hole-frames — 500f spin cap-6 AND full ramp
+      (draw 473f: 0 holes/140 switches vs off 500f: 0/144); fading/blend
+      blocks ride `atlas_live` — verified. Held default makes this protective
+      documentation for P1.5's re-activation.
+- [ ] P1.3 fade screenshots identical — **BLOCKED, not meaningful**: bench
+      screenshots proved non-deterministic across runs (off-vs-off SSIM 0.29)
+      because refinement state differs; the real parity test is the converged
+      A/B added for P1.5 (cmp_converged.py harness, temp p0/).
+- [x] P1.4 pytest green; Functions.md rewritten — done (861 pass; only the
+      pre-existing test_outliner monkeyPaw failure, verified on clean HEAD).
+
+**P1 outcome (2026-12-18): machinery merged, draw-mode default HELD OFF**
+(`auto` → `off`; explicit `splat.atlas="draw"` still works). Delivered and
+kept regardless of the hold: per-slot fade table (uniform name FIXED —
+moderngl exposes arrays as plain `u_fade_ranges`, `name[0]` is a KeyError that
+`_set` silently swallowed → the shader ran with `u_n_ranges>0` over an
+never-uploaded table), layout-version-stamped sort cache (stale order after
+slot moves was rendering recycled texels as full-screen NaN-ish quads), serial
+upload policy + bounded secondary intake (ATLAS_INFLIGHT=8) + pressure
+throttle (80/72 % hyst) + age_out for complete records → draw mode NOW
+converges (124 s, hist byte-identical to per-record) where before it dead-
+locked at 98.5 % pressure; per-record copies eliminated for bundles (cache
+0 MB vs 1.16 GB double-residency); incremental live-mask diffs (14 KB/frame);
+bench `--csv` series + `--converge` phase + splatprof probes + walk-probe gate
+routing. The 40x steady-state draw loss is the fat-vs-attribute program gap —
+which is exactly what P1.5 exists to close.
+
+---
+
+### P1.5 — Atlas attribute pass (prerequisite to re-arm the P1 default)
+
+The held finding: with identical content (hist equal, 3.28 M vs 3.75 M
+instances, uploads byte-verified correct), the single atlas draw costs
+~1650 ms while the per-record path costs ~40 ms — and the per-record path
+WITH ITS FAT PROGRAM forced also costs only ~54 ms. The variable that matters
+is **the shared 16 M-slot texture set under depth-random access** combined
+with full per-corner splat maths; the per-record path's win is the F3 attr
+pre-bake (once per splat, 4 fetches per corner). P1.5 ports that bake to the
+atlas:
+
+- Bake during the global sort's prep dispatch (the machinery in
+  `splatattr.PREP_ATTR_*` already takes slot-space textures) into a
+  capacity-sized attr texture. Size guard: RGBA32F x4 = 64 B/slot → at
+  16 M slots 1 GB is too much → pack to 32 B/slot (P2's cache layout: f16
+  conic/basis, 10+10+10+2 colour) and/or cap the atlas capacity to
+  `2 × lod_budget` splats (already 16 M at 8 M — with 32 B that is 512 MB;
+  measure and tune the ratio as a config knob `splat.atlas_attr_mb`).
+- Draw the atlas groups with VERT_SPLAT_ATTR (same sentinel/fade semantics;
+  the fade table stays).
+- GL_TIME_ELAPSED query pairs (ctypes, like `_probe_barrier`) around the sort
+  chain and around each draw: `splat_sort_gpu_ms` / `splat_draw_gpu_ms` EMAs,
+  replacing the submission-only timers that misled the BASE readings.
+- Gate (re-arms P1.1): converged draw-mode static ≤ 60 % of BASE per-record
+  bench static (i.e. ≤ ~25 ms with glFinish), 0-hole walk probes, then flip
+  `resolve_mode` auto → draw again as its own commit.
+
+---
+
+### P2 — Survivor compaction: sort what you draw, not what is resident
+
+Replace "radix over n + 64 B attr per resident splat" with "project+cull →
+dense survivor cache → order over survivors". Keeps the exact depth order
+(the deliberate choice in `splatsort_passes.py`), changes its input set.
+
+Design:
+- New prep behaviour in the sorter chain: the prep dispatch tests each splat
+  as today; survivors atomically append `(depth_key, slot_index)` (two u32
+  SSBOs) into a dense list — the upstream projector's cache-append step.
+  The attr texture becomes indexed densely (attr row j = survivor j).
+- INIT/GHIST/COLSCAN/SCATTER run over `m` (the survivor count, kept GPU-side
+  in the cmd buffer; group count sized by the conservative `m ≤ n` bound with
+  per-workgroup early-out — no CPU readback on the hot path).
+- The order buffer + indirect cmd now reference survivor indices; the draw
+  fetches attr by survivor row. The CULL_SLOT sentinel tail disappears from
+  the draw entirely.
+- Optional (do it if the spike is clean): shrink the attr texture from 4 ×
+  RGBA32F (64 B) to a packed 32 B layout (port the packing in
+  `projector.ts` `cacheAlphaWGSL` / `raster.ts` `colorWGSL`: 10+10+10+2-bit
+  colour, 8-bit alpha, f16 conic) — halves per-frame attr write bandwidth.
+- Module rule: `splatsort_gpu.py` (421 lines) splits — new
+  `splatsort_compact.py` (or extend `splatsort_passes.py`) for the append
+  pass + new shaders; keep every module ≤500 lines.
+
+Files: `render/splatsort_gpu.py`, `render/splatsort_passes.py`,
+`render/splatattr.py`, `render/splatgpu.py` (attr indexing),
+`app/viewport_splats.py` + `viewport_splat_atlas.py` (call sites), tests
+`test_splat_sort_gpu.py`, `test_splat_attr.py`, `test_splat_cull.py`.
+
+Acceptance gate:
+- [ ] P2.1 authored heavy view `splat_sort_ms` ≤ 70 % of P1 value; close-up
+      views (few survivors, many resident) ≥ 2× faster sort
+- [ ] P2.2 exactness: `test_gpu_sort_is_exact_depth_order` extended to the
+      compact path; 0 order violations across 3 views × fresh sorts
+- [ ] P2.3 determinism: `probe_determinism.py` |render − prev| = 0.0;
+      `probe_lag.py` 0.000
+- [ ] P2.4 screenshot diff vs P1 = 0 (or documented AA-level) on
+      `heavySplatsLOD.json` + `splat_scene.json`
+- [ ] P2.5 CPU-sort fallback path (pre-4.3 drivers) untouched and green
+
+Risks: the append makes placement unstable for equal keys across frames —
+same non-issue as upstream (equal-depth splats are interchangeable; keys are
+full float depth, so true ties only). The bucket-flicker this repo fixed once
+must stay fixed — pinned by P2.2. Rollback: config flag keeps the old full-n
+radix dispatch order.
+
+---
+
+### P3 — Occlusion cull + colour-refresh gating
+
+Both scale the per-frame cost of the slim/attr path down; ported from
+`reduce.ts`, `projector.ts` occlusion tests, and the engine's
+`colorUpdateAngle` knob (`viewer.ts` L705, `quality.ts` L76-82, L276-286).
+
+Design:
+- After the splat pass, reduce this frame's depth into an 8 px grid (`R32F`,
+  farthest depth per block), then a 32 px grid over that (two small compute
+  dispatches; `reduceL1WGSL`/`reduceL2WGSL` ported to GLSL). The next
+  frame's prep rejects a splat whose projected centre is behind the coarse
+  grid cell's max depth (conservative; radius margin like the frustum cull
+  already applies). Enable conditions ported exactly from upstream: only
+  when the previous frame drew to the same target size, no resident-set
+  REMOVALS since (removed occluders could reveal hidden geometry — track
+  this like their `nodesRemoved`), same projection type; `auto` mode
+  suspends the cull (frame counter, faster decrement while moving) whenever
+  the last measured cull rate was <8 % — rate known via the same async
+  readback path as kept counts.
+- Colour gating: split the attr bake into **geometry** (clip/conic/basis —
+  every moving frame) and **colour** (SH evaluation + fog). Colour reruns
+  only when the view direction turned past `splat.color_update_angle`
+  (default 0.2°, config knob, upstream's value) or `min_px`/lighting changed.
+  Implementation: colour in its own attr slice (texel 4), geometry in 1–3;
+  prep writes geometry always, colour when the gate trips.
+- Interaction with P1: the occlusion grid applies to the atlas prep too
+  (same dispatch).
+
+Files: new `render/splatoccl.py` (reduce shaders + buffers),
+`render/splatsort_gpu.py` / `splatattr.py` (prep test + colour slice),
+`app/viewport_splats.py` (post-pass hook-up), `config.py`
+(`splat.color_update_angle`, `splat.occlusion: off|l1|l2|auto`), tests:
+numpy oracle of the occlusion test (twin of `visible_mask`).
+
+Acceptance gate:
+- [ ] P3.1 church-nave walk view: frame time ≤ 75 % of P2 (record the view
+      coordinates in §10 so it is reproducible)
+- [ ] P3.2 static frames: attr colour slice not rewritten
+      (`GL_TIME_ELAPSED` probe on prep, logged)
+- [ ] P3.3 no occlusion-edge artifacts: `diff_spin.py` vs P2 under 0.001;
+      large-scene-from-outside view must not LOSE fps (auto-suspend exercised)
+- [ ] P3.4 auto mode visibly suspends in stats when not paying
+      (new perf stat `occl_culled_pct`)
+
+Risks: stale-depth false culls when a block unloads behind an occluder —
+upstream's `nodesRemoved` invalidation rule is mandatory, not optional.
+Rollback: `splat.occlusion: off` + colour gate 0° = current behaviour.
+
+---
+
+### P4 — GPU repack: end the CPU pack spike
+
+Port the load-time repack idea of `splat-source-direct.ts` /
+`shaders/packed-source.ts` to the upload path, so streaming and LOD churn
+never run numpy packers inside paint.
+
+Design:
+- Workers return the raw decoded arrays (they already do). Paint stages the
+  raw float bytes into a staging buffer (pure `buffer.write`, no conversion)
+  and a compute pass converts + scatters them into the atlas textures
+  (core/shape/SH) in the exact `splatpack.py` layout — `pack_*` becomes the
+  CPU oracle (tests + HTML export keep using it).
+- Slice semantics preserved: the compute pass gets a texel-row range
+  (`first`, `count`) so the per-frame byte/time budget still applies;
+  `progress()` reads the cursor as today.
+- f16 storage: shape/SH are RGBA16F — GLSL 430 `packHalf2x16`; verify
+  bit-identical rounding against the numpy oracle, or allow a documented
+  ±1 ulp (decided at the P4.2 checkbox).
+- After the repack, free the staging buffer; the CPU payload stays for the
+  LRU cache as today.
+
+Files: `render/splatatlas_gpu.py` (upload → compute), new
+`render/splatpack_gpu.py` (repack shaders), `render/splatpack.py` (oracle
+doc), `app/viewport_splat_upload.py`, tests: `test_splat_atlas_gpu.py`
+round-trip extended to GPU-vs-numpy pack equality.
+
+Acceptance gate:
+- [ ] P4.1 churn run (`sweep_cap.py` level oscillation): max frame time over
+      the whole run ≤ P2's worst frame (this is the "no popping" headline)
+- [ ] P4.2 atlas contents byte-identical (or documented ulp) vs CPU packers;
+      `check` mode still 0 `atlas_bad`
+- [ ] P4.3 5 M PLY first load: p95 paint time ≤ P2; peak RSS drops (the old
+      ~1 GB `pack_sh` temporaries gone) — log both
+- [ ] P4.4 `--screenshot` readiness gate (`splat_uploads_done`) unaffected
+
+Risks: RGBA16F rounding differences; write coherence (staging SSBO →
+imageStore → texelFetch needs the existing barrier discipline). Rollback:
+keep the CPU packing path one release behind an env switch.
+
+---
+
+### P5 — LOD selection hysteresis (behind penalty, turn gate, cool-down)
+
+Port `lodBehindPenalty = 5` + `lodUpdateAngle = 90` semantics (`quality.ts`
+L72-78, `viewer.ts` L706-707) and add an eviction cool-down.
+
+Design:
+- `sog_lod_rings.level_need` takes an effective distance per block: blocks
+  whose centre is behind the view cone count at `dist ×
+  splat.lod_behind_penalty` for **selection only** — culling stays on the
+  padded boxes (the edge-pop fix must not move).
+- Ramp re-fit triggers: refit `q` when the eye has turned >
+  `splat.lod_update_angle` (default 60°), moved > 25 % of the current ring
+  width, or the visible set changed. Keep the existing 0.15-q hysteresis as
+  the fine gate; camera-idle already holds.
+- Cool-down: a record evicted from CPU/GPU may not be re-requested for
+  `splat.lod_cooldown_frames` (default 30) unless it becomes the *drawn*
+  level again — stops boundary blocks ping-ponging decode+upload.
+- All knobs via config, defaults chosen from the P5 measurements.
+
+Files: `assets/sog_lod_rings.py`, `app/viewport_splat_refine.py`,
+`app/viewport_splat_bundle.py`, `config.py`, tests: `test_sog_lod*.py`
+extensions (behind penalty, refit triggers, cool-down).
+
+Acceptance gate:
+- [ ] P5.1 1500-frame orbit: `lod_switches` ≤ 50 % of P2's count;
+      `lod_inflight` and decode bytes/s measurably down
+- [ ] P5.2 no new visual pops: `diff.py`/`diff_spin.py` vs P2 ≤ 0.001;
+      foreground blocks still pin (near-pin gate unchanged)
+- [ ] P5.3 scene-open: `refining N/M` converges faster (record seconds)
+
+Risks: behind-penalty delays detail when whipping around — the turn-angle
+refit bounds it, and "camera stopped" must always trigger a final refit so
+the settled frame is fully correct (upstream's own rule). Rollback: penalty
+1 + angle 0 = current behaviour exactly.
+
+---
+
+### P6 — Experimental stochastic + TAA performance mode (opt-in)
+
+The upstream headline trick, ported as an **additional** renderer, never the
+default: no blend sort, opaque depth-tested quads with probability-alpha
+coverage, temporal accumulation. Config `splat.stochastic: false`, env
+`MINDMAP_SPLAT_STOCH=1` for experiments; a View ▸ menu entry marked
+"experimental".
+
+Design (follows `stochastic-splat-renderer.ts` frame flow, mapped to GL):
+- Reuse: atlas source (P1), projector cache (P2), occlusion (P3), raw-array
+  repack (P4), hysteresis (P5). Replace: the radix chain → 256-bucket order
+  over survivors only (`order.ts` port: workgroup-local histogram + one
+  global atomic claim per bucket, append order within a bucket keeps chunk
+  locality); the blend draw → indirect instanced draw of a multi-quad mesh
+  (QUADS_PER_INSTANCE 128 upstream; pick by probe) into **its own
+  colour+depth target**; fragment keeps itself with probability α
+  (per-pixel coverage first; `interleaved`/`jitter` strata variants stay
+  unported until noise demands them); compose = accumulate history, then
+  blend over the scene exactly where the splat pass sits today (after
+  opaques, before the gizmo, writing the SAO coverage channel as today).
+- TAA (`taa.ts` structure, simplified first cut): RGBA16F history
+  (accum rgb, count, depth); rest cap `splat.stochastic_samples` (default
+  64), moving cap ~8 with the halving rule; neighbourhood (variance) clamp
+  against ghosting; reprojection through the previous view matrices.
+- Correctness interactions — each is a checkbox:
+  - picking / selection outlines read the *settled* state or the depth
+    target, never a mid-noise frame;
+  - `--screenshot` and HTML export force N accumulation frames at the rest
+    cap before capture (mirrors "history reached cap");
+  - gizmo / post-fx composite after the stochastic pass unchanged;
+  - history resets on camera cuts/teleports (no smear).
+- VRAM: per-pixel targets ≈40 B/px + cache ≈24 B/splat (upstream's memory
+  model); gate the mode like their `cacheFits` check.
+
+Files: new `render/splatstoch.py` (pass orchestration) +
+`render/splatstoch_shaders.py` (500-line rule), `app/viewport_splats.py`
+(mode switch), post-fx/composite stage, config + tests (unit: bucket-order
+oracle vs numpy; GPU: convergence vs settled sorted screenshot via
+`scripts/compare_ssim.py`).
+
+Acceptance gate:
+- [ ] P6.1 heavy authored view, mode ON: ≥ 25 % faster than P5 at the same
+      `splat.lod_budget`; orbit p50 recorded
+- [ ] P6.2 still camera converges to SSIM ≥ 0.98 vs the sorted path in
+      ≤ 0.5 s (compare_ssim.py, logged)
+- [ ] P6.3 moving camera: no flicker worse than the documented baseline
+      (screen recording + human check — mark who checked)
+- [ ] P6.4 screenshots / picks / export behave correctly under the mode
+      (settle logic exercised in tests)
+- [ ] P6.5 default OFF — zero impact on the shipped path
+
+Risks: broadest blast radius (image quality is subjective; the sorted path
+stays the reference). If P1–P5 already meet the goals, P6 can be descoped
+entirely — decide at its start using the P5 numbers. Rollback: off by
+default, always.
+
+---
+
+## 6. Order-of-work rationale (why this sequence)
+
+P1 makes one-draw-per-scene the truth; P2 makes the sort cost follow the
+screen, not the scene; P4 makes P1/P2's streaming churn cheap; P3 pays off
+once frames are already short (it optimises walk mode); P5 reduces how often
+P1/P4 work at all; P6 is the optional ceiling that needs all of the above as
+primitives. No phase depends on a later one. **Post-P1 revision: P1.5 (atlas
+attribute pass + real GPU timers) now gates the RE-ARMING of P1's default and
+supplies the dense-cache layout P2 wants; P1.5 and P2 are one coherent slice
+of the upstream projector design and may be landed together.**
+
+## 7. Config / UI surface (cumulative)
+
+New keys (all validated in `config.py`, documented in Functions.md §7.1a +
+the config section): `splat.atlas`, `splat.occlusion`,
+`splat.color_update_angle`, `splat.lod_behind_penalty`,
+`splat.lod_update_angle`, `splat.lod_cooldown_frames`, `splat.stochastic`,
+`splat.stochastic_samples`. Env overrides: `MINDMAP_SPLAT_ATLAS`,
+`MINDMAP_SPLAT_STOCH`. View-menu additions only in P6 (experimental flag).
+
+## 8. Verification checklist — run for EVERY phase (house rules)
+
+1. `nvidia-smi` GPU idle (<5 %) before any timing claim; log util.
+2. `.\Scripts\python.exe -m pytest tests -q` — architecture test (500-line
+   rule) included; no new skips.
+3. `probe_determinism.py` → 0.0; `probe_lag.py` → 0.000 (phases touching
+   sort/attr); `testing/LodDiagnostics/diff.py` / `diff_spin.py` on the LOD
+   scene vs the last accepted phase.
+4. `--perf 1500` + `scripts/bench_splat_fps.py` recorded into §10
+   (static / orbit / walk).
+5. `walk_pop_probe.py`: 0 hole-frames; `sweep_cap.py` for churn caps (P4+).
+6. `Functions.md` updated in the same change (AGENTS.md STRICT rule):
+   affected §7.1/§7.1a bullets, config table; quirks/gaps moved to §13 as
+   needed. Retire the "atlas is experimental / OFF by default" wording when
+   P1 lands.
+7. `.\.venv\Scripts\graphify.exe update .`
+8. Update this file: gate checkboxes with date + number, §10 log row.
+
+## 9. Fallback rules
+
+- Every phase ships behind a flag (config or env) whose default keeps the
+  previous phase's behaviour until its acceptance gate passes; flipping the
+  default IS part of the phase but must be a separate final commit, so
+  `git revert` restores the old path in one commit.
+- If a gate fails after a phase is merged: flip its default off first
+  (restores the contract), then decide fix-forward vs revert.
+- Never revert P1's fade-weight plumbing together with P2 in one working
+  session — P2 builds on the atlas being the draw path.
+- The per-record path stays alive through all phases; deleting it is a
+  separate decision recorded here, not implied.
+
+## 10. Status log
+
+| Date | Phase | Event | Measured (RTX 2060, util %, build) | Notes |
+|---|---|---|---|---|
+| 2026-12-18 | — | Plan written from supersplat-viewer study (`1f3e986`, main) | — | baseline runs pending in P0 |
+| 2026-12-18 | P0 | Bench extended: `--csv` per-frame series (phase/frame/ms + splat & LOD counters) in `scripts/bench_splat_fps.py`; smoke-verified | — | P0.4 tooling done |
+| 2026-12-18 | P0 | **Budget raise (user decision):** `config/mindmap.json` `splat.lod_budget` 6 M→**8 M**, `splat.lod_cpu_cache_gb` 2→**3**; `gpu_cache_gb` stays 4 (6144 MiB card). Rationale: at 6 M the authored view already selected 7.7 M splats with `lod_ramp_q=11` pinned (131/147 blocks at L6) — BASE must reflect the image the redesign must SUSTAIN, not the old compromise. Code defaults in `config.py` untouched. | util 1 % before runs; driver 617.14 | BASE is re-measured at 8 M |
+| 2026-12-18 | P0 | 6 M REFERENCE rows (pre-raise, superseded by 8 M BASE): `--perf 1500` per-record `frame_ms_avg=15.60`, sort 0.03 / draw 5.79 ms EMA, 146 drawn, selected 7.70 M, switches_total 16; `MINDMAP_SPLAT_ATLAS=draw` `frame_ms_avg=10.12` (−35 %), atlas 7.75 M/12.0 M slots, 28 sorts, sort_n 7.75 M | util ~1 % | logs: `%TEMP%\opencode\p0\perf_perrecord.log`, `perf_atlas.log` |
+| 2026-12-18 | P0 | 6 M REFERENCE bench (windowless, glFinish/paint, 220f warm60): LOAD 58.9 s p50 4.56 worst **304.8 ms**; static p50 **37.53** p95 39.80 max 43.34 (26.6 fps, sort 0.03 draw 5.78, 247 nodes); orbit p50 **168.85** p95 214.29 max 353.67 (**5.9 fps**, sort EMA 35.8 draw 8.6, 277 nodes); 699 uploads / 0 evictions / 3843 MB at the 4 GB cap. Orbit-vs-static gap = the per-record re-sort storm P1/P2 target. | util ~1 % | `base_heavy_perrecord.csv` (6932 rows), `bench_heavy_perrecord.log` |
+| 2026-12-18 | P0 | 8 M BASE matrix complete (script `p0\matrix8m.ps1`). `--perf`: per-record 20.61 / atlas 15.59 ms avg. Bench: per-record static 41.9/43.1/45.5 orbit 186.8/263.6/314.6; atlas static 41.1/43.7/47.4 orbit 167.9/355.4/666.6, LOAD worst 675, 38 evictions. Piazzo static 19.7 orbit 31.8. Walk probes 0/0 both. **CAVEAT found later (P1 rows): every `--perf` and mirror-era bench number is CPU-submission-leaning (no per-paint glFinish at the right granularity, mirror mode never really drew); the mirror-era "atlas −24 %" was largely an illusion — see P1 diagnosis rows.** | util 1-2 %, driver 617.14 | `p0\*.log`, `p0\*.csv` |
+| 2026-12-18 | P1 | Draw-mode machinery landed (fade table, atlas-only residency, live-mask diff, warm/prefetch routing, age_out, probes; 43 tests incl. new `test_splat_atlas_mode.py`; conftest pins tests off). Gate runs exposed three stacked failure modes, ALL FIXED: (a) `u_fade_ranges[0]` uniform KeyError swallowed → table never uploaded with n>0; (b) sort cache keyed on membership only → stale order after slot moves (NaN-fill, instanceCount 3.3 M of recycled texels); (c) capacity deadlock: partials round-robin + full-record squatting → pressure 98.5 %, never converged → coarse quads → 2 s frames. Post-fix: converges 124 s, hist byte-equal to per-record, 0 holes, 0 MB duplicate cache. | util <2 % | |
+| 2026-12-18 | P1 | **HOLD per §9**: steady-state STILL frame, glFinish, converged, authored view: **atlas draw 1682 ms vs per-record 38.7 ms** (and per-record-with-fat-program forced 54 ms; uploads byte-verified at mid-slice splats; instance counts comparable 3.28 M vs 3.75 M; quad-radius sampling legit 5-95 px). Diagnosis points at fat-program x shared-texture random access; the per-record path's structural win is the F3 attribute pre-bake, which the atlas lacks. `resolve_mode("auto")` → `off` (one-line flip back in P1.5). Repro harness kept: `p0\cmp_converged.py`, env probes `MINDMAP_SPLAT_PROFILE/RAD/ICCAP/NOATLASDRAW/NOFADE/FAT`. | RTX 2060 | P1.5 spec added to §5; P2 gains a hard prerequisite link |
+|  |  |  |  |  |
+|  |  |  |  |  |
+
+Reference figures carried from Functions.md (pre-ramp, context only, NOT
+gates): per-block 15.3 ms @ 6 M budget authored view; atlas 7.98 ms same
+view, 150 blocks, 6.0 M slots sorted; slim orbit ≈ 22 ms sort + 17 ms draw
+on the 5 M PLY scene (1280×760 harness).

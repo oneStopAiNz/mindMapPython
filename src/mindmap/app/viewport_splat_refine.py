@@ -43,6 +43,7 @@ import time
 import numpy as np
 
 from mindmap.assets.culler import aabb_visible, frustum_planes
+from mindmap.app.viewport_splat_atlas import ATLAS_STALL_FRAMES
 from mindmap.app.viewport_splat_bundle import FADE_SECONDS
 from mindmap.assets.sog_lod_rings import boundary_radii, fit_ramp_q, level_need
 from mindmap.assets.sog_lod_select import box_distance, project_area
@@ -127,6 +128,8 @@ def view_forward(view):
 
 
 def _ready(gpu, sha) -> bool:
+    """Per-record residency (the classic path); atlas draw mode answers this
+    through ``SplatAtlasMixin.chunk_ready`` instead."""
     e = gpu.entries.get(sha)
     return e is not None and e["rec"] is not None and bool(getattr(e["rec"], "ready", False))
 
@@ -189,25 +192,41 @@ class SplatRefineMixin:
             self._bundle_prune_gpu(st, frame)
 
     def _bundle_prune_gpu(self, st, frame=None):
-        """Release bundle records the paint no longer reaches. ``_bundle_draw_nodes``
-        only iterates VISIBLE blocks (drawn + blend + prefetch), so a block that
-        scrolled off-screen or changed level while its coarse/fine record was
-        still streaming leaves that record resident-but-never-again-``upload()``-ed:
-        it sits at a partial progress forever. ``splat_uploads_done()`` (and so the
-        ``--screenshot`` readiness gate) is cache-wide, so those stranded records
-        keep it False for the whole scene. Freeing them is safe — the CPU payload
-        is untouched and a re-visible block re-touches and resumes from zero.
+        """Release bundle records the paint no longer reaches.
+
+        Atlas draw mode (P1): bundle chunks have no per-record copies, so the
+        equivalent prune is the atlas's own stall gate — records (partial OR
+        complete) not placed for ``ATLAS_STALL_FRAMES`` paints lose their
+        slots; this is the atlas's only LRU teeth, so dead fine-level records
+        abandoned by a switch actually return their capacity.
+
+        Otherwise: ``_bundle_draw_nodes`` only iterates VISIBLE blocks (drawn +
+        blend + prefetch), so a block that scrolled off-screen or changed level
+        while its coarse/fine record was still streaming leaves that record
+        resident-but-never-again-``upload()``-ed: it sits at a partial progress
+        forever. ``splat_uploads_done()`` (and so the ``--screenshot`` readiness
+        gate) is cache-wide, so those stranded records keep it False for the
+        whole scene. Freeing them is safe — the CPU payload is untouched and a
+        re-visible block re-touches and resumes from zero.
 
         Only NOT-ready records outside the live set are dropped, and only once
         the entry has gone STALE (no ``touch`` for PRUNE_STALL_FRAMES paints).
-        A block whose box flickers at the frustum edge used to get its in-progress
-        upload released every out-frame, so re-entry restarted it from 0 % — the
-        block drew nothing while not-ready (a hole) and "popped" back on
-        completion. Fresh partial uploads now ride out the flicker and RESUME;
-        long-dead stranded records still age out, so the gate still clears.
-        Returns the number released (surfaced as a perf stat)."""
+        A block whose box flickers at the frustum edge used to get its
+        in-progress upload released every out-frame, so re-entry restarted it
+        from 0 % — the block drew nothing while not-ready (a hole in the middle
+        of the view) and "popped" back on completion. Fresh partial uploads now
+        ride out the flicker and RESUME; long-dead stranded records still age
+        out, so the gate still clears. Returns the number released (surfaced as
+        a perf stat)."""
         if frame is None:
             frame = getattr(self, "_frame_no", 0)
+        if self._atlas_mode() == "draw":
+            atlas = getattr(self, "_atlas", None)
+            dropped = atlas.age_out(frame, ATLAS_STALL_FRAMES) if atlas else 0
+            if dropped:
+                self.asset_stats["lod_gpu_pruned"] = \
+                    self.asset_stats.get("lod_gpu_pruned", 0) + dropped
+            return dropped
         live = set()
         seen = range(st.blocks.n) if st.visible is None else np.flatnonzero(st.visible)
         for b in seen:
@@ -278,7 +297,7 @@ class SplatRefineMixin:
             key = (b, want)
             st.used[key] = frame
             if key in st.chunks:
-                if _ready(self._splat_gpu, st.chunks[key]["sha"]):
+                if self.chunk_ready(st.chunks[key]["sha"]):
                     st.drawn[b] = want
                 else:
                     st.prefetch[b] = want
@@ -289,7 +308,7 @@ class SplatRefineMixin:
             bkey = (b, int(blend_hi[b]))       # the coarser cross-fade partner
             st.used[bkey] = frame
             if bkey in st.chunks:
-                if _ready(self._splat_gpu, st.chunks[bkey]["sha"]):
+                if self.chunk_ready(st.chunks[bkey]["sha"]):
                     st.blend[b] = (int(blend_hi[b]), float(blend_s[b]))
                 else:
                     st.blend_prefetch[b] = int(blend_hi[b])
@@ -311,6 +330,11 @@ class SplatRefineMixin:
         todo.sort(key=rank)
         blend_todo.sort(key=rank)
         queue = [(b, int(levels[b])) for b in todo]
+        if getattr(self, "_atlas_tight", False):
+            # atlas intake is throttled (viewport_splat_atlas): requesting blend
+            # partners the mirror will refuse anyway would starve the blocks
+            # ahead that still need their primary refinement decode
+            blend_todo = []
         queue += [(b, int(blend_hi[b])) for b in blend_todo]
         for b, lv in queue[:REFINE_SUBMIT]:
             if len(st.futures) >= REFINE_INFLIGHT:
@@ -329,7 +353,7 @@ class SplatRefineMixin:
         for b in np.flatnonzero(st.drawn != before):
             b, old = int(b), int(before[b])
             if old >= 0 and (b, old) in st.chunks and \
-                    _ready(self._splat_gpu, st.chunks[(b, old)]["sha"]):
+                    self.chunk_ready(st.chunks[(b, old)]["sha"]):
                 st.fade[b] = (old, now)
         for b, (lv, t0) in list(st.fade.items()):
             if now - t0 >= FADE_SECONDS:

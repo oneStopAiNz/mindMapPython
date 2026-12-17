@@ -389,6 +389,11 @@ class SplatBundleMixin:
         node["_model"] = model
         node["_prefetch"] = prefetch
         node["_bundle"] = True
+        # atlas priority class (app/viewport_splat_atlas.py): the block's drawn
+        # record ("draw") always uploads; partners and prefetched upgrades
+        # ("fo"/"fb"/"pf"/"bpf") are SECONDARY — the atlas sheds their intake
+        # first when VRAM pressure rises so the drawn set can't be thrashed.
+        node["_role"] = key[2] if len(key) > 2 else "draw"
         p = getattr(st, "prio", None)
         node["_lod_prio"] = float(p[key[1]]) if p is not None else 0.0
         node["cullable"] = bool(parent.get("cullable", True))

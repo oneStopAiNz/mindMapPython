@@ -71,12 +71,13 @@ def run(args):
                 miss_cpu += 1
                 holes += 1
                 continue
-            e = vp._splat_gpu.entries.get(p["sha"])
-            if e is None or not e["resident"]:
-                not_res += 1
-                holes += 1
-            elif e["rec"] is None or not e["rec"].ready:
-                uploading += 1
+            # P1: one residency gate for both paths (atlas draw mode has no
+            # per-record entries; the viewport routes chunk_ready itself)
+            if not vp.chunk_ready(p["sha"]):
+                if vp._splat_gpu.entries.get(p["sha"]) is None:
+                    not_res += 1
+                else:
+                    uploading += 1
                 holes += 1
         sw = 0
         if S["prev_drawn"] is not None:
@@ -90,6 +91,8 @@ def run(args):
                 "switches": sw, "splat_drawn": a.get("splat_drawn"),
                 "refining": a.get("lod_refining"),
                 "fading": a.get("lod_fading"),
+                "atlas_fade": a.get("atlas_fade_ranges"),
+                "atlas_live": a.get("atlas_live"),
                 "ambiguous": a.get("lod_order_ambiguous"),
                 "pruned": a.get("lod_gpu_pruned", 0),
                 "cache": vp._splat_gpu.stats()}

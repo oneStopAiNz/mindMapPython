@@ -9,7 +9,7 @@ texture readback.
 
 Usage
     .venv\\Scripts\\python scripts\\bench_splat_fps.py [scene.json]
-        [--frames 150] [--no-orbit]
+        [--frames 150] [--no-orbit] [--csv series.csv]
 
 Reports, for the scene as saved:
     load      paints from open_scene() to "every payload decoded + uploaded",
@@ -17,6 +17,10 @@ Reports, for the scene as saved:
     static /  p50 / p95 / max frame ms and the implied fps while the camera is
     orbit     still / orbiting continuously (which re-sorts every splat)
 plus the viewport's own splat accounting (sort ms, draw ms, nodes drawn).
+
+--csv writes the per-frame time series (phase, frame, ms, plus the viewport's
+splat/LOD counters of that paint) so "no popping" is a number, not a feeling
+(plan redesignSplatRender.md P0.4).
 
 Needs a GL-capable session; it deliberately does not use QT_QPA_PLATFORM=offscreen
 (that platform has no QOpenGLWidget support).
@@ -42,14 +46,30 @@ def pct(values, q):
 
 
 def splats_settled(vp) -> bool:
-    """Every splat node decoded, its GPU record uploaded, and the cache holds it."""
+    """Every splat node decoded, its GPU record uploaded, and the cache holds it.
+
+    P1 note: in atlas draw mode bundle chunks have NO per-record entries (the
+    atlas is their only copy), so the entry-list check would never settle —
+    ``splat_uploads_done()`` is the real gate: per-record cache AND
+    ``atlas_settled()``."""
     nodes = [n for n in vp.asset_nodes if n.get("kind") == "splat"]
     if not nodes or any(n["state"] != "ready" for n in nodes):
         return False
-    entries = list(vp._splat_gpu.entries.values())
-    return bool(entries) and all(
-        e["rec"] is not None and getattr(e["rec"], "ready", True)
-        for e in entries)
+    return vp.splat_uploads_done()
+
+
+def lod_converged(vp) -> bool:
+    """Refinement quiescent: no bundle is decoding, prefetching or switching
+    (the honest precondition for a steady-state frame-time claim — the load
+    gate alone can pass while Stage B still churns)."""
+    a = vp.asset_stats
+    if not a.get("lod_selected_splats"):
+        return False
+    for st in vp._splat_bundles.values():
+        if not st.complete() or st.futures:
+            return False
+    return (a.get("lod_refining", 0) == 0 and a.get("lod_inflight", 0) == 0
+            and a.get("lod_prefetch", 0) == 0 and a.get("lod_switches", 0) == 0)
 
 
 def main(argv=None) -> int:
@@ -62,6 +82,12 @@ def main(argv=None) -> int:
     ap.add_argument("--shot", metavar="PNG", help="save the last frame")
     ap.add_argument("--no-orbit", action="store_true",
                     help="skip the still-camera measurement")
+    ap.add_argument("--csv", metavar="PATH",
+                    help="write the per-frame time series (phase, frame, ms, "
+                         "splat/LOD counters) to this CSV")
+    ap.add_argument("--converge", type=float, default=240.0,
+                    help="max seconds to wait for LOD refinement to quiesce "
+                         "before the conv-static phase")
     args = ap.parse_args(argv)
 
     fmt = QSurfaceFormat()
@@ -82,8 +108,21 @@ def main(argv=None) -> int:
     print(f"[fps] GL {ctx.info['GL_VERSION']} | {ctx.info['GL_RENDERER']}")
 
     costs = []
+    snaps = []                                   # asset_stats slice per frame
     orbit = [False]
     orig_paint = vp.paintGL
+    # per-frame counters for --csv: the pop-relevant state of each paint
+    SERIES_KEYS = ("splat_drawn", "splat_sort_ms", "splat_draw_ms",
+                   "splat_min_px", "lod_selected_splats", "lod_switches",
+                   "lod_fading", "lod_blending", "lod_refining",
+                   "lod_inflight", "lod_prefetch", "lod_placed",
+                   "atlas_sort_ms", "atlas_draw_ms", "atlas_mirror_ms",
+                   "atlas_refine_ms", "atlas_pressure", "atlas_tight",
+                   "atlas_skipped", "atlas_full", "atlas_ranges",
+                   "atlas_sort_n", "prof_poll_ms", "prof_mirror_ms",
+                   "prof_atlasdraw_ms", "atlas_ic", "atlas_mask_pop",
+                   "atlas_ranges_sum", "perrec_ic", "atlas_inflight",
+                   "perrec_rpx16", "atlas_rpx_near", "atlas_rpx_far")
 
     def hook():
         if orbit[0]:
@@ -92,6 +131,8 @@ def main(argv=None) -> int:
         orig_paint()
         ctx.finish()
         costs.append((time.perf_counter() - t0) * 1000.0)
+        st = vp.asset_stats
+        snaps.append({k: st.get(k) for k in SERIES_KEYS})
 
     vp.paintGL = hook
 
@@ -100,11 +141,15 @@ def main(argv=None) -> int:
     home_pos = np.array(vp.camera.position(), "f8")
     home_tgt = np.array(vp.camera.target, "f8")
     load_costs = []
+    load_snaps = []
+    series = []          # (phase, frame, ms, counters) rows for --csv
     while time.perf_counter() - t_open < 600:
         costs.clear()
+        snaps.clear()
         vp.grab()
         app.processEvents()
         load_costs.extend(costs)
+        load_snaps.extend(snaps)
         if splats_settled(vp):
             break
     print(f"[fps] {len(load_costs)} paints, {time.perf_counter() - t_open:.1f}s "
@@ -112,9 +157,12 @@ def main(argv=None) -> int:
     if load_costs:
         print(f"[fps] LOAD   p50={pct(load_costs, .5):6.2f}ms "
               f"p95={pct(load_costs, .95):6.2f}ms worst={max(load_costs):7.1f}ms")
+        series.extend(("load", i, ms, snap)
+                      for i, (ms, snap) in enumerate(zip(load_costs, load_snaps)))
 
     def measure(label, moving):
         costs.clear()
+        snaps.clear()
         orbit[0] = moving
         got = 0
         deadline = time.perf_counter() + 600
@@ -123,6 +171,8 @@ def main(argv=None) -> int:
             app.processEvents()
             got = len(costs)
         d = costs[args.warm:]
+        series.extend((label, i, ms, snaps[i] if i < len(snaps) else {})
+                      for i, ms in enumerate(costs))
         if not d:
             print(f"[fps] {label:<8} no frames")
             return
@@ -136,9 +186,32 @@ def main(argv=None) -> int:
     if not args.no_orbit:
         measure("static", False)
     measure("orbit", True)
+    # honest steady state: pump refinement to quiescence, then re-measure a
+    # still frame with EVERY drawn record resident (perrec_ic / atlas_ic show
+    # what the frame actually pushed to the GPU)
+    vp.camera.set_state(list(home_pos), list(home_tgt))   # authored view again
+    t_c = time.perf_counter()
+    while time.perf_counter() - t_c < args.converge:
+        vp.camera.azimuth += 0.0004          # tiny nudge keeps paints coming
+        vp.grab()
+        app.processEvents()
+        if lod_converged(vp):
+            break
+    print(f"[fps] converge {time.perf_counter() - t_c:.1f}s "
+          f"quiescent={lod_converged(vp)}")
+    measure("conv-static", False)
     st = vp._splat_gpu.stats()
     print(f"[fps] splat GPU cache: {st['uploads']} uploads, "
           f"{st['evictions']} evictions, {st['resident_bytes'] / 1e6:.0f} MB")
+    if args.csv:
+        import csv as _csv
+        with open(args.csv, "w", newline="", encoding="utf-8") as fh:
+            w = _csv.writer(fh)
+            w.writerow(["phase", "frame", "warm", "ms", *SERIES_KEYS])
+            for label, i, ms, snap in series:
+                w.writerow([label, i, int(i < args.warm), round(ms, 3),
+                            *[snap.get(k) for k in SERIES_KEYS]])
+        print(f"[fps] series -> {args.csv} ({len(series)} rows)")
     if args.shot:
         orbit[0] = False
         vp.camera.set_state(list(home_pos), list(home_tgt))   # the saved pose

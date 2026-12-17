@@ -9,6 +9,8 @@ t = (slot + s) * k + j, stored at x = t % w, y = t // w of that stream's texture
 
 from __future__ import annotations
 
+import os as _os
+
 import numpy as np
 
 import moderngl
@@ -19,6 +21,7 @@ from mindmap.render.splatgpu import _depth_mask, _set
 from mindmap.render.splatpack import (TEX_SHAPE, pack_core, pack_sh, pack_shape,
                                       sh_stride, tile_width)
 from mindmap.render.splatsort import draw_command
+from mindmap.render.splatshaders import FADE_MAX
 
 __all__ = ["SplatAtlasGpu", "AtlasDraw", "texel_runs", "bytes_per_splat",
            "live_words"]
@@ -26,11 +29,33 @@ __all__ = ["SplatAtlasGpu", "AtlasDraw", "texel_runs", "bytes_per_splat",
 
 def live_words(ranges, capacity: int) -> np.ndarray:
     """u32 words, bit i set when slot i lies in one of (start, length) ranges:
-    the live mask the global sort reads (GpuSplatSorter.sort_into(live=...))."""
-    bits = np.zeros(-(-int(capacity) // 32) * 32, bool)
+    the live mask the global sort reads (GpuSplatSorter.sort_into(live=...)).
+    Built word-wise (range boundaries + two slice fills), never a bool array
+    per slot: a 16 M-slot rebuild must not allocate 16 MB per paint."""
+    cap = max(0, int(capacity))
+    nw = -(-cap // 32)
+    out = np.zeros(nw, "<u4")
+    if not nw:
+        return out
     for start, length in ranges:
-        bits[int(start):int(start) + int(length)] = True
-    return np.packbits(bits, bitorder="little").view("<u4").copy()
+        s, e = max(0, int(start)), min(cap, int(start) + int(length))
+        if s >= e:
+            continue
+        ws, we = s // 32, -(-e // 32)
+        if we - ws == 1:                                   # one word, partial bits
+            out[ws] |= np.uint32((((1 << (e - s)) - 1) << (s - ws * 32)) & 0xFFFFFFFF)
+            continue
+        lo = s - ws * 32
+        if lo:                                             # left boundary word
+            out[ws] |= np.uint32((0xFFFFFFFF << lo) & 0xFFFFFFFF)
+            ws += 1
+        hi = e - (we - 1) * 32                             # bits in the right word
+        top = we if hi == 32 else we - 1                   # right word: full or partial
+        if top > ws:                                       # full interior words
+            out[ws:top] = np.uint32(0xFFFFFFFF)
+        if hi < 32:
+            out[we - 1] |= np.uint32((1 << hi) - 1)
+    return out
 
 
 def texel_runs(first: int, count: int, width: int):
@@ -70,9 +95,13 @@ def _sub(payload, i0: int, i1: int):
 
 class SplatAtlasGpu:
     """Atlas of splat slots. Capacity is in splats, fixed at construction; a record
-    is placed by SlotAtlas (LRU eviction of records not used this frame) and
-    filled slice by slice with ``upload``. Records are never drawn from here in
-    step 2; the atlas only mirrors what the per-record path holds."""
+    is placed by SlotAtlas (LRU eviction of records not used in the frame) and
+    filled slice by slice with ``upload``. In ``draw`` mode (plan
+    redesignSplatRender.md P1) the atlas is the record's ONLY GPU copy: the
+    viewport's bundle paths gate readiness on ``ready``/``all_ready`` here and
+    age out stranded partial uploads with ``age_out`` (the mirror of the
+    per-record cache's stall-gated prune — a re-visible record re-places and
+    re-uploads, it never draws a half-written slot)."""
 
     def __init__(self, ctx: moderngl.Context, capacity: int, sh_degree: int = 3):
         self.ctx = ctx
@@ -93,6 +122,7 @@ class SplatAtlasGpu:
             self.tex.append(t)
         self._fbos = [None, None, None]
         self._rec = {}                               # key -> [splats written, n]
+        self._seen = {}                              # key -> frame last placed
         self.gpu_bytes = sum(w * h * b for w, h, b in
                              zip(self.w, self._h, self._bpt))
 
@@ -102,15 +132,60 @@ class SplatAtlasGpu:
         r = self.atlas.alloc(key, n, frame)
         if r is None:
             return None
+        self._seen[key] = int(frame)
         if fresh:                                    # only a new record can evict
             for k in [k for k in self._rec if k not in self.atlas]:
                 del self._rec[k]
+                self._seen.pop(k, None)
             self._rec[key] = [0, int(n)]
         return r[0]
 
     def ready(self, key) -> bool:
         rec = self._rec.get(key)
         return rec is not None and rec[0] >= rec[1]
+
+    def range_ready(self, key) -> bool:
+        """True when the record is placed in the atlas AND fully uploaded —
+        the draw gate (an unplaced record still takes the per-record path)."""
+        return self.atlas.range_of(key) is not None and self.ready(key)
+
+    def all_ready(self, keys) -> bool:
+        """True when every listed key is a complete atlas record."""
+        return all(self.ready(k) for k in keys)
+
+    def partial_count(self) -> int:
+        """Records placed but not fully uploaded — the mirror's intake window."""
+        return sum(1 for v in self._rec.values() if v[0] < v[1])
+
+    def pressure(self) -> float:
+        """Used slots / capacity — the mirror's intake throttle input."""
+        return self.atlas.used() / max(1, self.capacity)
+
+    @property
+    def layout(self) -> int:
+        """Placement version: any new range, eviction or free bumps it. The
+        global sort's order buffer is only valid for the layout it ran on."""
+        return self.atlas.version
+
+    def age_out(self, frame: int, stalls: int) -> int:
+        """Release records not PLACED for ``stalls`` paints — partial or
+        complete. This is the atlas's LRU teeth: without the complete-record
+        half, records abandoned by a level switch (or a dropped blend
+        partner) squat their slots forever, pressure creeps to 100 %, the
+        intake throttle starves every prefetch, and refinement dead-locks
+        (measured on the 8 M BASE: pressure 98.5 %, 130 blocks refining,
+        never). Fresh partials still ride out a frustum flicker: re-referenced
+        records are re-stamped by ``place`` every paint. A re-visible aged
+        record re-places and re-uploads from zero — the same recovery the
+        per-record prune path has always had."""
+        gone = 0
+        for key in [k for k in self._rec
+                    if frame - int(self._seen.get(k, -10 ** 9)) >= int(stalls)]:
+            self.atlas.free(key)
+            self._rec.pop(key, None)
+            self._seen.pop(key, None)
+            gone += 1
+        return gone
 
     def upload(self, key, payload, budget: int) -> int:
         """Write as many splats of `key` as `budget` bytes allow; returns the bytes
@@ -156,6 +231,13 @@ class SplatAtlasGpu:
             out.append(np.concatenate(parts))
         return out
 
+    def read_texel(self, s, lin):
+        """One texel of stream s by linear texel index (probe only — an FBO
+        readback, not a per-frame path)."""
+        x, y, w, h, _ = texel_runs(int(lin), 1, self.w[s])[0]
+        raw = self._fbo(s).read(viewport=(x, y, w, h), components=4, dtype="f4")
+        return np.frombuffer(raw, "f4").reshape(-1, 4)[0]
+
     def check(self, key, payload) -> bool:
         """True when splat 0 and the last splat read back equal the packers' output."""
         n = int(payload["n"])
@@ -181,24 +263,80 @@ class SplatAtlasGpu:
         self._fbos = [None, None, None]
 
 
+def live_diff(cur, prev):
+    """(lo, hi) half-open word span covering every word where cur differs from
+    prev, or None when identical / prev is unusable (caller uploads all)."""
+    if prev is None or prev.shape != cur.shape:
+        return (0, int(cur.size)) if cur.size else None
+    ch = np.flatnonzero(cur != prev)
+    if ch.size == 0:
+        return None
+    return int(ch[0]), int(ch[-1]) + 1
+
+
 class AtlasDraw:
-    """One instanced draw over the atlas (plan phase 4 step 3): the order buffer
-    holds atlas slot indices written by the global sort, the live mask says which
-    slots take part, and the indirect command's instanceCount is the survivor
-    count. Drawn with the fat splat program, which fetches by slot index."""
+    """One instanced draw over the atlas (plan phase 4 step 3, P1 of
+    redesignSplatRender.md): the order buffer holds atlas slot indices written
+    by the global sort, the live mask says which slots take part, and the
+    indirect command's instanceCount is the survivor count. Drawn with the fat
+    splat program, which fetches by slot index. Per-slot cross-fade weights
+    ride the program's ``u_fade_ranges`` uniform table (shaders/splatshaders),
+    so blocks mid level-switch or mid spatial blend no longer need a per-record
+    draw — one draw carries them all at their own weights."""
 
     def __init__(self, ctx: moderngl.Context, prog, capacity: int):
         self.ctx, self.prog = ctx, prog
         cap = max(1, int(capacity))
+        self.capacity = cap
         self.corners = ctx.buffer(np.array([-1, -1, 1, -1, -1, 1, 1, 1], "f4").tobytes())
         self.buf_order = ctx.buffer(reserve=cap * 4)
         self.buf_live = ctx.buffer(reserve=-(-cap // 32) * 4)
         self.buf_cmd = ctx.buffer(draw_command(0))
         self.vao = ctx.vertex_array(prog, [(self.corners, "2f", "in_corner")])
         self.vao.bind(prog["in_ord"].location, "i4", self.buf_order, "1i", 0, 0, 1, False)
+        self._prev_live = None                       # last mask, for the diff
+        self.mask_pop = self.ranges_sum = 0          # diagnostics (set_live)
+
+    def set_live(self, ranges) -> int:
+        """Update the live-mask buffer from (start, length) slot ranges,
+        uploading only the word span that changed since the last call.
+        Returns the bytes written (0 when the mask is unchanged)."""
+        cur = live_words(ranges, self.capacity)
+        span = live_diff(cur, self._prev_live)
+        self.mask_pop = int(np.unpackbits(cur.view(np.uint8), bitorder="little")
+                            .sum())          # diagnostics: bits vs range sum
+        self.ranges_sum = sum(int(l) for _s, l in ranges)
+        if span is None:
+            return 0
+        lo, hi = span
+        self.buf_live.write(np.ascontiguousarray(cur[lo:hi]).tobytes(),
+                            offset=lo * 4)
+        self._prev_live = cur
+        return (hi - lo) * 4
+
+    def fade_uniform(self, fade_ranges) -> int:
+        """Write the (slot_start, slot_end, weight) cross-fade table into the
+        program's uniform array; returns the number of entries written. The
+        table must be sorted by start (the shader binary-searches it)."""
+        p = self.prog
+        n = min(len(fade_ranges), FADE_MAX)
+        if n and not _os.environ.get("MINDMAP_SPLAT_NOFADE") == "1":
+            arr = np.zeros((FADE_MAX, 4), "f4")
+            for k in range(n):
+                s, e, w = fade_ranges[k]
+                arr[k] = (float(s), float(e), float(w), 0.0)
+            # moderngl exposes the array uniform under its plain name (probed:
+            # prog["u_fade_ranges[0]"] is a KeyError) — one raw write covers
+            # all FADE_MAX entries.
+            _set(p, "u_fade_ranges", raw=arr.tobytes())
+        else:
+            n = 0
+        _set(p, "u_n_ranges", value=int(n))
+        return n
 
     def draw(self, atlas: SplatAtlasGpu, view, viewproj, model, viewport_px,
-             focal_px, cam_pos, has_sh: bool, alpha_cut=0.008, max_radius=512.0):
+             focal_px, cam_pos, has_sh: bool, alpha_cut=0.008, max_radius=512.0,
+             fade_ranges=()):
         p = self.prog
         _set(p, "u_model", mb(np.ascontiguousarray(model, "f4")))
         _set(p, "u_view", mb(np.ascontiguousarray(view, "f4")))
@@ -215,6 +353,7 @@ class AtlasDraw:
         _set(p, "u_alpha_cut", value=float(alpha_cut))
         _set(p, "u_max_radius", value=float(max_radius))
         _set(p, "u_fade", value=1.0)
+        self.fade_uniform(sorted(fade_ranges, key=lambda r: r[0]))
         atlas.tex[0].use(0)
         atlas.tex[1].use(1)
         atlas.tex[2].use(2)
