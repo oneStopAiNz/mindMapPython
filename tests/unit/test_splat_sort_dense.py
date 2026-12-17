@@ -1,0 +1,150 @@
+"""Dense survivor-sort chain (P1.5/P2, redesignSplatRender.md) on GL 4.3.
+
+The dense contract, checked against numpy oracles:
+- the gather count lands in the indirect command's instanceCount;
+- the order buffer [0, m) is a permutation of the claimed attribute rows;
+- walking the order and reading each row's clip position (attr texel 0,
+  whose w is the view depth) yields far-first depths;
+- attribute rows carry the baked clip data for SURVIVORS (rows are dense:
+  exactly [0, m) claimed, no gaps);
+- survivors beyond `rows` capacity are dropped, count stays exact.
+"""
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import numpy as np
+import pytest
+
+pytestmark = pytest.mark.gpu
+pytest.importorskip("moderngl")
+
+
+def _ctx430():
+    moderngl = pytest.importorskip("moderngl")
+    try:
+        ctx = moderngl.create_standalone_context(require=430)
+    except Exception:
+        pytest.skip("no GL 4.3 compute context available")
+    from mindmap.render.splatsort_gpu import GpuSplatSorter
+    if not GpuSplatSorter.supported(ctx):
+        pytest.skip("driver reports < 4.3")
+    return ctx
+
+
+def _setup(ctx, n, seed=5):
+    """Core/shape textures + a permissive cull bundle (nothing culled)."""
+    from mindmap.render.matrix import look_at, perspective, trs
+    from mindmap.render.splatpack import pack_shape
+    rng = np.random.default_rng(seed)
+    centers = rng.uniform(-2.0, 2.0, (n, 3)).astype("f4")
+    packed = np.zeros((n, 4), "f4")
+    packed[:, :3] = centers
+    packed[:, 3] = 1.0
+    core = ctx.texture((n, 1), 4, dtype="f4")
+    core.write(packed.tobytes())
+    pl = {"n": n, "has_sh": False, "center": centers, "alpha": packed[:, 3],
+          "quat": np.tile(np.array([1, 0, 0, 0], "f2"), (n, 1)),
+          "scale": np.exp(rng.uniform(-4, -2, (n, 3))).astype("f2"),
+          "color": rng.uniform(0, 1, (n, 3)).astype("f2")}
+    sh_bytes = pack_shape(pl).reshape(-1, 4)
+    shape = ctx.texture((len(sh_bytes), 1), 4, dtype="f2")
+    shape.write(np.ascontiguousarray(sh_bytes).tobytes())
+    model = trs(position=(0.3, 0.1, 0.2), rotation_euler=(0.1, 0.4, 0.2),
+                scale=(1.5, 1.5, 1.5))
+    view = look_at(np.array([2.0, 3.0, 9.0]), np.zeros(3))
+    proj = perspective(60.0, 1.6, 0.05, 200.0)
+    mvp = proj @ view @ model               # the production bundle: mvp @ M
+    A = np.asarray(model, "f8")[:3, :3]
+    it = np.transpose(np.linalg.inv(A)).astype("f4")
+    cull = {"mvp": mvp, "shape_tex": shape, "w_shape": len(sh_bytes),
+            "viewport": (1280, 760), "focal": (900.0, 900.0),
+            "near": 0.05, "alpha_cut": 0.008,
+            "max_radius": 512.0, "min_px": 0.0,      # keep everything
+            "margin": 40.0, "pad_px": 20000.0,        # frustum wide open
+            "sh_stride": 1, "sh_degree": 0,
+            "model": np.asarray(model, "f4"), "model_it": it,
+            "sh_tex": core, "w_sh": n, "has_sh": False,
+            "cam_pos": (2.0, 3.0, 9.0)}
+    return pl, core, shape, model, view, mvp, cull
+
+
+def _read_ic(ctx, cmd):
+    return int(np.frombuffer(cmd.read(size=4, offset=4), "u4")[0])
+
+
+def test_dense_order_is_far_first_permutation_of_rows():
+    ctx = _ctx430()
+    from mindmap.render.matrix import look_at, perspective
+    from mindmap.render.splatsort_dense import GpuDenseSorter
+    n = 6000
+    pl, core, shape, model, view, mvp, cull = _setup(ctx, n)
+    rows = 8192
+    attr = ctx.texture((16, rows * 4 // 16), 4, dtype="f4")
+    dst = ctx.buffer(reserve=n * 4)
+    live = ctx.buffer(np.full(-(-n // 32), 0xFFFFFFFF, "u4").tobytes())
+    from mindmap.render.splatsort import draw_command
+    cmd = ctx.buffer(draw_command(0))
+    gs = GpuDenseSorter(ctx)
+    gs.sort_dense(n, core, n, model, view, dst, cull, indirect=cmd,
+                  live=live, attr_tex=attr, w_attr=16, rows=rows)
+    m = _read_ic(ctx, cmd)
+    assert m == n, f"count {m} != {n} (nothing should be culled)"
+    order = np.frombuffer(dst.read(), "u4", count=m)
+    assert sorted(order.tolist()) == list(range(m)), "rows not a permutation"
+    # depths via the baked clip w: attr row r, texel 0 -> clip pos, w == d
+    fbo = ctx.framebuffer(color_attachments=[attr])
+    raw = np.frombuffer(fbo.read(components=4, dtype="f4"), "f4").reshape(-1, 4)
+    fbo.release()
+    d = raw[order * 4, 3].astype("f8")
+    assert np.all(np.diff(d) <= 1e-3), "order not far-first by baked depth"
+    # oracle cross-check: CPU depths of the same centers
+    from mindmap.render.splatsort import sort_depths
+    dc = sort_depths(np.asarray(pl["center"], "f8"), model, view)
+    assert d[0] == pytest.approx(dc.max(), rel=1e-3, abs=1e-3)
+    assert d[-1] == pytest.approx(dc.min(), rel=1e-3, abs=1e-3)
+    gs.release()
+    ctx.release()
+
+
+def test_dense_drops_overflow_rows_and_keeps_count_exact():
+    ctx = _ctx430()
+    from mindmap.render.matrix import look_at  # noqa: F401
+    from mindmap.render.splatsort import draw_command
+    from mindmap.render.splatsort_dense import GpuDenseSorter
+    n = 5000
+    pl, core, shape, model, view, mvp, cull = _setup(ctx, n, seed=9)
+    rows = 1000                              # way too few: cap at rows
+    attr = ctx.texture((16, rows * 4 // 16), 4, dtype="f4")
+    dst = ctx.buffer(reserve=n * 4)
+    live = ctx.buffer(np.full(-(-n // 32), 0xFFFFFFFF, "u4").tobytes())
+    cmd = ctx.buffer(draw_command(0))
+    gs = GpuDenseSorter(ctx)
+    gs.sort_dense(n, core, n, model, view, dst, cull, indirect=cmd,
+                  live=live, attr_tex=attr, w_attr=16, rows=rows)
+    m = _read_ic(ctx, cmd)
+    assert m == rows, f"capped count {m} != {rows}"
+    order = np.frombuffer(dst.read(), "u4", count=m)
+    assert sorted(order.tolist()) == list(range(rows))
+    gs.release()
+    ctx.release()
+
+
+def test_dense_legacy_api_still_works():
+    """The subclass must not disturb the per-record path: run_numpy (legacy
+    chain) keeps producing the far-first permutation over splat indices."""
+    ctx = _ctx430()
+    from mindmap.render.splatsort_dense import GpuDenseSorter
+    n = 4000
+    pl, core, shape, model, view, mvp, cull = _setup(ctx, n, seed=11)
+    gs = GpuDenseSorter(ctx)
+    gpu = gs.run_numpy(np.asarray(pl["center"], "f4"), model, view,
+                       core_tex=core, w_core=n)
+    assert sorted(gpu.tolist()) == list(range(n))
+    from mindmap.render.splatsort import sort_depths
+    d = sort_depths(np.asarray(pl["center"], "f8"), model, view)[gpu]
+    span = float(d.max() - d.min())
+    assert np.all(np.diff(d) <= span / 1023.0 + 1e-4)
+    gs.release()
+    ctx.release()

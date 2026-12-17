@@ -1,10 +1,8 @@
-"""Splat atlas (plan phase 4 steps 2-3; P1 of redesignSplatRender.md).
+"""Splat atlas (plan phase 4 steps 2-3; P1/P1.5 of redesignSplatRender.md).
 
 Mode resolution — env ``MINDMAP_SPLAT_ATLAS`` overrides config ``splat.atlas``;
-``"auto"`` currently resolves to ``off`` (P1 hold, see resolve_mode): the
-atlas draw mode's machinery is all in — convergence, fades, throttle, probes —
-but its steady-state frame cost lost to the per-record slim path until P1.5
-lands the atlas attribute pass. Legacy env value ``1`` means ``check``.
+``"auto"`` (the shipped default) means ``draw`` when ``splat.lod_bundles`` is
+on, else ``off``. Legacy env value ``1`` means ``check``.
 
 ``off``   the classic per-record path only.
 
@@ -37,7 +35,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from mindmap.app.viewport_splats import (SPLAT_SORT_ANGLE_DEG, SPLAT_SORT_POS_FRAC,
-                                         _ema, splat_cull_params)
+                                         _ema, _slim_key, splat_cull_params)
 from mindmap.config import splat_gpu_cache_bytes, splat_lod_budget
 from mindmap.render.splatsort import view_resort_needed
 
@@ -65,6 +63,7 @@ ATLAS_PRESSURE_LOW = 0.72
 # queue of the 8 M BASE cannot physically fit the atlas (130 x 524 k splats
 # vs 16 M slots), and placing them all only builds an eviction treadmill.
 ATLAS_INFLIGHT = 8
+ATLAS_ATTR_MAX_ROWS = 12_000_000   # dense attr cap: 12 M survivors x 64 B = 768 MB
 SECONDARY_ROLES = ("pf", "bpf", "fb", "fo")
 
 
@@ -77,12 +76,11 @@ def resolve_mode(env_value: str | None, cfg_value: str | None,
                  bundles_on: bool) -> str:
     """One source of truth for what atlas mode is ACTIVE.
 
-    "auto" resolves to OFF for now (redesignSplatRender.md P1 hold): the
-    atlas-only draw path converged and byte-checked correct, but its steady-
-    state frame cost is 40x the per-record slim path on the same content
-    (contract §10 P1 findings) — P1.5 must land the atlas attribute pass
-    before "auto" may mean "draw" again. Set splat.atlas="draw" (or the env)
-    explicitly to experiment."""
+    "auto" resolves to "draw" when bundles are on (P1.5 re-arm 2026-12-18):
+    the dense survivor chain (splatsort_dense.py) + baked attribute draw beat
+    the per-record path on every converged bench phase (static 30 vs 41.9 ms,
+    orbit 118.7 vs 186.8, walk probes hole-free), with zero record
+    duplication. "off" restores the classic path; "check" mirrors + verifies."""
     m = (env_value or "").strip().lower()
     if m in ("draw", "check", "off"):
         return m
@@ -91,7 +89,7 @@ def resolve_mode(env_value: str | None, cfg_value: str | None,
     c = (cfg_value or "auto").strip().lower()
     if c in ("draw", "check", "off"):
         return c
-    return "off"
+    return "draw" if bundles_on else "off"
 
 
 def fade_table(members, atlas) -> list:
@@ -230,16 +228,17 @@ class SplatAtlasMixin:
             feed(payload["sha"], payload, False)
         for payload in secondaries:
             feed(payload["sha"], payload, True)
-        # SERIAL upload policy: one record's rows per paint, oldest first. The
-        # round-robin this replaces spread the 16 MB budget across every
-        # partial record, so under demand no L0 upgrade ever completed — the
-        # refine gate waited forever (lod_refining stuck at 80 for minutes).
+        # SERIAL-ORDER upload: records complete front-to-back (a partially
+        # uploaded record never yields its budget share to a later one, so
+        # nothing sits in an upload limbo), but every record whose rows fit in
+        # the remaining budget is uploaded THIS paint — one tiny L6 record
+        # must never wait eight frames behind an L0 chunk (the spin-start
+        # hole burst of 2026-12-18).
         for key in order:
             if not atlas.ready(key):
                 streaming = True
                 if budget > 0:
-                    atlas.upload(key, payload_of[key], budget)
-                break
+                    budget -= atlas.upload(key, payload_of[key], budget)
         st_stats["atlas_used"] = atlas.atlas.used()
         st_stats["atlas_capacity"] = atlas.capacity
         st_stats["atlas_full"] = full
@@ -301,6 +300,24 @@ class SplatAtlasMixin:
         for key, members in groups.items():
             drawn += self._atlas_draw_group(key, members, mvp, view, eye, vw, vh,
                                             focal, max_radius, min_px)
+        if os.environ.get("MINDMAP_SPLAT_HOLES") == "1":
+            # hole hunter: every visible bundle node whose record is NOT
+            # atlas-resident this paint — with the atlas-side state too
+            out = []
+            atlas = getattr(self, "_atlas", None)
+            for i, node in enumerate(nodes):
+                if not (vis[i] and node.get("_bundle")
+                        and not node.get("_prefetch")
+                        and node.get("_role", "draw") == "draw"):
+                    continue
+                sha = node["sha"]
+                if atlas is None or not atlas.ready(sha):
+                    rng = atlas.atlas.range_of(sha) if atlas else None
+                    rec = atlas._rec.get(sha) if atlas else None
+                    out.append((sha[-14:], rng, rec and list(rec),
+                                bool(node.get("_fading"))))
+            self.asset_stats["atlas_holes"] = out[:8]
+            self.asset_stats["atlas_hole_n"] = len(out)
         return drawn
 
     def _atlas_draw_group(self, key, members, mvp, view, eye, vw, vh, focal,
@@ -314,7 +331,9 @@ class SplatAtlasMixin:
         live = tuple(ranges)
         count = max(s + n for s, n in ranges)
         if getattr(self, "_atlas_draw_obj", None) is None:
-            self._atlas_draw_obj = AtlasDraw(self.ctx, self.p_splat, atlas.capacity)
+            self._atlas_draw_obj = AtlasDraw(self.ctx, self.p_splat,
+                                             atlas.capacity,
+                                             getattr(self, "p_splat_attr", None))
         draw = self._atlas_draw_obj
         # per-slot cross-fade weights (level-switch fades + spatial blends);
         # a weight change never invalidates the sort — only the live set does
@@ -323,28 +342,79 @@ class SplatAtlasMixin:
         eye_np = np.asarray(eye, "f8")
         dist = float(np.linalg.norm(np.asarray(first["center"], "f8") - eye_np))
         cache = getattr(self, "_atlas_sorted", None)
+        # P1.5: the sort doubles as the per-splat attribute bake, and baked
+        # screen positions are view-dependent — while the bake is active ANY
+        # camera move re-sorts (exact key, same rule as the per-record slim
+        # path that fixed the F3 flicker once already). Without a bake (no
+        # attr texture), the fat program recomputes per frame and the coarse
+        # 1 deg / 1 % hysteresis gate stands.
+        attr = atlas.ensure_attr()
+        ckey = (_slim_key(view, mvp, M, eye_np, vw, vh, min_px)
+                if attr is not None else None)
         stale = (cache is None or cache["mk"] != key or cache["live"] != live
                  or cache["layout"] != atlas.layout
-                 or not np.array_equal(cache["M"], M)
-                 or view_resort_needed(view, cache["view"], dist,
-                                       SPLAT_SORT_ANGLE_DEG, SPLAT_SORT_POS_FRAC))
+                 or (attr is not None
+                     and (cache.get("key") is None
+                          or not np.array_equal(cache["key"], ckey)))
+                 or (attr is None and (not np.array_equal(cache["M"], M)
+                                       or view_resort_needed(
+                                           view, cache["view"], dist,
+                                           SPLAT_SORT_ANGLE_DEG,
+                                           SPLAT_SORT_POS_FRAC))))
         if cache is None or cache["mk"] != key or cache["live"] != live:
             self.asset_stats["atlas_live_bytes"] = draw.set_live(ranges)
         st = self.asset_stats
         t0 = _time.perf_counter()
         if stale:
             rec = SimpleNamespace(tex_shape=atlas.tex[1], w_shape=atlas.w[1],
-                                  sh_stride=atlas.stride, sh_degree=atlas.sh_degree)
+                                  sh_stride=atlas.stride, sh_degree=atlas.sh_degree,
+                                  w_attr=atlas.w_attr, tex_sh=atlas.tex[2],
+                                  w_sh=atlas.w[2], has_sh=has_sh)
             cull = splat_cull_params(rec, mvp, M, view, (focal, focal), (vw, vh),
-                                     max_radius, min_px=min_px, cam_pos=eye)
-            self._gpu_sorter.sort_into(count, atlas.tex[0], atlas.w[0], M, view,
-                                       draw.buf_order, cull, indirect=draw.buf_cmd,
-                                       live=draw.buf_live)
+                                     max_radius, min_px=min_px, cam_pos=eye,
+                                     attr=attr)
+            sd = getattr(self._gpu_sorter, "sort_dense", None)
+            if sd is not None and attr is not None:
+                sd(count, atlas.tex[0], atlas.w[0], M, view,
+                   draw.buf_order, cull, indirect=draw.buf_cmd,
+                   live=draw.buf_live, attr_tex=attr,
+                   w_attr=atlas.w_attr, rows=atlas.attr_rows)
+            else:
+                # no dense chain (allocation failed): legacy slot-order sort,
+                # fat draw — drop the attr bundle so no stale bake is read
+                cull.pop("attr", None)
+                cull.pop("w_attr", None)
+                self._gpu_sorter.sort_into(count, atlas.tex[0], atlas.w[0],
+                                           M, view, draw.buf_order, cull,
+                                           indirect=draw.buf_cmd,
+                                           live=draw.buf_live)
             self._atlas_sorted = {"mk": key, "live": live, "layout": atlas.layout,
-                                  "M": np.array(M, "f8"),
+                                  "M": np.array(M, "f8"), "key": ckey,
+                                  "dense": sd is not None and attr is not None,
                                   "view": np.array(view, "f8")}
             st["atlas_sorts"] = st.get("atlas_sorts", 0) + 1
             st["atlas_sort_n"] = count
+            st["atlas_baked"] = int(attr is not None)
+            st["atlas_rows"] = atlas.attr_rows
+        if getattr(atlas, "attr_err", ""):
+            st["atlas_attr_err"] = atlas.attr_err
+        # attribute-row capacity tracking: an occasional 4-byte readback
+        # (30-paint cadence — a stall of microseconds, not milliseconds)
+        # doubles the texture before survivors start being dropped.
+        tick = int(getattr(self, "_atlas_grow_tick", 0)) + 1
+        self._atlas_grow_tick = tick
+        if attr is not None and tick % 30 == 0:
+            try:
+                m = int(np.frombuffer(draw.buf_cmd.read(size=4, offset=4),
+                                      "u4")[0])
+                st["atlas_m"] = m
+                if m >= atlas.attr_rows - (atlas.attr_rows >> 3):
+                    new = min(max(atlas.attr_rows * 2, m + 65536),
+                              ATLAS_ATTR_MAX_ROWS)
+                    if new > atlas.attr_rows and atlas.ensure_attr(new):
+                        self._atlas_sorted = None   # force the re-bake
+            except Exception:           # noqa: BLE001 — probe only
+                pass
         st["atlas_sort_ms"] = round(_ema(st.get("atlas_sort_ms"),
                                          (_time.perf_counter() - t0) * 1000.0), 2)
         if os.environ.get("MINDMAP_SPLAT_PROFILE") == "1" and stale:
@@ -387,7 +457,8 @@ class SplatAtlasMixin:
                 except Exception:               # noqa: BLE001 — probe only
                     pass
             draw.draw(atlas, view, mvp, M, (vw, vh), (focal, focal), eye, has_sh,
-                      max_radius=max_radius, fade_ranges=table)
+                      max_radius=max_radius, fade_ranges=table,
+                      slim=bool((self._atlas_sorted or {}).get("dense")))
         st["atlas_draw_ms"] = round(_ema(st.get("atlas_draw_ms"),
                                          (_time.perf_counter() - t1) * 1000.0), 2)
         st["atlas_live"] = len(members)

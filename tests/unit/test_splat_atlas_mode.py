@@ -12,7 +12,7 @@ import pytest
 # ------------------------------------------------------------ mode resolution
 def test_resolve_mode_precedence():
     from mindmap.app.viewport_splat_atlas import resolve_mode
-    assert resolve_mode(None, "auto", True) == "off"      # P1 hold: auto=off
+    assert resolve_mode(None, "auto", True) == "draw"      # P1.5 re-arm
     assert resolve_mode(None, "auto", False) == "off"
     assert resolve_mode(None, "check", True) == "check"   # config explicit
     assert resolve_mode(None, "off", True) == "off"
@@ -20,7 +20,7 @@ def test_resolve_mode_precedence():
     assert resolve_mode("draw", "off", True) == "draw"    # env wins
     assert resolve_mode("1", None, True) == "check"       # legacy alias
     assert resolve_mode("bogus", "check", False) == "check"
-    assert resolve_mode("", "auto", True) == "off"
+    assert resolve_mode("", "auto", True) == "draw"
 
 
 def test_config_validator_rejects_unknown_atlas(tmp_path, monkeypatch):

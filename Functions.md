@@ -42,9 +42,10 @@ pixel for the old density-based LOD choice; neither the ring ramp nor its replac
 (§7.1a) reads it — the ramp calibrates each block by its own splat size instead. `splat.lod_bundles` (`true`/`false`, default
 `false`) turns on SOG LOD bundles (`lod-meta.json`, §7.1a); `config/mindmap.json` in this
 repo sets it to `true`. `splat.atlas` (`"auto"|"off"|"draw"|"check"`, default
-`"auto"`) picks the global splat atlas mode (§7.1a): `"auto"` currently
-resolves to `off` (P1 hold — the draw mode awaits its attribute pass);
-`"draw"`/`"check"` are the explicit experiment knobs.
+`"auto"`) picks the global splat atlas mode (§7.1a): `"auto"` = `"draw"` when
+bundles are on — one shared texture set, one dense survivor sort and one
+attribute-baked draw for all bundle chunks, no per-record copies — `"check"`
+mirrors + verifies while the classic path draws, `"off"` is the classic path.
 `MINDMAP_CONFIG=path.json` loads a different file.
 CI/automation boot environment variables: `MINDMAP_GIZMO=translate|rotate|scale`,
 `MINDMAP_SAO=0|1`, `MINDMAP_GLITCH=<uid>`, `MINDMAP_LIGHTOFF=all|uid,uid`,
@@ -1267,55 +1268,67 @@ viewport); plan: `.opencode/plan/splatLODimplmentation.md`)
   view was settling. While moving, level boundaries no longer snap chunks: each boundary
   band cross-fades (see the ramp bullet above) and the drawn levels of a simulated
   600-unit dolly through the heavy scene changed at most once per frame sampled.
-- **Not yet** (known gaps, see §13): the default path has no global sort across
-  blocks (per-block sorting; the atlas mode fixes it but is on hold — §7.1a), no
-  HTML export of bundles, and the worst-case frame (camera at the scene with
-  every block in view) is not measured.
-- **Global splat atlas (P1 machinery; draw mode ON-DEMAND only)** (plan phase 4
-  steps 2–3 + redesignSplatRender.md P1; `render/splatatlas_gpu.py`,
-  `app/viewport_splat_atlas.py`): every bundle chunk record can live in ONE
-  shared texture set (core/shape/SH, one slot range per record) instead of a
-  private `SplatGpu` per record. Config `splat.atlas`: `"auto"` (resolves to
-  `"off"` — see the hold below), `"draw"`, `"check"` (mirror + verify without
-  atlas drawing; the classic path still draws, `check` reads each finished
-  record back once and counts mismatches), or `"off"`. Env
+- **Not yet** (known gaps, see §13): no HTML export of bundles, and the
+  worst-case frame (camera at the scene with every block in view) is not
+  measured. Single-file `.ply`/`.splat` captures still use the per-record
+  path; the dense survivor chain (atlas mode's compact sort) is the next
+  thing to port there (plan P2).
+- **Global splat atlas — the default bundle path** (plan phase 4 steps 2–3,
+  P1 + P1.5 of redesignSplatRender.md; `render/splatatlas_gpu.py`,
+  `render/splatsort_dense.py`, `app/viewport_splat_atlas.py`): every bundle
+  chunk record lives in ONE shared texture set (core/shape/SH, one slot range
+  per record) instead of a private `SplatGpu` per record. Config
+  `splat.atlas`: `"auto"` (the shipped default — `"draw"` whenever
+  `splat.lod_bundles` is on, else `"off"`), `"draw"`, `"check"` (mirror +
+  verify without atlas drawing; the classic path still draws, `check` reads
+  each finished record back once and counts mismatches), or `"off"`. Env
   `MINDMAP_SPLAT_ATLAS` overrides the config; legacy value `1` means `check`.
-  **Why the hold (measured 2026-12-18, contract §10):** with draw mode fully
-  converged and byte-verified, its steady-state still frame costs ~1.7 s on
-  the heavy bundle vs 38 ms for the per-record SLIM (attribute-baked) path
-  drawing the same content — the atlas draws with the fat program, whose
-  per-corner splat maths over the shared 16 M-slot textures is the whole gap.
-  The fix is P1.5: an atlas attribute pass (bake once per splat into a dense
-  survivor cache — plan P2's mechanism). Everything else draw mode ships is
-  already a win (no record duplication, exact cross-block depth order, slot
-  fades) and stays merged behind the flag.
+  History: P1's first draw mode reached convergence but cost ~1.7 s per still
+  frame (fat vertex program × shared textures, no attribute bake); P1.5's
+  DENSE SURVIVOR CHAIN — the upstream supersplat-viewer projector shape —
+  fixed it (contract §10 P1.5 rows).
   In `draw` mode the atlas is the chunk's ONLY GPU copy: no per-record
   allocations for bundles at all (the perf `splat_cache` stays empty), level
   switches and prefetches upload through the atlas's own budget
-  (`ATLAS_UPLOAD_BYTES`/paint), and the coarse drawn set is warmed through it
-  before a block ever enters view (the walk-tilt hole fix, atlas edition).
-  One GPU depth sort per model group covers the live slots (bitmask of drawn
-  ranges; the frustum/alpha/sub-pixel cull still applies; the mask is
-  re-uploaded as a word DIFF — kilobytes, not megabytes, per visible-set
-  change), then one instanced draw: depth order is EXACT across blocks, and
-  the separating-plane ambiguity no longer applies to bundle content.
+  (`ATLAS_UPLOAD_BYTES`/paint, front-to-back completion order), and the coarse
+  drawn set is warmed through it before a block ever enters view (the
+  walk-tilt hole fix, atlas edition).
+  The sort is DENSE: the prep dispatch culls (frustum/alpha/sub-pixel/live
+  mask) AND compacts — every survivor claims a row in a shared attribute
+  texture (the F3 bake: clip pos, conic, quad basis, colour — 64 B per
+  SURVIVOR, not per slot; ~256 MB–768 MB, doubling on demand up to
+  `ATLAS_ATTR_MAX_ROWS`), and the three radix passes run over the GPU-side
+  survivor count m, never the span. One such sort per model group, then ONE
+  attribute-baked instanced draw: depth order is exact across blocks, the
+  separating-plane ambiguity no longer applies to bundle content, and the
+  per-vertex cost equals the per-record slim path's four fetches.
   Blocks mid level-switch (cross-fade) or mid spatial blend ride the SAME
   draw: per-slot weights travel in the vertex program's `u_fade_ranges`
   uniform table (≤64 sorted slot ranges, binary search;
   `render/splatshaders.py`), so fading no longer drops to a per-block double
-  draw. Re-sort runs on camera motion past the view gate (1°/1 %) or when the
-  live slot set or the bundle transform changes; a weight change never
-  re-sorts. Partially uploaded records stranded by a level switch free their
-  slots after 60 unplaced paints (`age_out`, the atlas twin of the stall-gated
-  prune; a re-visible block re-places and re-uploads).
+  draw. While the attribute bake is active the sort re-runs on EVERY
+  camera move (baked screen positions are view-dependent — the exact-key
+  rule of the per-record F3 path); at rest it is fully cached, and a weight
+  change never re-sorts. Uploaded records stranded by a switch — partial
+  or complete — free their slots after 12 unplaced paints (`age_out`, the
+  atlas LRU teeth; a re-visible block re-places and re-uploads), and a
+  pressure throttle (intake stops above 80 % capacity, resumes below 72 %,
+  secondary records — blend partners, fade-olds, prefetches — refused
+  first, in-flight window 8) keeps the drawn set from being evicted.
   The atlas draw still runs after the per-record pass, so a bundle is not
   interleaved with other splat assets in the same scene (documented limit).
   Perf stats: `atlas_used`/`atlas_capacity`/`atlas_full` (slots),
   `atlas_live` (nodes drawn from the atlas), `atlas_ranges`,
   `atlas_fade_ranges` (cross-fading slots in the table), `atlas_live_bytes`
   (mask upload per change), `atlas_resident` (records placed per paint),
-  `atlas_sorts`/`atlas_sort_n` (slot-sorted count), `atlas_checked`/
-  `atlas_bad` (check mode), `lod_gpu_pruned` (atlas slots aged out).
+  `atlas_sorts`/`atlas_sort_n` (span sorted), `atlas_baked`/`atlas_rows`/
+  `atlas_m` (dense attribute state), `atlas_tight`/`atlas_skipped`/
+  `atlas_pressure` (intake throttle), `atlas_checked`/`atlas_bad` (check
+  mode), `lod_gpu_pruned` (atlas slots aged out). Measured (heavy bundle,
+  RTX 2060, bench 220f warm60 + converge gate): static 30.0 ms vs 41.9
+  per-record, orbit 118.7 vs 186.8, converged still 29.5 vs 38.7, walk
+  spin probes hole-free, per-record splat cache 0 MB.
+
 - **Diagnostics overlay (`` ` ``, app addition, off by default)**: draws the robust box of
   every visible bundle block as wire lines (`app/viewport_diag.py`, drawn after the splat
   pass and depth-tested against opaque geometry, so boxes show through the splats). Green:

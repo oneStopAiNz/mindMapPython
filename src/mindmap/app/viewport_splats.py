@@ -311,8 +311,10 @@ class SplatMixin:
             ver = str(self.ctx.info.get("GL_VERSION", ""))
             major, minor = (ver.split(" ")[0].split(".") + ["0"])[:2]
             if (int(major), int(minor)) >= (4, 3):
-                from mindmap.render.splatsort_gpu import GpuSplatSorter
-                self._gpu_sorter = GpuSplatSorter(self.ctx)
+                # dense subclass: same legacy sort_into API for per-record
+                # payloads, plus sort_dense for the atlas (splatsort_dense.py)
+                from mindmap.render.splatsort_dense import GpuDenseSorter
+                self._gpu_sorter = GpuDenseSorter(self.ctx)
         except Exception:                     # noqa: BLE001 — sorter optional
             self._gpu_sorter = None
 

@@ -28,6 +28,14 @@ keeps the CULL_SLOT sentinel written by prep.
 
 GROUP is 8192 (8 keys per thread at local size 1024); the shared key array is
 32 KB, within the 48 KB shared limit every target GPU offers.
+
+DENSE variants (INIT_D / GHIST_D / SCATTER_D + splatsort_dense.py's prep —
+P1.5/P2 of redesignSplatRender.md, the upstream projector-cache shape): the
+prep dispatch compacts survivors to rank-indexed attr rows + dep/rk tags,
+INIT_D gathers [0, m) while counting m into the indirect command, and the
+three sort passes read m FROM THE COMMAND BUFFER and early-out past it — the
+radix touches survivors only, never the culled tail of the span. No sentinel
+pre-fill: the draw's instanceCount bounds the order buffer exactly.
 """
 
 from __future__ import annotations
@@ -166,6 +174,125 @@ void main() {
         uint pos = start.s[d] + colpre.c[g * 2048u + d] + uint(int(p) - first[d]);
         if (final_pass == 1) {
             outp.o[pos] = ia.v[i];
+        } else {
+            kb.k[pos] = ka.k[i];
+            ib.v[pos] = ia.v[i];
+        }
+    }
+}
+"""
+
+# -------------------------------------------------------------------- dense
+# P1.5/P2 dense chain (splatsort_dense.py drives these). Same two-level
+# stable counting sort, but every pass is bounded by the GPU-side survivor
+# count cmd.c[1] instead of the CPU-side span n: culled splats cost one
+# early-out, not a radix slot.
+
+INIT_D = """#version 430
+layout(local_size_x = 1024) in;
+layout(std430, binding = 6) buffer D { uint d[]; } dep;
+layout(std430, binding = 15) buffer K { uint r[]; } rk;   // source splat -> attr row
+layout(std430, binding = 9) buffer KA { uint k[]; } ka;
+layout(std430, binding = 10) buffer IA { uint v[]; } ia;
+layout(std430, binding = 7) buffer C { uint c[4]; } cmd;  // c[1] survivor count
+uniform int n;             // span upper bound (dispatch size)
+uniform int u_rows;        // attr row capacity; survivors above it are dropped
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= uint(n)) return;
+    uint t = dep.d[i];
+    if (t == 0u) return;                    // culled: dep zeroed by prep
+    uint rrow = rk.r[i];                    // prep's dense attribute row
+    if (rrow >= uint(u_rows)) return;       // grow frame: drop, count stays exact
+    uint j = atomicAdd(cmd.c[1], 1u);       // bounded survivor count = draw count
+    ka.k[j] = ~t;                           // ascending ~key = far first
+    ia.v[j] = rrow;                         // the dense attribute row
+}
+"""
+
+GHIST_D = """#version 430
+layout(local_size_x = 1024) in;
+layout(std430, binding = 9) buffer KA { uint k[]; } ka;
+layout(std430, binding = 14) buffer C { uint c[]; } colpre;
+layout(std430, binding = 7) buffer CC { uint c[4]; } cmd;
+uniform uint shift;
+shared uint sh[2048];
+void main() {
+    uint t = gl_LocalInvocationID.x;
+    uint g = gl_WorkGroupID.x;
+    uint m = cmd.c[1];                       // survivors counted by INIT_D
+    sh[t] = 0u;
+    sh[t + 1024u] = 0u;
+    barrier();
+    uint base = g * 8192u;
+    if (base < m) {                          // groups past the head: zeros only
+        for (uint k = 0u; k < 8u; k++) {
+            uint i = base + t + k * 1024u;
+            if (i < m) atomicAdd(sh[(ka.k[i] >> shift) & 2047u], 1u);
+        }
+    }
+    barrier();
+    colpre.c[g * 2048u + t] = sh[t];
+    colpre.c[g * 2048u + t + 1024u] = sh[t + 1024u];
+}
+"""
+
+SCATTER_D = """#version 430
+layout(local_size_x = 1024) in;
+layout(std430, binding = 9) buffer KA { uint k[]; } ka;
+layout(std430, binding = 10) buffer IA { uint v[]; } ia;
+layout(std430, binding = 11) buffer KB { uint k[]; } kb;
+layout(std430, binding = 12) buffer IB { uint v[]; } ib;
+layout(std430, binding = 5) buffer O { uint o[]; } outp;
+layout(std430, binding = 3) buffer S { uint s[]; } start;
+layout(std430, binding = 14) buffer C { uint c[]; } colpre;
+layout(std430, binding = 7) buffer CC { uint c[4]; } cmd;
+uniform uint shift;
+uniform int final_pass;
+shared uint key[8192];
+shared int first[2048];
+void main() {
+    uint t = gl_LocalInvocationID.x;
+    uint g = gl_WorkGroupID.x;
+    uint m = cmd.c[1];
+    uint base = g * 8192u;
+    for (uint k = 0u; k < 8u; k++) {
+        uint j = t + k * 1024u;
+        uint i = base + j;
+        key[j] = (i < m)
+            ? ((((ka.k[i] >> shift) & 2047u) << 13) | j)
+            : 0xFFFFFFFFu;
+    }
+    barrier();
+    for (uint kk = 2u; kk <= 8192u; kk <<= 1) {
+        for (uint jj = kk >> 1; jj > 0u; jj >>= 1) {
+            for (uint q = 0u; q < 4u; q++) {
+                uint p = t + q * 1024u;
+                uint i = (p / jj) * (jj << 1) + (p % jj);
+                uint ixj = i + jj;
+                uint a = key[i];
+                uint b = key[ixj];
+                bool up = (i & kk) == 0u;
+                if ((a > b) == up) { key[i] = b; key[ixj] = a; }
+            }
+            barrier();
+        }
+    }
+    for (uint p = t; p < 8192u; p += 1024u) {
+        uint kv = key[p];
+        if (kv == 0xFFFFFFFFu) continue;
+        uint d = kv >> 13;
+        if (p == 0u || (key[p - 1u] >> 13) != d) first[d] = int(p);
+    }
+    barrier();
+    for (uint p = t; p < 8192u; p += 1024u) {
+        uint kv = key[p];
+        if (kv == 0xFFFFFFFFu) continue;
+        uint d = kv >> 13;
+        uint i = base + (kv & 8191u);
+        uint pos = start.s[d] + colpre.c[g * 2048u + d] + uint(int(p) - first[d]);
+        if (final_pass == 1) {
+            outp.o[pos] = ia.v[i];          // attribute row (dense)
         } else {
             kb.k[pos] = ka.k[i];
             ib.v[pos] = ia.v[i];

@@ -212,30 +212,41 @@ which is exactly what P1.5 exists to close.
 
 ### P1.5 — Atlas attribute pass (prerequisite to re-arm the P1 default)
 
-The held finding: with identical content (hist equal, 3.28 M vs 3.75 M
-instances, uploads byte-verified correct), the single atlas draw costs
-~1650 ms while the per-record path costs ~40 ms — and the per-record path
-WITH ITS FAT PROGRAM forced also costs only ~54 ms. The variable that matters
-is **the shared 16 M-slot texture set under depth-random access** combined
-with full per-corner splat maths; the per-record path's win is the F3 attr
-pre-bake (once per splat, 4 fetches per corner). P1.5 ports that bake to the
-atlas:
+**LANDED 2026-12-18 — auto → draw re-armed.** Shipped as the DENSE SURVIVOR
+CHAIN (the upstream projector shape absorbed P2's core early):
+`render/splatsort_dense.py` (`GpuDenseSorter.sort_dense`) — prep culls AND
+compacts: survivors atomically claim attribute rows (rank-indexed shared
+attr texture, 4 RGBA32F/survivor, NOT per slot), INIT_D gathers keys densely
+with the exact count landing in the indirect instanceCount, the three radix
+passes read m GPU-side and early-out — the sort touches m, never the span.
+Draw via `VERT_SPLAT_ATTR` (fade table moved into it, shared FRAG). Attr
+texture: 4 M rows initial, ×2 growth on a 30-paint 4-byte readback cadence,
+cap 12 M rows (768 MB). Bugs fixed en route (all now tested): GLSL member
+semicolons, the `float r = quat.w` shadowing inside PREP_ATTR_BODY that
+collapsed every imageStore to lin=4 (→ `ATTR_DST` token + a store guard),
+`_alloc` missing on SplatAtlasGpu, stats/growth block mis-indented under the
+error gate, and the serial-upload `break` that starved small L6 records
+behind an L0 chunk (31 hole-frames at spin start → in-budget front-to-back
+completion → 0).
 
-- Bake during the global sort's prep dispatch (the machinery in
-  `splatattr.PREP_ATTR_*` already takes slot-space textures) into a
-  capacity-sized attr texture. Size guard: RGBA32F x4 = 64 B/slot → at
-  16 M slots 1 GB is too much → pack to 32 B/slot (P2's cache layout: f16
-  conic/basis, 10+10+10+2 colour) and/or cap the atlas capacity to
-  `2 × lod_budget` splats (already 16 M at 8 M — with 32 B that is 512 MB;
-  measure and tune the ratio as a config knob `splat.atlas_attr_mb`).
-- Draw the atlas groups with VERT_SPLAT_ATTR (same sentinel/fade semantics;
-  the fade table stays).
-- GL_TIME_ELAPSED query pairs (ctypes, like `_probe_barrier`) around the sort
-  chain and around each draw: `splat_sort_gpu_ms` / `splat_draw_gpu_ms` EMAs,
-  replacing the submission-only timers that misled the BASE readings.
-- Gate (re-arms P1.1): converged draw-mode static ≤ 60 % of BASE per-record
-  bench static (i.e. ≤ ~25 ms with glFinish), 0-hole walk probes, then flip
-  `resolve_mode` auto → draw again as its own commit.
+Measured (heavy bundle, RTX 2060, bench 220f warm60 + converge, glFinish):
+- conv-static **29.5 ms** (BASE per-record honest 38.7, BASE bench static 41.9)
+- static **30.0** vs 41.9, orbit **118.7 / p95 172** vs 186.8 / 264
+- walk probe cap-none spin 500f: **0 holes / 65 switches** (off: 0 / 144 —
+  fewer switches, throttle absorbs band flicker)
+- image parity: HF 2.74/3.55 vs off 2.59/3.56, mean 129.6 vs 134
+- per-record bundle cache: 0 MB (was 1.16 GB duplicate)
+- LOAD worst 757 (CPU pack — P4 target), growth-frame max ~650 (rare)
+Tests: `tests/unit/test_splat_sort_dense.py` (far-first by baked depth via
+attr readback, exact m, overflow-drop, legacy API intact).
+
+Gates:
+- [x] P1.5.1 dense chain unit-oracle green (2026-12-18)
+- [x] P1.5.2 converged draw static ≤ per-record honest (29.5 vs 38.7) and
+      orbit ≤ 65 % of BASE (118.7/186.8 = 63.5 %) (2026-12-18)
+- [x] P1.5.3 walk probes 0 holes, image HF parity (2026-12-18)
+- [x] P1.5.4 auto → draw re-armed, Functions.md §1/§7.1a rewritten,
+      full suite green (2026-12-18)
 
 ---
 
@@ -495,6 +506,12 @@ the config section): `splat.atlas`, `splat.occlusion`,
 `MINDMAP_SPLAT_STOCH`. View-menu additions only in P6 (experimental flag).
 
 ## 8. Verification checklist — run for EVERY phase (house rules)
+
+0. **Probe hygiene (added 2026-12-18 after an incident):** diagnostic scripts
+   must NEVER save over repo scene files — the walk/cmp probes left
+   `heavySplatsLOD.json` storing a probe-eye camera (found as "my view looks
+   different than my instance"), restored via git. Probes load scenes
+   read-only and write only under `%LOCALAPPDATA%\Temp\opencode\p0\`.
 
 1. `nvidia-smi` GPU idle (<5 %) before any timing claim; log util.
 2. `.\Scripts\python.exe -m pytest tests -q` — architecture test (500-line

@@ -26,18 +26,16 @@ Keys (all optional):
                             LOD bundles; the finest level at or below it is
                             drawn. Default 1.0.
     splat.atlas         "off" | "draw" | "check"  the global splat atlas
-                            (plan redesignSplatRender.md P1): bundle records
-                            live in ONE shared texture set, are drawn by one
-                            global sort + one instanced draw per model group,
-                            and the per-record copies are not uploaded at all.
+                            (plan redesignSplatRender.md P1/P1.5): bundle
+                            records live in ONE shared texture set, are drawn
+                            by one global dense survivor sort + one instanced
+                            draw per model group with baked attributes, and
+                            the per-record copies are not uploaded at all.
                             ``"check"`` keeps drawing per record while the
                             atlas mirrors and verifies uploads; ``"off"`` is
-                            the classic path. Default ``"auto"``: currently
-                            ``off`` — the atlas draw mode converged but its
-                            steady-state cost is uncompetitive until P1.5
-                            (atlas attribute pass) lands; set ``"draw"``
-                            explicitly to experiment. Env
-                            ``MINDMAP_SPLAT_ATLAS`` overrides either way.
+                            the classic path. Default ``"auto"``: ``draw``
+                            when ``splat.lod_bundles`` is on, else ``off``.
+                            Env ``MINDMAP_SPLAT_ATLAS`` overrides either way.
 """
 
 from __future__ import annotations

@@ -93,6 +93,8 @@ def run(args):
                 "fading": a.get("lod_fading"),
                 "atlas_fade": a.get("atlas_fade_ranges"),
                 "atlas_live": a.get("atlas_live"),
+                "atlas_holes": a.get("atlas_holes"),
+                "atlas_hole_n": a.get("atlas_hole_n"),
                 "ambiguous": a.get("lod_order_ambiguous"),
                 "pruned": a.get("lod_gpu_pruned", 0),
                 "cache": vp._splat_gpu.stats()}

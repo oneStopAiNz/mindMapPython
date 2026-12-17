@@ -235,6 +235,9 @@ void main() {{
 # the per-vertex work is one sentinel test, four texelFetches and a corner
 # offset. Same varyings, so FRAG_SPLAT is shared unchanged (and the exporter
 # keeps shipping VERT_SPLAT for WebGL, which has no compute).
+# P1.5: the same program draws the GLOBAL ATLAS (slot-indexed attr texture),
+# where in_ord is an atlas slot — so the per-slot u_fade_ranges weight table
+# lives here too (identical lookup to VERT_SPLAT, same #define).
 VERT_SPLAT_ATTR = """
 #version 330
 in vec2 in_corner;                    // quad template, per-vertex (-1..1)
@@ -242,19 +245,33 @@ in int in_ord;                        // per-instance sorted splat index
 uniform sampler2D u_tex_attr;         // RGBA32F, 4 texels/splat (splatattr.py)
 uniform int u_w_attr;
 uniform vec2 u_viewport;              // px (clip -> ndc -> px corner offset)
+#define FADE_MAX 64
+uniform int u_n_ranges;               // per-slot cross-fade table (atlas draws)
+uniform vec4 u_fade_ranges[FADE_MAX];
 out vec2 v_xy;                        // fragment offset from center, px
 out vec3 v_conic;                     // inverse 2D cov (a, b, c)
 out vec3 v_col;                       // DC + SH sum (unclamped)
 out float v_alpha, v_fogd;
-out float v_fade;                     // FRAG pair shared: no slot table here
+out float v_fade;                     // per-slot weight (atlas), else 1.0
 
 vec4 fetch1(sampler2D t, int lin, int w) {
     return texelFetch(t, ivec2(lin % w, lin / w), 0);
 }
 
+float slot_weight(int si) {           // binary search: range containing slot si
+    if (u_n_ranges <= 0) return 1.0;
+    int lo = 0, hi = u_n_ranges - 1;
+    while (lo < hi) {
+        int mid = (lo + hi) / 2;
+        if (float(si) >= u_fade_ranges[mid].y) lo = mid + 1; else hi = mid;
+    }
+    vec4 r = u_fade_ranges[lo];
+    return (float(si) >= r.x && float(si) < r.y) ? r.z : 1.0;
+}
+
 void main() {
     int si = in_ord;
-    v_fade = 1.0;                     // the slim (per-record) path fades via u_fade
+    v_fade = slot_weight(si);
     // culled slots never reach a sort's head, so their attr rows are stale —
     // reject before any fetch, exactly like VERT_SPLAT does.
     if (si < 0) { gl_Position = vec4(2.0, 2.0, 0.0, 1.0); return; }

@@ -127,7 +127,9 @@ PREP_ATTR_BODY = """
                      + E0 * X * (xx - 3.0 * yy) * sh_at_(i, 15);
             }
         }
-        int lin = i * 4;
+        // ATTR_DST: source index i for the per-record bake, dense survivor
+        // rank r for the atlas chain (splatsort_gpu / splatsort_dense).
+        int lin = int(ATTR_DST) * 4;
         imageStore(u_attr, ivec2((lin + 0) % u_wa, (lin + 0) / u_wa), cp2);
         imageStore(u_attr, ivec2((lin + 1) % u_wa, (lin + 1) / u_wa),
                    vec4(vec3(cc, -cb, ca) / det, core.w));

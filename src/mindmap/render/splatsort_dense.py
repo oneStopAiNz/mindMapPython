@@ -1,0 +1,229 @@
+"""Dense survivor-sort pipeline (P1.5/P2 of redesignSplatRender.md).
+
+The upstream supersplat-viewer shape: the prep pass both CULLS and COMPACTS —
+every surviving splat atomically claims a dense rank, bakes its F3 attribute
+texels at that rank, and tags its depth key. The radix then runs over the
+GPU-side survivor count m (read from the indirect command's instanceCount
+word), never the CPU-side span n: culled splats cost one early-out per
+invocation, not a slot in every pass. The order buffer ends up holding
+ATTRIBUTE ROWS, so the draw is four texelFetches with no sentinel tail.
+
+GpuDenseSorter subclasses the proven legacy GpuSplatSorter (shared depth-tag,
+key/index ping-pong, colpre and command buffers) and adds: the rank map
+(binding 15), the prep's claim counter (rng word 2) and the dense shader
+variants from splatsort_passes. Callers own the attribute texture: allocate
+rows, watch m, grow (rows doubling is rare; overflow frames drop the excess
+survivors instead of corrupting the draw).
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from mindmap.render.splatattr import PREP_ATTR_BODY, PREP_ATTR_DECL
+from mindmap.render.splatsort_gpu import (GpuSplatSorter, _BITS_DRAW,
+                                          _barrier)
+from mindmap.render.splatsort_passes import (GHIST_D, GROUP, INIT_D,
+                                             PASS_SHIFTS, SCATTER_D)
+
+_LOCAL = 128
+
+_PREP_D = """#version 430
+layout(local_size_x = 128) in;
+layout(std430, binding = 1) buffer R { uint r[4]; } rng;     // r[2] = claim ctr
+layout(std430, binding = 6) buffer D { uint d[]; } dep;      // depth tag / 0
+layout(std430, binding = 15) buffer K { uint r[]; } rk;      // splat -> attr row
+uniform int n;
+uniform int u_rows;      // dense attribute row capacity (store guard)
+uniform mat4 mv, mvp;
+uniform sampler2D u_core, u_shape;
+uniform int u_w, u_ws, u_cull, u_live;
+layout(std430, binding = 8) buffer L { uint w[]; } live;     // 1 bit/slot
+uniform vec2 u_viewport, u_focal;
+uniform float u_near, u_alpha_cut, u_max_radius, u_min_px, u_margin, u_pad_px;
+@ATTRD@
+uint sortable(float f) {
+    uint b = floatBitsToInt(f);
+    return (b & 0x80000000u) != 0u ? ~b : (b | 0x80000000u);
+}
+void main() {
+    int i = int(gl_GlobalInvocationID.x);
+    if (i >= n) return;
+    dep.d[i] = 0u;                          // reset: INIT_D gathers nonzero
+    vec4 core = texelFetch(u_core, ivec2(i % u_w, i / u_w), 0);
+    float d = -((mv[0][2]*core.x + mv[1][2]*core.y + mv[2][2]*core.z)
+                + mv[3][2]);
+    bool keep = u_cull == 0;
+    if (!keep && d > u_near && core.w >= u_alpha_cut) {
+        int k = i * 3 + 1;                  // shape texel 1: scale
+        vec4 sd = texelFetch(u_shape, ivec2(k % u_ws, k / u_ws), 0);
+        vec3 scl = vec3(length(mv[0].xyz), length(mv[1].xyz),
+                        length(mv[2].xyz));
+        float smax = max(sd.x * scl.x, max(sd.y * scl.y, sd.z * scl.z));
+        float rpx = min(2.6 * smax * u_focal.x / max(d, 1e-6), u_max_radius);
+        vec4 cp = mvp * vec4(core.xyz, 1.0);
+        float mg = u_margin * rpx + u_pad_px;
+        keep = rpx >= u_min_px
+            && abs(cp.x) <= d * (1.0 + 2.0 * mg / u_viewport.x)
+            && abs(cp.y) <= d * (1.0 + 2.0 * mg / u_viewport.y);
+    }
+    if (u_live != 0 && ((live.w[i >> 5] >> (i & 31)) & 1u) == 0u) keep = false;
+    if (!keep) return;
+    // at_rank NOT "r": the spliced PREP_ATTR_BODY declares float r = quat.w
+    // at function scope; a local named r would be shadowed by it (found the
+    // hard way: every imageStore collapsed to lin == 4).
+    uint at_rank = atomicAdd(rng.r[2], 1u);   // claim the dense attribute row
+    rk.r[i] = at_rank;
+    float dq = max(d, 0.0);                   // (imageStore beyond the texture
+    if (at_rank < uint(u_rows))               //  bounds is GL-dropped anyway)
+@ATTR@
+    dep.d[i] = floatBitsToInt(dq) | 0x80000000u;
+    uint k = sortable(dq);
+    atomicMin(rng.r[0], k);
+    atomicMax(rng.r[1], k);
+}
+"""
+
+
+class GpuDenseSorter(GpuSplatSorter):
+    """Adds the dense chain to the legacy sorter (per-record path keeps using
+    sort_into unchanged; one object serves both)."""
+
+    def __init__(self, ctx):
+        super().__init__(ctx)
+        self._cs_prep_d = ctx.compute_shader(
+            source=_PREP_D.replace("@ATTRD@", PREP_ATTR_DECL)
+            .replace("@ATTR@", PREP_ATTR_BODY.replace("ATTR_DST", "at_rank")))
+        self._cs_init_d = ctx.compute_shader(source=INIT_D)
+        self._cs_ghist_d = ctx.compute_shader(source=GHIST_D)
+        self._cs_scatter_d = ctx.compute_shader(source=SCATTER_D)
+        self.buf_rng = ctx.buffer(
+            np.array([0xFFFFFFFF, 0, 0, 0], "u4").tobytes())
+        self.buf_rk = None
+        self._rk_n = 0
+
+    # ------------------------------------------------------------------ core
+    def _grow_rk(self, n: int) -> None:
+        if self._rk_n >= n:
+            return
+        if self.buf_rk is not None:
+            self.buf_rk.release()
+        self.buf_rk = self.ctx.buffer(reserve=n * 4)
+        self._rk_n = n
+
+    def _bind_common_prep(self, cs, cull, core_tex, w_core, mvb, attr_tex,
+                          w_attr):
+        """Uniform state for the dense prep: the legacy sort_into's camera /
+        cull / attr bundle minus the fat-path branches (dense always bakes)."""
+        cs["n"].value = int(cull["n"])
+        cs["mv"].write(np.ascontiguousarray(
+            np.asarray(mvb, "f4").T, "f4").tobytes())
+        cs["mvp"].write(np.ascontiguousarray(
+            np.asarray(cull["mvp"], "f4").T, "f4").tobytes())
+        core_tex.use(0)
+        cs["u_core"].value = 0
+        cs["u_w"].value = int(w_core)
+        cull["shape_tex"].use(1)
+        cs["u_shape"].value = 1
+        cs["u_ws"].value = int(cull["w_shape"])
+        cs["u_cull"].value = 1
+        cs["u_live"].value = 1
+        cs["u_viewport"].value = tuple(float(v) for v in cull["viewport"])
+        cs["u_focal"].value = tuple(float(v) for v in cull["focal"])
+        cs["u_near"].value = float(cull.get("near", 0.05))
+        cs["u_alpha_cut"].value = float(cull.get("alpha_cut", 0.008))
+        cs["u_max_radius"].value = float(cull.get("max_radius", 512.0))
+        cs["u_min_px"].value = float(cull.get("min_px", 0.5))
+        cs["u_margin"].value = float(cull.get("margin", 1.0))
+        cs["u_pad_px"].value = float(cull.get("pad_px", 0.0))
+        attr_tex.bind_to_image(3, read=False, write=True)
+        cs["u_attr"].value = 3
+        cs["u_wa"].value = int(w_attr)
+        cs["u_model"].write(np.ascontiguousarray(
+            np.asarray(cull["model"], "f4").T, "f4").tobytes())
+        cs["u_it"].write(np.ascontiguousarray(
+            np.asarray(cull["model_it"], "f4").T, "f4").tobytes())
+        cull["sh_tex"].use(2)
+        cs["u_sh"].value = 2
+        cs["u_wsh"].value = int(cull["w_sh"])
+        cs["u_shs"].value = int(cull.get("sh_stride", 16))
+        cs["u_shd"].value = int(cull.get("sh_degree", 3))
+        cs["u_has_sh"].value = 1 if cull["has_sh"] else 0
+        cs["u_cam_pos"].value = tuple(float(v) for v in cull["cam_pos"])
+
+    def sort_dense(self, n: int, core_tex, w_core: int, model, view, dst,
+                   cull, indirect, live, attr_tex, w_attr: int,
+                   rows: int) -> None:
+        """Dense variant of sort_into: bakes attributes for the survivors of
+        the cull into attr_tex (rows x w_attr RGBA32F, 4 texels per survivor)
+        and writes the survivor rows, far-first, into dst. `indirect` receives
+        the survivor count as its instanceCount. Returns nothing; read
+        indirect word 1 (async) to size `rows` growth."""
+        if n == 0:
+            return
+        cull = dict(cull)
+        cull["n"] = n
+        self._grow(n)
+        self._grow_rk(n)
+        sgroups = (n + GROUP - 1) // GROUP
+        self._grow_colpre(sgroups)
+        self._grow_pairs(n)
+        live.bind_to_storage_buffer(binding=8)
+        self.buf_rng.bind_to_storage_buffer(binding=1)
+        self.buf_start.bind_to_storage_buffer(binding=3)
+        dst.bind_to_storage_buffer(binding=5)
+        self.buf_dep.bind_to_storage_buffer(binding=6)
+        indirect.bind_to_storage_buffer(binding=7)
+        self.buf_colpre.bind_to_storage_buffer(binding=14)
+        self.buf_rk.bind_to_storage_buffer(binding=15)
+        self.buf_rng.write(np.array([0xFFFFFFFF, 0, 0, 0], "u4").tobytes())
+        indirect.write(b"\x00\x00\x00\x00", offset=4)   # survivor count restarts
+        _barrier(self.ctx)
+
+        mv = np.asarray(view, "f4") @ np.asarray(model, "f4")
+        cs = self._cs_prep_d
+        self._bind_common_prep(cs, cull, core_tex, w_core, mv, attr_tex, w_attr)
+        cs["u_attr_on"].value = 1           # the bake is the point
+        cs["u_rows"].value = int(rows)
+        cs.run((n + _LOCAL - 1) // _LOCAL)
+        _barrier(self.ctx)
+
+        self._cs_init_d["n"].value = n
+        self._cs_init_d["u_rows"].value = int(rows)
+        self.buf_ka.bind_to_storage_buffer(binding=9)
+        self.buf_ia.bind_to_storage_buffer(binding=10)
+        self._cs_init_d.run((n + 1023) // 1024)
+        _barrier(self.ctx)
+
+        src, dst_pair = (self.buf_ka, self.buf_ia), (self.buf_kb, self.buf_ib)
+        for pass_no, shift in enumerate(PASS_SHIFTS):
+            last = pass_no == len(PASS_SHIFTS) - 1
+            if last:
+                dst_pair = (None, dst)
+            src[0].bind_to_storage_buffer(binding=9)
+            src[1].bind_to_storage_buffer(binding=10)
+            if dst_pair[0] is not None:
+                dst_pair[0].bind_to_storage_buffer(binding=11)
+                dst_pair[1].bind_to_storage_buffer(binding=12)
+            self._cs_ghist_d["shift"].value = shift
+            self._cs_ghist_d.run(sgroups)
+            _barrier(self.ctx)
+            self._cs_colscan["ng"].value = sgroups
+            self._cs_colscan.run(1)
+            _barrier(self.ctx)
+            self._cs_scatter_d["shift"].value = shift
+            self._cs_scatter_d["final_pass"].value = 1 if last else 0
+            self._cs_scatter_d.run(sgroups)
+            _barrier(self.ctx)
+            if not last:
+                src, dst_pair = dst_pair, src
+        _barrier(self.ctx, _BITS_DRAW)   # order, cmd and the baked attr visible
+
+    def release(self):
+        super().release()
+        if self.buf_rk is not None:
+            try:
+                self.buf_rk.release()
+            except Exception:               # noqa: BLE001
+                pass
+            self.buf_rk = None

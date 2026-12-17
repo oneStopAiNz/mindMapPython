@@ -17,14 +17,19 @@ import moderngl
 
 from mindmap.assets.splat_atlas import SlotAtlas
 from mindmap.render.matrix import mb
+from mindmap.render.splatattr import TEX_ATTR
 from mindmap.render.splatgpu import _depth_mask, _set
 from mindmap.render.splatpack import (TEX_SHAPE, pack_core, pack_sh, pack_shape,
                                       sh_stride, tile_width)
 from mindmap.render.splatsort import draw_command
 from mindmap.render.splatshaders import FADE_MAX
 
-__all__ = ["SplatAtlasGpu", "AtlasDraw", "texel_runs", "bytes_per_splat",
-           "live_words"]
+__all__ = ["SplatAtlasGpu", "AtlasDraw", "ATTR_W", "bytes_per_splat",
+           "live_words", "texel_runs"]
+
+#: P1.5 dense attribute texture width (texels). Fixed so growing rows never
+#: changes u_w_attr; 8192 keeps every row's 4 texels inside one texture tile.
+ATTR_W = 8192
 
 
 def live_words(ranges, capacity: int) -> np.ndarray:
@@ -125,6 +130,16 @@ class SplatAtlasGpu:
         self._seen = {}                              # key -> frame last placed
         self.gpu_bytes = sum(w * h * b for w, h, b in
                              zip(self.w, self._h, self._bpt))
+        # P1.5: slot-indexed attribute texture (4 RGBA32F per splat, the F3
+        # layout) written by the global sort's prep dispatch, read by the
+        # slim draw program. Allocated lazily; a GL allocation failure keeps
+        # the fat path (ensure_attr returns None once).
+        self.tex_attr = None
+        self.w_attr = 0
+        self.rows_attr = 0
+        self.attr_rows = 0
+        self._attr_off = False
+        self.attr_err = ""
 
     def place(self, key, n: int, frame: int):
         """Slot start for record `key` (n splats), or None when the atlas is full."""
@@ -148,6 +163,37 @@ class SplatAtlasGpu:
         """True when the record is placed in the atlas AND fully uploaded —
         the draw gate (an unplaced record still takes the per-record path)."""
         return self.atlas.range_of(key) is not None and self.ready(key)
+
+    def ensure_attr(self, rows: int = 4_000_000):
+        """P1.5 DENSE attribute texture (4 RGBA32F texels per SURVIVOR row —
+        the F3 layout, indexed by the rank the prep claims, not by slot):
+        allocated/grown on demand; None once allocation failed hard (the draw
+        then keeps the fat vertex program). Growing re-allocates (rows only
+        ever increase); the caller forces a re-sort after growth, which
+        re-bakes every row anyway."""
+        rows = max(1, int(rows))
+        if self._attr_off and self.tex_attr is None:
+            return None
+        if self.tex_attr is not None and self.attr_rows >= rows:
+            return self.tex_attr
+        try:
+            if self.tex_attr is not None:
+                self.tex_attr.release()
+                self.gpu_bytes -= self.w_attr * self.rows_attr * 16
+            w = ATTR_W
+            h = -(-(rows * TEX_ATTR) // w)
+            tex = self.ctx.texture((w, h), 4, dtype="f4")
+            tex.filter = (moderngl.NEAREST, moderngl.NEAREST)
+            tex.repeat_x = tex.repeat_y = False
+            self.tex_attr = tex
+            self.w_attr, self.rows_attr, self.attr_rows = w, h, rows
+            self.gpu_bytes += w * h * 16
+            self.attr_err = ""
+        except Exception as ex:               # noqa: BLE001 — VRAM fit
+            self.tex_attr = None
+            self._attr_off = True
+            self.attr_err = f"{type(ex).__name__}: {ex}"
+        return self.tex_attr
 
     def all_ready(self, keys) -> bool:
         """True when every listed key is a complete atlas record."""
@@ -252,7 +298,7 @@ class SplatAtlasGpu:
         return True
 
     def release(self):
-        for obj in [*self._fbos, *self.tex]:
+        for obj in [self.tex_attr, *self._fbos, *self.tex]:
             if obj is None:
                 continue
             try:
@@ -260,6 +306,7 @@ class SplatAtlasGpu:
             except Exception:
                 pass
         self.tex = []
+        self.tex_attr = None
         self._fbos = [None, None, None]
 
 
@@ -275,16 +322,17 @@ def live_diff(cur, prev):
 
 
 class AtlasDraw:
-    """One instanced draw over the atlas (plan phase 4 step 3, P1 of
+    """One instanced draw over the atlas (plan phase 4 step 3, P1/P1.5 of
     redesignSplatRender.md): the order buffer holds atlas slot indices written
     by the global sort, the live mask says which slots take part, and the
-    indirect command's instanceCount is the survivor count. Drawn with the fat
-    splat program, which fetches by slot index. Per-slot cross-fade weights
-    ride the program's ``u_fade_ranges`` uniform table (shaders/splatshaders),
-    so blocks mid level-switch or mid spatial blend no longer need a per-record
-    draw — one draw carries them all at their own weights."""
+    indirect command's instanceCount is the survivor count. Two programs: the
+    fat splat vertex program (fetches core/shape/SH by slot), or — P1.5, the
+    default once the sort's prep dispatch has baked the slot-space attribute
+    texture — the SLIM VERT_SPLAT_ATTR (four fetches), the same pre-bake that
+    makes the per-record path cheap. Per-slot cross-fade weights ride the
+    ``u_fade_ranges`` uniform table either way."""
 
-    def __init__(self, ctx: moderngl.Context, prog, capacity: int):
+    def __init__(self, ctx: moderngl.Context, prog, capacity: int, prog_attr=None):
         self.ctx, self.prog = ctx, prog
         cap = max(1, int(capacity))
         self.capacity = cap
@@ -294,6 +342,16 @@ class AtlasDraw:
         self.buf_cmd = ctx.buffer(draw_command(0))
         self.vao = ctx.vertex_array(prog, [(self.corners, "2f", "in_corner")])
         self.vao.bind(prog["in_ord"].location, "i4", self.buf_order, "1i", 0, 0, 1, False)
+        # P1.5: the slim attr VAO over the same order buffer (moderngl 5.13
+        # ignores "/v" content tokens — bind the divisor explicitly, as in
+        # render/splatgpu.py)
+        self.prog_attr = prog_attr
+        self.vao_attr = None
+        if prog_attr is not None:
+            self.vao_attr = ctx.vertex_array(
+                prog_attr, [(self.corners, "2f", "in_corner")])
+            self.vao_attr.bind(prog_attr["in_ord"].location, "i4",
+                               self.buf_order, "1i", 0, 0, 1, False)
         self._prev_live = None                       # last mask, for the diff
         self.mask_pop = self.ranges_sum = 0          # diagnostics (set_live)
 
@@ -314,11 +372,10 @@ class AtlasDraw:
         self._prev_live = cur
         return (hi - lo) * 4
 
-    def fade_uniform(self, fade_ranges) -> int:
+    def fade_uniform(self, p, fade_ranges) -> int:
         """Write the (slot_start, slot_end, weight) cross-fade table into the
-        program's uniform array; returns the number of entries written. The
-        table must be sorted by start (the shader binary-searches it)."""
-        p = self.prog
+        drawn program's uniform array; returns entries written. The table must
+        be sorted by start (the shader binary-searches it)."""
         n = min(len(fade_ranges), FADE_MAX)
         if n and not _os.environ.get("MINDMAP_SPLAT_NOFADE") == "1":
             arr = np.zeros((FADE_MAX, 4), "f4")
@@ -336,8 +393,9 @@ class AtlasDraw:
 
     def draw(self, atlas: SplatAtlasGpu, view, viewproj, model, viewport_px,
              focal_px, cam_pos, has_sh: bool, alpha_cut=0.008, max_radius=512.0,
-             fade_ranges=()):
-        p = self.prog
+             fade_ranges=(), slim=False):
+        slim = slim and self.vao_attr is not None and atlas.tex_attr is not None
+        p = self.prog_attr if slim else self.prog
         _set(p, "u_model", mb(np.ascontiguousarray(model, "f4")))
         _set(p, "u_view", mb(np.ascontiguousarray(view, "f4")))
         _set(p, "u_viewproj", mb(np.ascontiguousarray(viewproj, "f4")))
@@ -353,19 +411,26 @@ class AtlasDraw:
         _set(p, "u_alpha_cut", value=float(alpha_cut))
         _set(p, "u_max_radius", value=float(max_radius))
         _set(p, "u_fade", value=1.0)
-        self.fade_uniform(sorted(fade_ranges, key=lambda r: r[0]))
-        atlas.tex[0].use(0)
-        atlas.tex[1].use(1)
-        atlas.tex[2].use(2)
+        self.fade_uniform(p, sorted(fade_ranges, key=lambda r: r[0]))
+        if slim:
+            _set(p, "u_w_attr", value=atlas.w_attr)
+            atlas.tex_attr.use(0)
+            vao = self.vao_attr
+        else:
+            atlas.tex[0].use(0)
+            atlas.tex[1].use(1)
+            atlas.tex[2].use(2)
+            vao = self.vao
         self.ctx.blend_func = (moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA)
         self.ctx.enable(moderngl.BLEND)
         _depth_mask(self.ctx, False)
-        self.vao.render_indirect(self.buf_cmd, moderngl.TRIANGLE_STRIP, 1)
+        vao.render_indirect(self.buf_cmd, moderngl.TRIANGLE_STRIP, 1)
         _depth_mask(self.ctx, True)
         self.ctx.disable(moderngl.BLEND)
 
     def release(self):
-        for obj in (self.corners, self.buf_order, self.buf_live, self.buf_cmd, self.vao):
+        for obj in (self.corners, self.buf_order, self.buf_live, self.buf_cmd,
+                    self.vao, self.vao_attr):
             try:
                 obj.release()
             except Exception:
