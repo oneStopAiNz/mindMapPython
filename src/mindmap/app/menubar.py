@@ -27,7 +27,8 @@ MOUSE_ROWS = (
     ("Double-click node", "fly to it"),
     ("Double-click ground", "move insertion marker"),
     ("Shift+click", "multi-select (2 topics -> 'l' links them)"),
-    ("Walk mode: move mouse", "look around — cursor is re-centred while walking (no pointer lock)"),
+    ("Walk mode: right-drag", "look around — cursor re-centred while the button is held (no pointer lock)"),
+    ("Walk mode: left-click / gizmo", "selection, gizmo drag and every edit key keep working while walking"),
     ("Walk mode: wheel", "tune walk speed (10–1200 u/s)"),
     ("Drag .glb/.ply/.splat or lod-meta.json onto window", "import asset(s)"),
     ("Drag a video (.mp4/.mkv/…) onto window", "transcribe + distill into a new map"),
@@ -64,8 +65,9 @@ def _action_labels() -> dict:
         "commit_text": "commit text (inside popup, Ctrl)",
         "toggle_fullscreen": "viewport-only fullscreen (chrome hidden)",
         "exit_fullscreen": "leave fullscreen (F12 mode only)",
-        "toggle_walk": "WALK mode on/off: WASD move · mouse look · Shift sprint · "
-                       "Q/E (or Space/Ctrl) rise/sink · wheel speed · Esc or / exits",
+        "toggle_walk": "WALK mode on/off: WASD move · right-drag look · Shift sprint · "
+                       "Q/E (or Space/Ctrl) rise/sink · wheel speed · editing stays live · "
+                       "Esc or / exits (camera stays put)",
     }
     return labels
 

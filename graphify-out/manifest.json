@@ -84,9 +84,9 @@
     "semantic_hash": ""
   },
   "src/mindmap/app/keymap.py": {
-    "mtime": 1797510596.4694204,
-    "seen": 1797510637.5276988,
-    "ast_hash": "3d853f73085fce79e93acfa4af078015",
+    "mtime": 1797512993.2950842,
+    "seen": 1797513344.4920628,
+    "ast_hash": "7027ae2140a1ea5675bcc382287e923f",
     "semantic_hash": ""
   },
   "src/mindmap/app/main.py": {
@@ -96,9 +96,9 @@
     "semantic_hash": ""
   },
   "src/mindmap/app/menubar.py": {
-    "mtime": 1797510596.4724214,
-    "seen": 1797510637.5276988,
-    "ast_hash": "2180fb0ce2a47539cd48c2f8cf19d12a",
+    "mtime": 1797513007.2661786,
+    "seen": 1797513344.4920628,
+    "ast_hash": "56ddabd76414fead6bb189572d112f5a",
     "semantic_hash": ""
   },
   "src/mindmap/app/shaders.py": {
@@ -108,9 +108,9 @@
     "semantic_hash": ""
   },
   "src/mindmap/app/viewport.py": {
-    "mtime": 1797510596.4744198,
-    "seen": 1797510637.5276988,
-    "ast_hash": "5003d6c1efbdba378444cd30e7564e60",
+    "mtime": 1797512939.9890513,
+    "seen": 1797513344.4920628,
+    "ast_hash": "da2e8dd09d65a5daede354e3b2a21567",
     "semantic_hash": ""
   },
   "src/mindmap/app/viewport_actions.py": {
@@ -346,9 +346,9 @@
     "semantic_hash": ""
   },
   "tests/unit/test_keymap_contract.py": {
-    "mtime": 1797510596.4824188,
-    "seen": 1797510637.528699,
-    "ast_hash": "bf36ff4720adb1b128e4c8bb40410706",
+    "mtime": 1797513018.4954014,
+    "seen": 1797513344.4920628,
+    "ast_hash": "8245564a038f56051b900ede0bd961ad",
     "semantic_hash": ""
   },
   "tests/unit/test_matrix.py": {
@@ -592,9 +592,9 @@
     "semantic_hash": ""
   },
   "monkeyPaw.json": {
-    "mtime": 1797510527.388065,
-    "seen": 1797510637.5276988,
-    "ast_hash": "037e22abb46cab5c1787ae356a3de36f",
+    "mtime": 1797510726.2452867,
+    "seen": 1797511443.8683035,
+    "ast_hash": "2284f3df5ca450cd5dcc16a581005fed",
     "semantic_hash": ""
   },
   "src/mindmap/app/outliner.py": {
@@ -610,9 +610,9 @@
     "semantic_hash": ""
   },
   "Functions.md": {
-    "mtime": 1797510457.261482,
-    "seen": 1797510637.528699,
-    "ast_hash": "ec092f7ce76f3dc0808ad266e8177870",
+    "mtime": 1797513253.0060902,
+    "seen": 1797513344.4920628,
+    "ast_hash": "9300e305105333e6c12c130070dffc1c",
     "semantic_hash": ""
   },
   "src/mindmap/app/subscene.py": {
@@ -1588,15 +1588,15 @@
     "semantic_hash": ""
   },
   "src/mindmap/app/walk.py": {
-    "mtime": 1797510264.1999156,
-    "seen": 1797510637.5276988,
-    "ast_hash": "5ae7c2a9f00efd75c90afb8bd8653abb",
+    "mtime": 1797513282.608719,
+    "seen": 1797513344.4920628,
+    "ast_hash": "4baa7b1d09e560767dae910311a6c0ae",
     "semantic_hash": ""
   },
   "tests/unit/test_walk_mode.py": {
-    "mtime": 1797510422.718286,
-    "seen": 1797510637.528699,
-    "ast_hash": "2133fb36957b9caeb52b23f09c7f2ba5",
+    "mtime": 1797513060.0255187,
+    "seen": 1797513344.4920628,
+    "ast_hash": "20e8c823b96e0dfb05ea8ef115bc6da3",
     "semantic_hash": ""
   },
   "testing/LodDiagnostics/sweep_cap.py": {

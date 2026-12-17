@@ -5,17 +5,20 @@ instead of a pivot the user orbits: camera.target is kept a short fixed
 distance straight ahead of the eye, so paintGL, picking, the SAO chain and
 every LOD/splat pass keep reading the same OrbitCamera state.
 
-Controls (an app-level event filter captures these while walk is active; the
-bare-key keymap is frozen via ``Keymap.state['walk_active']``, so w/a/s/d no
-longer reach the gizmo / select / duplicate actions):
+Controls (an app-level event filter captures the movement keys while walk is
+active; the bare-key keymap keeps answering everything ELSE — walk mode never
+locks the editor — and only shadows the plain letters it consumes itself):
 
     W / A / S / D   walk forward / strafe / back along the YAW heading
     Q / E           rise / sink (Space / Ctrl work too)
     Shift           sprint (x3)
-    mouse move      look around — the cursor is warped back to the viewport
-                    centre each event (a poor-man's pointer lock)
+    RIGHT-DRAG      look around — while the button is held the cursor is
+                    warped back to the viewport centre each move (a
+                    poor-man's pointer lock). Released = the cursor is free
+                    again: left-click selects, the gizmo drags, double-click
+                    and every other edit action keep working normally.
     wheel           tune walk speed (10..1200 u/s, default 150)
-    Esc or /        exit; the orbit rig is restored, heading kept
+    Esc or /        exit; the camera is left EXACTLY where it stands
 
 Motion is smoothed like the orbit rig (ControlsSpec damping): the mouse only
 moves the yaw/pitch TARGET and step() eases the camera toward it, while the
@@ -32,8 +35,11 @@ screen-right vector is r = (−cos a, 0, −sin a) (matches pan()).
 Deliberate quirks (see Functions.md §13):
   * No collisions and no floor snap — the eye keeps the height it had when
     walk started; movement is yaw-only (looking down doesn't slow you).
-  * Escape is swallowed by walk mode, so a modal dialog open at the time
-    needs a second Esc.
+  * While walking, the letters W/E/Q/S/D drive the walker, so the matching
+    gizmo/duplicate/select-mode hotkeys are shadowed (Transform & View menus
+    still reach them; R for scale-gizmo does not clash and keeps working).
+  * Esc while walking is swallowed by walk mode, so a modal dialog open at
+    the time needs a second Esc.
   * If something else moves the camera (scene load, Camera Home tween…) the
     walker notices the rig no longer matches and quietly disarms next tick.
 """
@@ -53,7 +59,6 @@ WALK_PIVOT = 4.0            # orbit pivot kept this far ahead of the eye
 LOOK_SENS = 0.0042          # rad of yaw/pitch per pixel of mouse movement
 LOOK_DEADZONE = 1.5         # px; also stops the warp -> move-event feedback
 PITCH_LIMIT = math.radians(89.0)
-EXIT_PITCH_MAX = math.radians(30.0)  # orbit clamp on exit: pivot placement band
 SPEED_DEFAULT = 150.0       # units / second
 SPEED_MIN, SPEED_MAX = 10.0, 1200.0
 SPRINT_FACTOR = 3.0
@@ -74,8 +79,8 @@ MOVE_KEYS = {
 _TEXT_WIDGETS = (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox,
                  QComboBox, QMenu)
 
-WALK_HELP = ("walk — WASD move · mouse look · Shift sprint · Q/E rise/sink · "
-             "wheel speed · Esc or / exits")
+WALK_HELP = ("walk — WASD move · right-drag look · Shift sprint · Q/E rise/"
+             "sink · wheel speed · click/gizmo/keys still edit · Esc or / exits")
 
 
 class WalkController(QObject):
@@ -140,7 +145,7 @@ class WalkController(QObject):
         self._keys.clear()
         self._last = time.perf_counter()
         self._warp = self._cursor_xy()          # seed so the first delta is small
-        vp.setMouseTracking(True)               # look needs buttonless moves
+        vp.setMouseTracking(True)               # buttonless moves keep hover/look live
         self._old_cursor = vp.cursor()
         vp.setCursor(Qt.CrossCursor)
         km = getattr(vp.window(), "keymap", None)
@@ -151,22 +156,31 @@ class WalkController(QObject):
         vp.update()
 
     def exit(self) -> None:
-        """Leave walk: hand the rig back to the orbit scheme with the heading
-        (azimuth) preserved and the pivot placed straight ahead of the eye."""
+        """Leave walk mode WITHOUT moving the camera.
+
+        The eye position and gaze direction are already what the last
+        _write_camera produced, so instead of re-deriving an orbit pose from a
+        clamped pitch and a horizontal pivot (which jerked the view — the bug
+        this replaces) we re-anchor the orbit pivot ON the current gaze ray at
+        the saved orbit distance, keeping the same azimuth/elevation.
+        OrbitCamera.position() then evaluates back to exactly the eye we were
+        standing at, so the rendered camera is unchanged; only the dolly arm
+        grows so the next wheel-dolly / pan behave at a normal distance."""
         vp = self.vp
         if not self.active:
             return
-        self.yaw, self.elev = self._yaw_t, self._elev_t   # land any in-flight look
         c = vp.camera
-        sa, ca = math.sin(self.yaw), math.cos(self.yaw)
-        d = c._clamp_dist(max(self._saved_dist, WALK_PIVOT))
+        ce = math.cos(self.elev)
+        fx, fy, fz = (-ce * math.sin(self.yaw), -math.sin(self.elev),
+                      ce * math.cos(self.yaw))
+        d = max(c._clamp_dist(self._saved_dist), WALK_PIVOT)
         c.azimuth = self.yaw
-        c.elevation = max(0.0, min(EXIT_PITCH_MAX, self.elev))
+        c.elevation = self.elev            # preserved (even if negative) — no tilt snap
         c.distance = d
-        c.target = [self.eye[0] - sa * d, c._clamp_y(self.eye[1]),
-                    self.eye[2] + ca * d]
+        c.target = [self.eye[0] + fx * d, self.eye[1] + fy * d,
+                    self.eye[2] + fz * d]
         self._disarm()
-        vp.on_status("walk mode off — orbit camera restored")
+        vp.on_status("walk mode off — camera left where you stood")
         vp.update()
 
     def _disarm(self) -> None:
@@ -239,11 +253,17 @@ class WalkController(QObject):
         outliner = getattr(mw, "outliner", None)
         return outliner is not None and outliner.isAncestorOf(obj)
 
+    def prime_look(self) -> None:
+        """Call when a right-drag look starts: seed the warp reference with the
+        cursor's live position so the first move yields a small delta instead
+        of a jump from wherever the last look left it."""
+        self._warp = self._cursor_xy()
+
     def look(self, ev) -> bool:
-        """Mouse-move entry point (viewport.mouseMoveEvent). Returns True when
-        the view changed. The cursor is re-centred after every real look so
-        travel never runs out at the screen edge; the synthetic move-event that
-        follow hits the dead zone below."""
+        """Right-drag mouse-move entry point (viewport.mouseMoveEvent). Returns
+        True when the view changed. The cursor is re-centred after every real
+        look so travel never runs out at the screen edge; the synthetic
+        move-event that follows hits the dead zone below."""
         gp = ev.globalPosition()
         cur = (float(gp.x()), float(gp.y()))
         if self._warp is None:

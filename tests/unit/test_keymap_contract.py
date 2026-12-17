@@ -143,17 +143,20 @@ def test_walk_key_bound():
     assert hits == ["walk"]
 
 
-def test_walk_freezes_other_keys():
-    """While walk_active, dispatch answers ONLY '/' (the exit route); the
-    movement keys (w/s/d...) and Escape stay frozen for the walk filter."""
+def test_walk_leaves_keymap_live():
+    """Walk mode does NOT freeze the keymap: edit actions keep answering while
+    walking (the walker's event filter, not dispatch, shadows the movement
+    letters — covered in tests/unit/test_walk_mode.py)."""
     km = Keymap()
     hits = []
     km.handlers.update({b.action: (lambda a=b.action: hits.append(a))
                         for b in SPEC_BINDINGS})
     km.state["walk_active"] = True
-    for key in ("w", "e", "r", "s", "d", "f", "[", "]", "`", "*"):
-        assert km.dispatch(key) is None
-    assert km.dispatch("Escape") is None    # Esc belongs to the walk filter
-    assert not hits
-    assert km.dispatch("/") == "toggle_walk"  # '/' still exits the mode
+    assert km.dispatch("r") == "gizmo_scale"
+    assert km.dispatch("f") == "focus_selection"
+    assert km.dispatch("Delete") == "delete_selected"
+    assert km.dispatch("`") == "toggle_diagnostics"
+    assert km.dispatch("/") == "toggle_walk"       # the exit route
+    assert hits == ["gizmo_scale", "focus_selection", "delete_selected",
+                    "toggle_diagnostics", "toggle_walk"]
 

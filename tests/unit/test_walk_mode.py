@@ -141,24 +141,58 @@ def test_strafe_right_uses_screen_right_vector(qapp):
     assert abs(w.vel[2] - (-sa * w.speed)) < w.speed * 0.02
 
 
-def test_exit_restores_orbit_band(qapp):
+def test_exit_leaves_camera_untouched(qapp):
+    """The Esc-snap bug guard: exit must NOT move or tilt the camera. The eye
+    position and gaze direction survive exactly; only the orbit arm is
+    re-anchored (along the current view ray) so later dolly/pan work."""
     win = _win(qapp)
     w = win.viewport.walk
     w.enter()
-    w.look_pixels(0.0, -40.0)             # pitch up (negative elevation)
-    w.eye[0] += 123.0
+    w.yaw = w._yaw_t = 0.7
+    w.elev = w._elev_t = -0.25            # mid-air, looking up-left of straight
+    w.eye = [15.0, 220.0, -340.0]
+    w._write_camera()                     # rig now sits at this eye/gaze
+    c = win.viewport.camera
+    pos0 = c.position()
+    g0 = [c.target[i] - pos0[i] for i in range(3)]
+    n0 = math.sqrt(sum(v * v for v in g0))
     saved = w._saved_dist
     w.exit()
-    c = win.viewport.camera
     assert not w.active
-    assert w.elev == w._elev_t            # in-flight look lands on exit
-    assert c.elevation >= 0.0 and c.elevation <= math.radians(30.0)
-    assert abs(c.distance - saved) < 1e-9
-    # pivot sits straight ahead of the eye on the horizontal heading:
-    # target = eye + fh*d,  fh = (-sin yaw, 0, cos yaw)
-    fh = (-math.sin(w.yaw), 0.0, math.cos(w.yaw))
-    assert abs(c.target[0] - (w.eye[0] + fh[0] * saved)) < 1e-9
-    assert abs(c.target[2] - (w.eye[2] + fh[2] * saved)) < 1e-9
+    pos1 = c.position()
+    assert max(abs(pos1[i] - pos0[i]) for i in range(3)) < 1e-9   # eye unchanged
+    g1 = [c.target[i] - pos1[i] for i in range(3)]
+    n1 = math.sqrt(sum(v * v for v in g1))
+    assert max(abs(g1[i] / n1 - g0[i] / n0) for i in range(3)) < 1e-9  # gaze unchanged
+    # elevation preserved (not clamped) — that clamp was the tilt source
+    assert abs(c.elevation - (-0.25)) < 1e-9
+    # the arm becomes the saved orbit distance so the wheel doesn't jump
+    assert abs(c.distance - max(c._clamp_dist(saved), WALK_PIVOT)) < 1e-9
+    # and target sits on the same ray: eye + gaze_unit * distance
+    gu = [g0[i] / n0 for i in range(3)]
+    for i in range(3):
+        assert abs(c.target[i] - (pos1[i] + gu[i] * c.distance)) < 1e-6
+
+
+def test_edit_keys_fire_while_walking(qapp):
+    """The walk event filter shadows ONLY the movement letters; unrelated edit
+    shortcuts still reach the keymap when walking (issue 2)."""
+    win = _win(qapp)
+    w = win.viewport.walk
+    vp = win.viewport
+    w.enter()
+    # r (scale gizmo) is not a movement key -> passes through unconsumed
+    assert w.eventFilter(vp, _key(QEvent.KeyPress, Qt.Key_R)) is False
+    # ... and lands on the real keymap handler:
+    fired = []
+    win.keymap.handlers["gizmo_scale"] = lambda: fired.append("scale")
+    win.keyPressEvent(_key(QEvent.KeyPress, Qt.Key_R, "r"))
+    assert fired == ["scale"]
+    # w IS a movement key -> the filter CONSUMES it, so in the live chain the
+    # event never reaches MainWindow.keyPressEvent and gizmo_translate cannot
+    # fire (Qt stops delivery when an eventFilter returns True).
+    assert w.eventFilter(vp, _key(QEvent.KeyPress, Qt.Key_W)) is True
+    assert w._keys == {"fwd"}
 
 
 def test_escape_and_capture_scope(qapp):

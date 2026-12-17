@@ -1374,24 +1374,29 @@ drop-in survives a re-import.
   Session-only, like the other camera settings (no key chord; menu surface).
 - **Walk mode (`/`)** — app addition (2026-12-17): press `/` to drop into a
   first-person walker. `W A S D` move along the heading (yaw only — looking
-  down doesn't slow you), the **mouse looks around** (the cursor is warped
-  back to the viewport centre each move — a soft pointer lock, not a real
-  capture), `Shift` sprints ×3, `Q`/`E` (also `Space`/`Ctrl`) rise/sink, and
-  the **wheel tunes walk speed** (10–1200 u/s, default 150). Motion is
+  down doesn't slow you), **right-drag looks around** (the cursor is warped
+  back to the viewport centre *while the button is held* — a soft pointer
+  lock), `Shift` sprints ×3, `Q`/`E` (also `Space`/`Ctrl`) rise/sink, and the
+  **wheel tunes walk speed** (10–1200 u/s, default 150). Motion is
   exponentially damped, mirroring the orbit rig's feel: the mouse drives a
   yaw/pitch *target* the camera eases toward (~80 ms time constant) and the
   walk velocity glides toward the key-desired vector (~150 ms), so taps never
-  jerk the view and releases coast to a stop. While active the keymap answers
-  only `/` (exit route) — `w/e/r/s/f/d/…` never touch the gizmo or selection
-  — and viewport clicks, double-click fly-to and wheel-dolly are ignored.
-  `Esc` also exits (before any dialog behind it gets its Esc). On exit the
-  orbit rig is restored: heading kept, pivot placed at the saved orbit
-  distance straight ahead of the eye, elevation re-clamped to the 0–30° band.
-  Implemented as `app/walk.py` driving the existing `OrbitCamera` (pivot kept
-  4 units ahead, so paint, picking and post-FX read the same state as always);
-  scene loads / camera tweens happening under the walker disarm it on the next
-  tick ("camera moved externally"). Session-only like the other camera
-  settings — never written to `scene.json`, not present in the HTML export.
+  jerk the view and releases coast to a stop. **Walking never blocks editing**:
+  left-click selects, the transform gizmo drags, and every edit shortcut keeps
+  working; only the five letters the walker consumes itself (`w`/`e`/`q`/`s`/
+  `d` → translate/rotate/space/select/duplicate hotkeys) are shadowed — reach
+  those through the Transform/View/Edit menus, or release the keys by exiting.
+  Double-click releases a dragged link arrow but skips the fly-to (a camera
+  tween would fight the walker). `Esc` or `/` exits and **leaves the camera
+  exactly where you stood** — eye and gaze untouched; only the orbit arm is
+  re-anchored along the current view ray to the saved orbit distance, so the
+  wheel doesn't jump afterwards (the earlier horizontal-pivot + pitch-clamp
+  restore snapped the view — fixed 2026-12-18). Implemented as `app/walk.py`
+  driving the existing `OrbitCamera` (pivot kept 4 units ahead, so paint,
+  picking and post-FX read the same state as always); scene loads / camera
+  tweens happening under the walker disarm it on the next tick ("camera moved
+  externally"). Session-only like the other camera settings — never written to
+  `scene.json`, not present in the HTML export.
 
 ---
 
@@ -1515,7 +1520,7 @@ the tree forwards every press to the keymap/menu chain first (§2).
 | `[` / `]` | Camera pose history prev / next |
 | `` ` `` (backtick) | Diagnostics overlay on/off: bounding boxes of the visible splat-bundle blocks; green = the 12 nearest, dark red = the rest (§7.1a) |
 | `*` | LOD ring overlay on/off: wire spheres around the eye at each ring boundary, visible blocks coloured by wanted LOD level (§7.1a) |
-| `/` | **Walk mode** on/off — first-person WASD + mouse look, Q/E rise/sink; keys frozen for other actions while walking (§8) |
+| `/` | **Walk mode** on/off — first-person WASD move + **right-drag** look, Q/E rise/sink; editing stays live (§8) |
 | `Ctrl+Enter` | (inside text popup) commit text / create topic |
 | `F12` | Toggle **fullscreen viewport mode** — whole display, chrome hidden (§2) |
 | `Esc` | (inside text popup) close + revert un-applied preview · exit fullscreen mode (§2) · exit walk mode first (§8) |
@@ -1561,7 +1566,8 @@ viewport keys even when the gallery is open beside the 3D view.
 | Middle-drag | Pan up/down (world Y) |
 | Right-drag | Orbit |
 | Wheel | Dolly |
-| Walk mode: move mouse | Look around — cursor re-centred per move (soft pointer lock, §8) |
+| Walk mode: right-drag | Look around — cursor re-centred while the button is held (§8) |
+| Walk mode: left-click / drag | Select objects and drag the gizmo — editing stays live (§8) |
 | Walk mode: wheel | Tune walk speed (10–1200 u/s) instead of dollying (§8) |
 | Gizmo drag | Move/rotate/scale with live link-curve rebuild |
 | Drag `.glb` / `.ply` / `.splat` / `lod-meta.json` onto window | Import asset(s) (a LOD bundle needs `splat.lod_bundles`, §7.1a) |
@@ -1787,15 +1793,22 @@ viewport keys even when the gallery is open beside the 3D view.
   Chrome rejects (RED, UNSIGNED_BYTE) reads there; read it as
   (RGBA, UNSIGNED_BYTE) with `UNPACK_ALIGNMENT = 1` (test-tool knowledge —
   the viewer itself only samples coverage).
-- **Walk mode gaps (2026-12-17, §8)**: no collisions and no floor snap — the
+- **Walk mode gaps (2026-12-18, §8)**: no collisions and no floor snap — the
   eye keeps the height walk started at and you can glide straight through
-  topics, fillers and the ground plane; mouse look is a cursor-warp trick, not
-  OS pointer lock, so a click outside the window or a second monitor edge can
-  interrupt it; `Esc` while walking is swallowed by walk mode (a modal dialog
-  behind it needs a second Esc); movement keys are captured only inside the
-  main-window/outliner widget chain — text fields, menus, spinners and foreign
-  top-levels (gallery) keep typing normally, meaning WASD does nothing if some
-  other window holds focus; desktop-only, not in the HTML export viewer.
+  topics, fillers and the ground plane; look is a cursor-warp trick bound to
+  the **right button** (release it and the cursor is free for selecting/dragging
+  again), not OS pointer lock, so a second monitor edge can still stop a
+  look-drag; the movement letters `w`/`e`/`q`/`s`/`d` shadow their gizmo/select/
+  duplicate hotkeys while walking (the menus still reach them); `Esc` while
+  walking is swallowed by walk mode (a modal dialog behind it needs a second
+  Esc); double-click fly-to is suppressed while walking — a camera tween would
+  fight the walker and self-disarm it (link-arrow release still works);
+  movement keys are captured only inside the main-window/outliner widget
+  chain — text fields, menus, spinners and foreign top-levels (gallery) keep
+  typing normally, meaning WASD does nothing if some other window holds focus;
+  desktop-only, not in the HTML export viewer. Exit never snaps the camera
+  (fixed 2026-12-18: the old orbit restore re-clamped the pitch and moved the
+  eye — now the pivot simply re-anchors along the current view ray).
 - **Not wired**: USDZ export/import existed latently in the web bundle and is
   not exposed here.
 - **Known gaps** (PLAN §7): framing-matched SSIM harness (Phase 13),
@@ -1821,7 +1834,7 @@ viewport keys even when the gallery is open beside the 3D view.
 | **Re-Arrange Map (§6.15)**: timestamp order + no-overlap layout | pure algorithm `src/mindmap/render/relayout.py` (seed wedges → AABB relax → compact → scale-out), viewport action + window helper `src/mindmap/app/viewport_relayout.py`, tests `tests/unit/test_relayout.py` |
 | **Camera Clipping Planes (§6.16)**: live near/far sliders | state + clamps `src/mindmap/render/camera.py` (`set_clipping`), viewport action `app/viewport_actions.py`, modeless dialog `src/mindmap/app/clipping.py`, consumers `viewport_paint.py`/`viewport_pick.py`/`viewport_postfx.py`, tests `tests/unit/test_clipping.py` |
 | **Free Zoom (View)**: dolly clamp 100–800 → 5–20000 | state + rails `src/mindmap/render/camera.py` (`free_zoom`, `set_free_zoom`, `FREE_MIN/MAX_DISTANCE`), viewport action `app/viewport_actions.py` (`toggle_free_zoom`), menu toggle `app/menubar.py`, action `app/window.py`, tests `tests/unit/test_free_zoom.py` |
-| **Walk mode (`/`, §8)**: first-person WASD + mouse look | controller + key-capture filter `src/mindmap/app/walk.py` (`WalkController`), binding + freeze guard `app/keymap.py` (`toggle_walk`, `walk_active`), viewport hooks `app/viewport.py` (move/press/dblclick/wheel branches), handler `app/window.py`, tests `tests/unit/test_walk_mode.py` + `tests/unit/test_keymap_contract.py` |
+| **Walk mode (`/`, §8)**: first-person WASD + right-drag look, editing stays live | controller + movement-key filter `src/mindmap/app/walk.py` (`WalkController`), binding `app/keymap.py` (`toggle_walk`), viewport hooks `app/viewport.py` (RMB-look branch in move, selection/gizmo still live, dblclick arrow-release, wheel→speed), handler `app/window.py`, tests `tests/unit/test_walk_mode.py` + `tests/unit/test_keymap_contract.py` |
 | Sub-scenes (`o`): seed, folder naming, link persistence | `src/mindmap/app/subscene.py` |
 | HTML viewer export: scenes/assets/textures packing, payload, viewer | `src/mindmap/htmlexport/` (`collect.py`, `build.py`, `bake.py`, `pack.py`, `style.py` + `static/*.js`), GUI glue `src/mindmap/app/export_html.py`, CLI `--export-html` / `MINDMAP_EXPORT` |
 | Image attachments: uid store, sidecar tags, search | `src/mindmap/images.py` (Qt-free), `src/mindmap/app/images_ui.py` |

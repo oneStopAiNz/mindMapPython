@@ -81,9 +81,10 @@ SPEC_BINDINGS: tuple[Binding, ...] = (
                  "blocks coloured by wanted level)"),
     Binding("/", "toggle_walk",
             note="app addition (2026-12-17): first-person walk mode on/off — "
-                 "WASD move, mouse look, Shift sprint, Q/E (or Space/Ctrl) "
-                 "rise/sink, wheel tunes speed; Esc or / exits; other bare "
-                 "keys are inert while walking (app/walk.py)"),
+                 "WASD move, right-drag look, Shift sprint, Q/E (or Space/Ctrl) "
+                 "rise/sink, wheel tunes speed; Esc or / exits (camera stays "
+                 "put). Editing stays live — the walker's event filter shadows "
+                 "only the movement letters; other keys + clicks still work"),
     Binding("Enter", "commit_text", when=("text_popup_open", "ctrl_held"),
             note="only inside the text popup (textAreaEvent); empty selection "
                  "path deletes current selection then creates topic (spec §7.8)"),
@@ -104,22 +105,23 @@ class Keymap:
         "show_text_popup": False,
         "gizmo_enabled": True,      # TransformControls.enabled default in original
         "ctrl_held": False,
-        "walk_active": False,       # app/walk.py: '/' first-person mode owns keys
+        "walk_active": False,       # app/walk.py walking (set on enter/exit; the
+                                    # walker's event filter, not dispatch, owns keys)
     })
 
     def register(self, action: str, handler: Callable[[], None]) -> None:
         self.handlers[action] = handler
 
     def dispatch(self, key: str, *, ctrl: bool = False) -> Optional[str]:
-        """Return action name executed (for tests/logging). Mirrors handler order."""
+        """Return action name executed (for tests/logging). Mirrors handler order.
+        Note: walk mode (app/walk.py) does NOT freeze the keymap — edit keys
+        stay live while walking. The walker's own event filter swallows the
+        movement letters (W/A/S/D/Q/E…) before they ever reach this method."""
         self.state["ctrl_held"] = ctrl
         popup = self.state["show_text_popup"]
-        walking = self.state.get("walk_active", False)
         for b in SPEC_BINDINGS:
             if b.key != key:
                 continue
-            if walking and b.key != "/":
-                continue  # walk mode owns the keyboard; only '/' exits
             if "text_popup_open" in b.when:
                 if not popup or not ctrl:
                     continue

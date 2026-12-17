@@ -297,7 +297,10 @@ class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
 
     # ------------------------------------------------------------------ qt events
     def mousePressEvent(self, e):
-        if not self.ctx or self.walk.active:
+        if not self.ctx:
+            return
+        if self.walk.active and e.button() == Qt.RightButton:
+            self.walk.prime_look()      # seed look delta; no pan/orbit drag
             return
         x, y = e.position().x(), e.position().y()
         if e.button() == Qt.LeftButton and self.select_mode and self.gizmo.visible:
@@ -332,10 +335,6 @@ class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
             self.update()
 
     def mouseMoveEvent(self, e):
-        if self.walk.active:
-            if self.walk.look(e):
-                self.update()
-            return
         x, y = e.position().x(), e.position().y()
         if self._gizmo_dragging:
             o, d = self._ray(x, y)
@@ -349,6 +348,19 @@ class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
                     # link = arrow anchor pinned by the drag; curve follows live
                     self._rebuild_dynamic()
             self.update()
+            return
+        if self.walk.active:
+            # Walk mode: RIGHT-drag looks (cursor stays centred while held);
+            # with no button down the cursor is free so hovering the gizmo and
+            # left-click editing keep working — walking never blocks editing.
+            if e.buttons() & Qt.RightButton:
+                if self.walk.look(e):
+                    self.update()
+                return
+            if self.select_mode and self.gizmo.visible and self._drag is None:
+                o, d = self._ray(x, y)
+                self.gizmo.hover = self.gizmo.pick(o, d, np.array(self.camera.position()))
+                self.update()
             return
         if self.select_mode and self.gizmo.visible and self._drag is None:
             o, d = self._ray(x, y)
@@ -383,6 +395,13 @@ class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
 
     def mouseDoubleClickEvent(self, e):
         if self.walk.active:
+            # Editing stays alive while walking: a double-click may still
+            # release a dragged link arrow, but the fly-to tween would steal
+            # the camera rig (disarming the walker) — navigation is skipped.
+            sel = self.pick(e.position().x(), e.position().y())
+            if sel and sel[0] == "link" and self.release_link_arrow(sel[1]):
+                self._select_at(sel)
+                self.on_status("link arrow released to midpoint")
             return
         sel = self.pick(e.position().x(), e.position().y())
         if sel:
