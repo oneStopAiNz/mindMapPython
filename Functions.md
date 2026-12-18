@@ -1248,7 +1248,8 @@ viewport); plan: `.opencode/plan/splatLODimplmentation.md`)
   the camera stay visible even when their centre is behind the eye (an earlier depth
   test on the centre left holes in the foreground).
 - **Measured** (heavy bundle, RTX 2060, `--perf 1500`, authored view, sh_degree 1,
-  budget 6 M (the default now), nearest-first — pre-ramp figures, kept for reference;
+  budget 6 M (the default then; shipped config is 8 M now — §11 floor table of
+  plan redesignSplatRender.md), nearest-first — pre-ramp figures, kept for reference;
   the ramp changes the level mix, re-measure with `--perf 1500`):
   15.3 ms per frame against a 16.7 ms (60 fps) target;
   at a 2.4 M budget it was 13.9 ms with 3 blocks at full resolution;
@@ -1331,7 +1332,12 @@ viewport); plan: `.opencode/plan/splatLODimplmentation.md`)
   `atlas_sorts`/`atlas_sort_n` (span sorted), `atlas_baked`/`atlas_rows`/
   `atlas_m` (dense attribute state), `atlas_tight`/`atlas_skipped`/
   `atlas_pressure` (intake throttle), `atlas_checked`/`atlas_bad` (check
-  mode), `lod_gpu_pruned` (atlas slots aged out). Measured (heavy bundle,
+  mode), `lod_gpu_pruned` (atlas slots aged out), and the honest GPU-side
+  stage times `splat_sort_gpu_ms`/`splat_draw_gpu_ms` — GL_TIME_ELAPSED
+  query pairs (`render/gputimer.py`, non-blocking, collected one paint
+  behind) bracketing the sort chain and the draw; the submission-side
+  `atlas_sort_ms`/`atlas_draw_ms` EMAs understate the true GPU sort cost
+  several-fold. Measured (heavy bundle,
   RTX 2060, bench 220f warm60 + converge gate): static 30.0 ms vs 41.9
   per-record, orbit 118.7 vs 186.8, converged still 29.5 vs 38.7, walk
   spin probes hole-free, per-record splat cache 0 MB.

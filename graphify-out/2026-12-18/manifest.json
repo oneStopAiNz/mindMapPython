@@ -610,9 +610,9 @@
     "semantic_hash": ""
   },
   "Functions.md": {
-    "mtime": 1797562468.8009317,
-    "seen": 1797562556.2281656,
-    "ast_hash": "05cd3396700f8832e5e9e50b8e1b66f1",
+    "mtime": 1797565804.9550376,
+    "seen": 1797565812.4848325,
+    "ast_hash": "9b9c129e668fcbf319b3a19dcd8ef4f3",
     "semantic_hash": ""
   },
   "src/mindmap/app/subscene.py": {
@@ -1186,9 +1186,9 @@
     "semantic_hash": ""
   },
   "config/mindmap.json": {
-    "mtime": 1797516360.5367024,
-    "seen": 1797528173.9783883,
-    "ast_hash": "18f7509342586c28c72bf626f007f1d9",
+    "mtime": 1797581070.6277962,
+    "seen": 1797581439.4107502,
+    "ast_hash": "a50c880890d3dcc81727dae1ee332dff",
     "semantic_hash": ""
   },
   "src/mindmap/config.py": {
@@ -1324,9 +1324,9 @@
     "semantic_hash": ""
   },
   "src/mindmap/app/viewport_splat_refine.py": {
-    "mtime": 1797560864.1979134,
-    "seen": 1797562394.7882066,
-    "ast_hash": "d107979bf1fbed619e3940d2a59c3a16",
+    "mtime": 1797565383.113188,
+    "seen": 1797565719.2951064,
+    "ast_hash": "2f8cfb6c6472d129ecba83bb34bd9871",
     "semantic_hash": ""
   },
   "tests/unit/test_splat_refine.py": {
@@ -1378,9 +1378,9 @@
     "semantic_hash": ""
   },
   ".opencode/plan/next_session_prompt.md": {
-    "mtime": 1797418242.1717572,
-    "seen": 1797418473.0801866,
-    "ast_hash": "770dc001f9b2413972a5a8ad83ef4f01",
+    "mtime": 1797581402.029663,
+    "seen": 1797581439.4107502,
+    "ast_hash": "e4ac62ca5936734b0a964467e4ed88fd",
     "semantic_hash": ""
   },
   "src/mindmap/app/viewport_diag.py": {
@@ -2320,9 +2320,9 @@
     "semantic_hash": ""
   },
   ".opencode/plan/redesignSplatRender.md": {
-    "mtime": 1797562533.8065863,
-    "seen": 1797562556.2281656,
-    "ast_hash": "86a2d090490d9de7f9bfcebc1cf209f0",
+    "mtime": 1797581375.3653607,
+    "seen": 1797581439.4107502,
+    "ast_hash": "c306cd29a3a5402ef484580c5286bf52",
     "semantic_hash": ""
   },
   "src/mindmap/render/splatsort_dense.py": {
@@ -2335,6 +2335,18 @@
     "mtime": 1797561004.5303385,
     "seen": 1797562394.7882066,
     "ast_hash": "eaa26e542de58f658b8bb4fad6abd84d",
+    "semantic_hash": ""
+  },
+  "testing/LodDiagnostics/splat_cmp_paths.py": {
+    "mtime": 1797581142.315804,
+    "seen": 1797581439.4107502,
+    "ast_hash": "cc57598e1a184da9fab2f1e552fa252a",
+    "semantic_hash": ""
+  },
+  "testing/LodDiagnostics/splat_self_drain.py": {
+    "mtime": 1797581125.0823016,
+    "seen": 1797581439.4107502,
+    "ast_hash": "5a3ef74b3a82ac5cddf2761995bb34ae",
     "semantic_hash": ""
   }
 }

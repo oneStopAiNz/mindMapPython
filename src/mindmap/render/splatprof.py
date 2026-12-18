@@ -5,6 +5,7 @@ the env flag is set."""
 
 from __future__ import annotations
 
+import os as _os
 from contextlib import contextmanager
 
 import numpy as np
@@ -84,3 +85,25 @@ def atlas_rpx(atlas, order_buf, slots, M, view, focal, max_radius,
         return out
     except Exception:                       # noqa: BLE001 — probe only
         return None
+
+
+def atlas_probe(atlas, draw, st, M, view, focal, max_radius):
+    """PROFILE=1 atlas-side probe (moved out of viewport_splat_atlas for the
+    500-line rule): indirect instanceCount + the quad-radius twin at both ends
+    of the survivor list (why does fill blow?). Silent unless the env is set."""
+    if _os.environ.get("MINDMAP_SPLAT_PROFILE") != "1":
+        return
+    try:
+        ic = int(np.frombuffer(draw.buf_cmd.read(size=4, offset=4), "u4")[0])
+        st["atlas_ic"] = ic
+        if ic > 32:
+            head = np.frombuffer(draw.buf_order.read(size=64), "u4", count=16)
+            tail = np.frombuffer(
+                draw.buf_order.read(size=64, offset=(ic - 16) * 4),
+                "u4", count=16)
+            st["atlas_rpx_far"] = atlas_rpx(atlas, draw.buf_order, head,
+                                            M, view, focal, max_radius)
+            st["atlas_rpx_near"] = atlas_rpx(atlas, draw.buf_order, tail,
+                                             M, view, focal, max_radius)
+    except Exception:                       # noqa: BLE001 — probe only
+        pass

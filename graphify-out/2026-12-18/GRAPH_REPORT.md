@@ -1,17 +1,17 @@
 # Graph Report - mindMapPython  (2026-12-18)
 
 ## Corpus Check
-- 226 files · ~794,441 words
+- 228 files · ~797,421 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 11 file(s) not represented in the graph (top: .glb 5, (none) 2, .ico 1)
 
 ## Summary
-- 3688 nodes · 7776 edges · 173 communities (118 shown, 55 thin omitted)
-- Extraction: 90% EXTRACTED · 10% INFERRED · 0% AMBIGUOUS · INFERRED: 747 edges (avg confidence: 0.88)
+- 3695 nodes · 7794 edges · 176 communities (122 shown, 54 thin omitted)
+- Extraction: 90% EXTRACTED · 10% INFERRED · 0% AMBIGUOUS · INFERRED: 748 edges (avg confidence: 0.88)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `db51df66`
+- Built from commit: `250cb2d2`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -72,15 +72,15 @@
 - timecode.py
 - test_html_export.py
 - test_corpus_schema.py
-- test_subscene.py
+- _FakeViewport
 - asr.py
 - ProgressOverlay
 - .__init__
-- ._paint_splats
+- viewport_splat_atlas.py
 - test_asset_interactivity.py
 - TopicEntity
 - test_image_store.py
-- viewport_splat_refine.py
+- viewport_diag.py
 - ImageUIMixin
 - PickMixin
 - test_video_pipeline.py
@@ -102,10 +102,11 @@
 - BinView
 - test_fillers.py
 - mm-math.js
+- pathlib
 - mm-pick.js
 - SceneLibrary
 - SplatBundleMixin
-- sceneops.py
+- LinkHelperAdapter
 - Viewport
 - test_color_popup.py
 - tree2scene.py
@@ -129,11 +130,11 @@
 - .__init__
 - RefineStatus
 - PoseHistory
-- SplatLodMixin
+- _ema
 - test_keymap_contract.py
 - test_splat_integration.py
-- component_colors
-- GpuDenseSorter
+- test_color_popup.py
+- viewport_splats.py
 - GpuSplatSorter
 - ImageCanvas
 - mm-splat.js
@@ -148,31 +149,38 @@
 - test_free_zoom.py
 - blur_weights
 - AtlasDraw
-- test_outliner_badge_is_orange_in_column_one
+- test_relayout.py
 - viewport_postfx.py
 - ColorPopupMixin
 - test_walk_mode.py
 - OutlinerDock
+- test_sog_lod_select.py
 - walk_pop_probe.py
 - AddTopicDialog
-- audio.py
+- json
 - live_words
 - BinBuilder
 - SplatUploadMixin
-- history.py
-- test_splat_lod_cap_state_and_cancel
-- lod_diag.py
-- _PaintStub
-- search
+- Tween
+- GpuCache
+- make_icon.py
+- SplatAtlasMixin
+- _FakeAtlas
 - time
-- FakeTex
-- gui
+- lod_diag.py
+- FakeCtx
+- _VideoWorker
+- box_vertices
+- fade_table
 - os
-- FakeViewport
+- sphere_vertices
 - embed_images
-- FakeFbo
-- test_monkeypaw_scene_outlines_by_assigned_text
+- _Bundle
 - _OutlineTree
+- _StubAttachDialog
+- test_lighted_asset_feeds_the_shared_light_pool
+- test_dragon_ply_real_capture
+- resolve_mode
 - trs
 
 ## God Nodes (most connected - your core abstractions)
@@ -188,8 +196,6 @@
 10. `OrbitCamera` - 34 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `test_block_priority_favors_centre_over_edge_and_behind()` --calls--> `block_priority()`  [INFERRED]
-  tests/unit/test_splat_refine.py → src/mindmap/app/viewport_splat_refine.py
 - `test_color_panel_rows_are_independent()` --uses--> `ColorPanel`  [INFERRED]
   tests/unit/test_color_popup.py → src/mindmap/app/dialogs.py
 - `test_scene_entity_of_reuses_typed_instance()` --uses--> `AssetEntity`  [INFERRED]
@@ -198,15 +204,17 @@
   tests/unit/test_image_attach.py → src/mindmap/app/image_canvas.py
 - `test_dialog_values()` --uses--> `VideoImportDialog`  [INFERRED]
   tests/unit/test_video_import_qt.py → src/mindmap/app/videoimport.py
+- `test_camera_defaults_follow_spec()` --uses--> `OrbitCamera`  [INFERRED]
+  tests/unit/test_clipping.py → src/mindmap/render/camera.py
 
 ## Import Cycles
 - 2-file cycle: `src/mindmap/ai/asr.py -> src/mindmap/ai/pipeline.py -> src/mindmap/ai/asr.py`
 
-## Communities (173 total, 55 thin omitted)
+## Communities (176 total, 54 thin omitted)
 
 ### Community 0 - "main.py"
-Cohesion: 0.15
-Nodes (10): check(), _data_root(), _env_tune_runtime(), export_cli(), tune(), main(), default_layout(), test_default_layout_deterministic_grid() (+2 more)
+Cohesion: 0.10
+Nodes (18): check(), _data_root(), _env_tune_runtime(), export_cli(), tune(), gui(), _export_quit(), snap() (+10 more)
 
 ### Community 1 - "build_text_mesh"
 Cohesion: 0.06
@@ -225,12 +233,12 @@ Cohesion: 0.17
 Nodes (20): _clamp_axis(), clamp_offset_abs(), clamp_offset_delta(), clamp_rot_abs(), clamp_rot_delta(), clamp_size_abs(), clamp_size_delta(), compose_text_offset() (+12 more)
 
 ### Community 8 - "test_pipeline.py"
-Cohesion: 0.06
-Nodes (17): _cull_pad(), _median_splat_radius(), bounds_from_parts(), AssetError, file_sha1(), _has_draco(), load_payload(), test_add_asset_paths_preserves_moved_asset() (+9 more)
+Cohesion: 0.10
+Nodes (9): AssetError, file_sha1(), _has_draco(), load_payload(), _as_list(), entity_text(), test_load_payload(), test_quarantine_paths() (+1 more)
 
 ### Community 9 - "test_splat_render.py"
-Cohesion: 0.15
-Nodes (10): _draw_cube(), _draw_splats(), test_composite_fades_ao_over_coverage(), test_coverage_attachment_records_splat_alpha(), test_coverage_format_is_float_backed(), test_nearer_opaque_still_occludes_splats(), test_splat_projection_and_colors(), test_splats_blend_over_opaque_behind_them() (+2 more)
+Cohesion: 0.11
+Nodes (12): _draw_cube(), _draw_splats(), scene(), test_composite_fades_ao_over_coverage(), test_coverage_attachment_records_splat_alpha(), test_coverage_format_is_float_backed(), test_nearer_opaque_still_occludes_splats(), test_splat_projection_and_colors() (+4 more)
 
 ### Community 10 - "SceneNavHistory"
 Cohesion: 0.06
@@ -241,12 +249,12 @@ Cohesion: 0.08
 Nodes (19): _click(), _Ctx, _Fbo, _node(), _Obj, _picks(), _Prog, _Stub (+11 more)
 
 ### Community 12 - "AssetEntity"
-Cohesion: 0.12
-Nodes (8): AssetEntity, _heal_and_seat(), resolve_asset_nodes(), _splat_world_aabb(), test_asset_box_colour_tints_parts_by_brightness(), test_asset_entity_handles_numpy_bbox_fields(), test_asset_light_defaults_off_and_text_key(), test_missing_bbox_is_tolerated()
+Cohesion: 0.16
+Nodes (5): AssetEntity, test_asset_box_colour_tints_parts_by_brightness(), test_asset_entity_handles_numpy_bbox_fields(), test_asset_light_defaults_off_and_text_key(), test_missing_bbox_is_tolerated()
 
 ### Community 13 - "numpy"
-Cohesion: 0.07
-Nodes (49): _counts(), test_a_small_q_change_keeps_last_paints_q(), test_boundary_radii_blank_levels_above_the_cap(), test_boundary_radii_grow_by_sqrt2_per_level(), test_cap_confines_the_selection_and_the_blend_partner(), test_cap_never_picks_a_level_the_block_does_not_have(), test_coarsest_level_never_blends_to_a_missing_record(), test_fit_is_the_smallest_offset_inside_the_budget() (+41 more)
+Cohesion: 0.12
+Nodes (27): _counts(), test_a_small_q_change_keeps_last_paints_q(), test_boundary_radii_blank_levels_above_the_cap(), test_boundary_radii_grow_by_sqrt2_per_level(), test_cap_confines_the_selection_and_the_blend_partner(), test_cap_never_picks_a_level_the_block_does_not_have(), test_coarsest_level_never_blends_to_a_missing_record(), test_fit_is_the_smallest_offset_inside_the_budget() (+19 more)
 
 ### Community 14 - "test_undo_history.py"
 Cohesion: 0.06
@@ -257,15 +265,15 @@ Cohesion: 0.08
 Nodes (8): report(), step(), ExportHtmlMixin, SceneOpenMixin, _action_labels(), controls_html(), install_menus(), show_controls_dialog()
 
 ### Community 16 - "test_subscene.py"
-Cohesion: 0.13
-Nodes (8): resolve_subscene_link(), sanitize_scene_name(), subscene_target(), SubSceneMixin, write_basic_subscene(), test_resolve_subscene_link(), test_sanitize_scene_name(), test_subscene_target_folder_named_after_scene()
+Cohesion: 0.08
+Nodes (18): basic_subscene_state(), resolve_subscene_link(), sanitize_scene_name(), subscene_target(), SubSceneMixin, write_basic_subscene(), _FakeWindow, test_asset_selection_stores_link_on_node() (+10 more)
 
 ### Community 17 - "test_link_arrows.py"
-Cohesion: 0.06
-Nodes (37): settle(), _face(), _FakeMouseEvent, y(), _lk3(), test_adapter_rot_scale_writes_dropped(), test_auto_anchor_follows_topics(), test_auto_anchor_is_curve_midpoint() (+29 more)
+Cohesion: 0.13
+Nodes (17): _face(), _FakeMouseEvent, _lk3(), _screen_ray(), test_adapter_rot_scale_writes_dropped(), test_auto_anchor_follows_topics(), test_auto_anchor_is_curve_midpoint(), test_delete_selected_removes_link() (+9 more)
 
 ### Community 18 - "OrbitCamera"
-Cohesion: 0.13
+Cohesion: 0.15
 Nodes (12): OrbitCamera, approx(), test_ground_pan_keeps_height(), test_home_pose_reproduces_start_position(), test_middle_drag_pans_up_down(), test_orbit_right_drag_convention(), test_pan_vertical_clamped(), test_polar_clamp_never_below_floor() (+4 more)
 
 ### Community 19 - "test_fog_toggle.py"
@@ -277,52 +285,48 @@ Cohesion: 0.11
 Nodes (4): Gizmo, ray_segment_dist(), rotmat(), test_gizmo_center_on_adapter()
 
 ### Community 21 - "Client"
-Cohesion: 0.07
-Nodes (23): base_url(), Cancelled, Client, _http_hint(), is_asr_model(), ModelMissing, OllamaError, pick_chat() (+15 more)
+Cohesion: 0.08
+Nodes (21): base_url(), Client, _http_hint(), is_asr_model(), ModelMissing, OllamaError, pick_chat(), _rank_asr() (+13 more)
 
 ### Community 23 - "time"
 Cohesion: 0.12
 Nodes (8): all_assets_resolved(), build_entries(), FrameSampler, main(), now_ms(), pump_events(), purge_payloads(), run()
 
 ### Community 24 - "test_sceneops_sao.py"
-Cohesion: 0.17
-Nodes (10): ground_plane_hit(), tour_step(), test_blur_kernel_matches_three_gaussian(), test_blur_offsets_directional(), test_ground_hit_basic(), test_ground_hit_rejects_upward(), test_tour_double_advance_up_after_down(), test_tour_down_after_up_extra_decrement() (+2 more)
+Cohesion: 0.10
+Nodes (15): fillers_from_json(), fillers_to_json(), ground_plane_hit(), resolve_place(), tour_step(), test_fillers_codec_roundtrip(), test_blur_kernel_matches_three_gaussian(), test_blur_offsets_directional() (+7 more)
 
 ### Community 25 - "splatsort.py"
-Cohesion: 0.11
-Nodes (14): resort_needed(), sort_depths(), sort_order(), scene(), test_two_captures_draw_with_shared_and_distinct_payloads(), test_behind_camera_clamped_not_dropped(), test_depths_increase_away_from_camera(), test_empty_and_single() (+6 more)
+Cohesion: 0.15
+Nodes (11): resort_needed(), sort_order(), test_behind_camera_clamped_not_dropped(), test_depths_increase_away_from_camera(), test_empty_and_single(), test_model_translate_shifts_depth(), test_order_is_far_first(), test_quantization_stable_and_total() (+3 more)
 
 ### Community 26 - "widget.py"
-Cohesion: 0.15
-Nodes (7): billboard_basis(), pick_button(), splash_mesh(), world_button_pos(), test_billboard_basis_faces_camera(), test_pick_button_nearest(), test_splash_mesh_half_disc()
+Cohesion: 0.13
+Nodes (9): billboard_basis(), fan_positions(), pick_button(), splash_mesh(), world_button_pos(), test_billboard_basis_faces_camera(), test_fan_layout_matches_spec_arc(), test_pick_button_nearest() (+1 more)
 
 ### Community 27 - "outliner.py"
-Cohesion: 0.15
+Cohesion: 0.17
 Nodes (9): count_label(), display_name(), _dot_icon(), one_line(), scene_signature(), topic_badge(), add_topic(), test_scene_signature_detects_time_change() (+1 more)
 
 ### Community 28 - "distill.py"
 Cohesion: 0.12
-Nodes (21): build_plan(), distill(), map_windows(), _plan_from_candidates(), _plan_is_weak(), clamp_words(), _clean(), DistillError (+13 more)
+Nodes (22): build_plan(), distill(), map_windows(), _plan_from_candidates(), _plan_is_weak(), Cancelled, clamp_words(), _clean() (+14 more)
 
 ### Community 29 - "fullscreen.py"
 Cohesion: 0.10
 Nodes (8): _env(), _fs_inset(), FullscreenMixin, _MONITORINFO, _on_windows(), _POINT, _RECT, _WINDOWPLACEMENT
 
 ### Community 33 - "relayout.py"
-Cohesion: 0.07
-Nodes (20): RelayoutMixin, RelayoutUIMixin, _asset_extent(), build_tree(), _compact(), default_label_width(), effective_times(), face_label_width() (+12 more)
-
-### Community 35 - "mb"
-Cohesion: 0.09
-Nodes (3): PaintMixin, mb(), test_lighted_asset_feeds_the_shared_light_pool()
+Cohesion: 0.08
+Nodes (19): RelayoutMixin, _asset_extent(), build_tree(), _compact(), default_label_width(), effective_times(), face_label_width(), measure() (+11 more)
 
 ### Community 37 - "viewport_paint.py"
 Cohesion: 0.14
-Nodes (8): anchor_to_control(), arrow(), box_edges(), catmull(), cube_geometry(), link_anchor(), link_control(), test_helper_is_control_and_anchor_snaps_to_curve()
+Nodes (9): _link_payloads(), anchor_to_control(), arrow(), box_edges(), catmull(), cube_geometry(), link_anchor(), link_control() (+1 more)
 
 ### Community 38 - "json"
-Cohesion: 0.09
-Nodes (24): as_rgb01(), decode_scene(), dump_scene(), encode_scene(), _euler(), hex_to_rgb01(), _num_or_none(), rgb01_to_hex() (+16 more)
+Cohesion: 0.11
+Nodes (21): decode_scene(), dump_scene(), encode_scene(), _euler(), _num_or_none(), _ueuler(), _uv3(), _v() (+13 more)
 
 ### Community 40 - "htmlexport/__init__.py"
 Cohesion: 0.10
@@ -333,8 +337,8 @@ Cohesion: 0.29
 Nodes (5): glb_files(), test_assets_present(), test_glb_loads_in_trimesh(), test_glb_parses(), test_scene_budget()
 
 ### Community 43 - "SplatAtlasGpu"
-Cohesion: 0.10
-Nodes (9): bytes_per_splat(), SplatAtlasGpu, _sub(), FakeCtx, _payload(), test_bytes_per_splat_matches_the_three_textures(), test_lru_evicts_an_unused_record_when_the_atlas_is_full(), test_records_round_trip_through_their_slots() (+1 more)
+Cohesion: 0.09
+Nodes (6): SplatAtlasGpu, _sub(), _payload(), test_lru_evicts_an_unused_record_when_the_atlas_is_full(), test_records_round_trip_through_their_slots(), test_sh_texels_follow_the_packer_at_the_slot()
 
 ### Community 45 - "pipeline.py"
 Cohesion: 0.13
@@ -342,59 +346,55 @@ Nodes (13): _de_overlap(), _default_workdir(), PipelineCancel, PipelineError, re
 
 ### Community 46 - "test_splat_refine.py"
 Cohesion: 0.07
-Nodes (32): ref(), bundle(), _drive(), _open(), _ready_state(), _Rec, _synthetic(), test_a_failed_record_does_not_block_later_requests() (+24 more)
+Nodes (31): bundle(), _drive(), _open(), _ready_state(), _Rec, _synthetic(), test_a_block_with_its_centre_behind_the_eye_stays_visible(), test_a_failed_record_does_not_block_later_requests() (+23 more)
 
 ### Community 48 - "test_splat_decode.py"
-Cohesion: 0.13
-Nodes (19): _ply(), _std_row(), test_missing_file_kind(), test_payload_not_ready_guard(), test_ply_decode_bakes_values(), test_ply_full_sh_band_stored(), test_ply_incremental_matches_full(), test_ply_median_pivot_and_robust_extent() (+11 more)
+Cohesion: 0.15
+Nodes (18): _ply(), _std_row(), test_missing_file_kind(), test_payload_not_ready_guard(), test_ply_decode_bakes_values(), test_ply_full_sh_band_stored(), test_ply_incremental_matches_full(), test_ply_median_pivot_and_robust_extent() (+10 more)
 
 ### Community 49 - "test_outliner.py"
-Cohesion: 0.22
-Nodes (10): _asset(), _key(), _qt(), test_bare_keymap_keys_reach_the_viewport_from_the_tree(), test_ctrl_chords_fire_from_the_outliner_tree(), test_navigation_keys_stay_in_the_tree(), test_view_menu_toggle_tracks_the_dock(), _topic() (+2 more)
+Cohesion: 0.11
+Nodes (16): _asset(), FakeViewport, _key(), _qt(), _rows(), walk(), test_bare_keymap_keys_reach_the_viewport_from_the_tree(), test_ctrl_chords_fire_from_the_outliner_tree() (+8 more)
 
 ### Community 50 - "test_sog_lod.py"
-Cohesion: 0.05
-Nodes (29): _encode_expmap(), full(), index(), _meta(), test_bounds_contain_the_centres(), test_decode_matches_the_naive_reference(), test_expmap_v3_quaternions_round_trip(), test_invalid_json_is_a_parse_error() (+21 more)
+Cohesion: 0.06
+Nodes (19): _encode_expmap(), full(), index(), ref(), test_bounds_contain_the_centres(), test_decode_matches_the_naive_reference(), test_expmap_v3_quaternions_round_trip(), test_invalid_json_is_a_parse_error() (+11 more)
 
 ### Community 52 - "test_splat_bundle.py"
 Cohesion: 0.14
 Nodes (21): _add(), bundle(), _drive(), test_a_failed_finer_record_is_dropped_not_quarantined(), test_bad_chunk_quarantines_the_bundle(), test_bundle_is_off_without_the_config_flag(), test_chunk_payloads_are_the_decoded_splats_minus_the_pivot(), test_chunks_are_draw_nodes_with_their_own_model_and_bounds() (+13 more)
 
 ### Community 53 - "test_splat_atlas_gpu.py"
-Cohesion: 0.17
-Nodes (5): texel_runs(), _covered(), _naive(), test_texel_runs_cover_exactly_the_naive_texels(), test_texel_runs_source_offsets_follow_the_texel_order()
+Cohesion: 0.11
+Nodes (8): texel_runs(), _covered(), FakeCtx, FakeFbo, FakeTex, _naive(), test_texel_runs_cover_exactly_the_naive_texels(), test_texel_runs_source_offsets_follow_the_texel_order()
 
 ### Community 54 - "json"
-Cohesion: 0.11
-Nodes (18): add_tag(), delete_image(), image_path(), images_dir(), import_image(), import_images(), _norm_owner(), normalize_tags() (+10 more)
+Cohesion: 0.10
+Nodes (20): add_tag(), delete_image(), image_path(), images_dir(), import_image(), import_images(), matches_tags(), _norm_owner() (+12 more)
 
 ### Community 56 - "timecode.py"
 Cohesion: 0.20
 Nodes (9): _all_nodes(), attach_timestamps(), _is_num(), match_time(), parse_tc(), _stamp(), tokenize(), test_match_time_finds_segment_by_keywords() (+1 more)
 
 ### Community 57 - "test_html_export.py"
-Cohesion: 0.09
-Nodes (16): export_scene_html(), _isolated_image_dir(), _make_glb(), mini_root(), read_meta(), ref_off(), _splat_scene(), test_assets_bake_textures_and_dedupe() (+8 more)
+Cohesion: 0.08
+Nodes (17): export_scene_html(), _isolated_image_dir(), _make_glb(), mini_root(), read_meta(), ref_off(), _splat_scene(), test_assets_bake_textures_and_dedupe() (+9 more)
 
 ### Community 58 - "test_corpus_schema.py"
 Cohesion: 0.38
 Nodes (7): corpus_files(), _load(), rotation_is_euler_underscored(), test_corpus_present(), test_filler_contract_fields(), test_top_level_contract_fields(), test_topic_contract_fields()
-
-### Community 59 - "test_subscene.py"
-Cohesion: 0.12
-Nodes (11): basic_subscene_state(), _FakeViewport, _FakeWindow, test_asset_selection_stores_link_on_node(), test_basic_subscene_state_is_minimal_and_loadable(), test_create_cancels_on_empty_name(), test_create_prompts_to_save_unnamed_scene_first(), test_create_subscene_flow() (+3 more)
 
 ### Community 60 - "asr.py"
 Cohesion: 0.08
 Nodes (12): ASRCancel, ASRError, _cuda_ok(), describe(), FasterWhisperBackend, make_backend(), _fw(), _ollama() (+4 more)
 
 ### Community 62 - ".__init__"
-Cohesion: 0.06
-Nodes (15): SplatAtlasMixin, GpuCache, config_path(), load_config(), splat_atlas(), splat_gpu_cache_bytes(), splat_lod_budget(), splat_lod_bundles() (+7 more)
+Cohesion: 0.16
+Nodes (9): config_path(), load_config(), splat_atlas(), splat_gpu_cache_bytes(), splat_lod_budget(), splat_lod_bundles(), splat_lod_cpu_cache_bytes(), splat_lod_density() (+1 more)
 
-### Community 63 - "._paint_splats"
-Cohesion: 0.06
-Nodes (20): atlas_mode(), block_cull_boxes(), _ema(), _slim_key(), splat_cull_params(), aabb_visible(), frustum_planes(), atlas_rpx() (+12 more)
+### Community 63 - "viewport_splat_atlas.py"
+Cohesion: 0.13
+Nodes (7): atlas_mode(), _slim_key(), splat_cull_params(), atlas_rpx(), kept_count(), view_resort_needed(), visible_mask()
 
 ### Community 64 - "test_asset_interactivity.py"
 Cohesion: 0.15
@@ -408,10 +408,6 @@ Nodes (6): TopicEntity, test_entities_share_the_abstract_base(), test_text_offse
 Cohesion: 0.13
 Nodes (12): library(), _png(), _sidecar(), test_add_remove_set_tags_round_trip(), test_delete_image_removes_both_files(), test_image_path_finds_by_sidecar_and_by_glob(), test_import_images_batch_merges_shared_and_per_file_tags(), test_import_renames_source_to_uid_without_collisions() (+4 more)
 
-### Community 67 - "viewport_splat_refine.py"
-Cohesion: 0.09
-Nodes (7): box_vertices(), DiagMixin, LodRingsMixin, sphere_vertices(), test_box_distance_is_zero_inside_and_to_the_nearest_face_or_corner(), test_each_box_is_twelve_edges_on_its_own_extent(), test_sphere_vertices_lie_on_radius_about_centre()
-
 ### Community 70 - "test_video_pipeline.py"
 Cohesion: 0.08
 Nodes (17): FakeClient, _mini_plan(), test_build_plan_falls_back_to_candidates_when_reduce_fails(), test_build_plan_prefers_fallback_over_weak_single_section(), test_build_state_deterministic(), test_build_state_shape_and_links(), test_map_windows_reports_zero_topic_windows_without_dropping_others(), test_pipeline_empty_transcript_raises() (+9 more)
@@ -422,39 +418,39 @@ Nodes (5): exponentialInOut(), flyTo(), OrbitCamera, tweenCamera(), TweenSystem
 
 ### Community 72 - "test_ai_core.py"
 Cohesion: 0.08
-Nodes (23): plan_chunks(), _candidates(), salvage_json(), ensure_plan_assets(), slugify(), _stub_mesh(), StubError, write_stub() (+15 more)
+Nodes (26): AudioError, extract_wav(), find_ffmpeg(), plan_chunks(), slice_wav(), wav_duration(), _wav_is_target(), transcribe() (+18 more)
 
 ### Community 73 - "draw_command"
-Cohesion: 0.23
-Nodes (8): draw_command(), _ctx430(), _read_ic(), _setup(), test_dense_drops_overflow_rows_and_keeps_count_exact(), test_dense_gather_is_deterministic_and_stable_on_ties(), test_dense_legacy_api_still_works(), test_dense_order_is_far_first_permutation_of_rows()
+Cohesion: 0.13
+Nodes (9): GpuDenseSorter, draw_command(), _ctx430(), _read_ic(), _setup(), test_dense_drops_overflow_rows_and_keeps_count_exact(), test_dense_gather_is_deterministic_and_stable_on_ties(), test_dense_legacy_api_still_works() (+1 more)
 
 ### Community 74 - "test_splat_attr.py"
 Cohesion: 0.10
 Nodes (10): attr_cpu(), _ctx430(), _params(), _payload(), sorted_attr(), test_attr_render_matches_the_fat_vertex_program(), test_attr_texture_matches_the_numpy_oracle(), test_indirect_count_is_the_sort_survivor_count() (+2 more)
 
 ### Community 75 - "normalize"
-Cohesion: 0.11
-Nodes (16): _annotation(), derive_uid(), entry_kind(), normalize(), scan(), _xyz(), test_normalize_roundtrips_annotations(), test_normalize_supplies_annotation_defaults() (+8 more)
+Cohesion: 0.12
+Nodes (15): _annotation(), derive_uid(), entry_kind(), normalize(), _xyz(), test_normalize_roundtrips_annotations(), test_normalize_supplies_annotation_defaults(), test_normalize_scale_forms() (+7 more)
 
 ### Community 76 - "test_clipping.py"
 Cohesion: 0.22
 Nodes (7): _edit_actions(), test_camera_defaults_follow_spec(), test_dialog_reset_restores_defaults(), test_dialog_sliders_live_apply(), test_edit_menu_entry_opens_dialog(), test_pick_ray_uses_live_planes(), test_viewport_action_returns_effective_planes()
 
 ### Community 77 - "test_image_attach.py"
-Cohesion: 0.09
-Nodes (30): _gallery(), _legacy_scene(), library(), _png(), _sidecar(), _StubAttachDialog, test_asset_uid_survives_manifest_roundtrip(), test_attach_asset_selection_uses_stable_uid() (+22 more)
+Cohesion: 0.11
+Nodes (29): _gallery(), _legacy_scene(), library(), _png(), _sidecar(), test_asset_uid_survives_manifest_roundtrip(), test_attach_asset_selection_uses_stable_uid(), test_attach_images_to_topic_selection() (+21 more)
 
 ### Community 78 - "OutlinePanel"
-Cohesion: 0.18
-Nodes (7): OutlinePanel, test_activating_a_row_flies_the_camera(), test_clicking_a_row_selects_through_the_viewport(), test_renames_propagate_on_the_next_poll(), test_skyline_cubes_populate_lazily(), test_tree_breaks_down_groups_and_names_every_row(), test_viewport_selection_highlights_the_row()
+Cohesion: 0.16
+Nodes (6): OutlinePanel, test_activating_a_row_flies_the_camera(), test_clicking_a_row_selects_through_the_viewport(), test_renames_propagate_on_the_next_poll(), test_skyline_cubes_populate_lazily(), test_viewport_selection_highlights_the_row()
 
 ### Community 79 - "test_splat_sh_degree.py"
-Cohesion: 0.13
-Nodes (18): pack_sh(), sh_stride(), test_payload_packs_with_the_gpu_packers(), _payload(), _render(), test_degree_zero_and_no_sh_pack_zeros(), test_env_var_selects_the_file(), test_file_value_is_read() (+10 more)
+Cohesion: 0.14
+Nodes (16): ctx(), _payload(), _render(), test_degree_zero_and_no_sh_pack_zeros(), test_env_var_selects_the_file(), test_file_value_is_read(), test_full_degree_packs_the_historic_layout(), test_gpu_records_shrink_with_degree() (+8 more)
 
 ### Community 81 - "bake.py"
-Cohesion: 0.14
-Nodes (5): _depth_mask(), pack_core(), pack_shape(), tile_width(), test_splat_payload_bakes_exact_gpu_bytes()
+Cohesion: 0.13
+Nodes (10): bytes_per_splat(), _depth_mask(), pack_core(), pack_sh(), pack_shape(), sh_stride(), tile_width(), test_splat_payload_bakes_exact_gpu_bytes() (+2 more)
 
 ### Community 82 - "test_gl_context_discipline.py"
 Cohesion: 0.14
@@ -469,8 +465,8 @@ Cohesion: 0.20
 Nodes (3): bakeCluster(), PayloadGL, SceneModel
 
 ### Community 85 - "test_video_seek.py"
-Cohesion: 0.12
-Nodes (8): _ASR, _Chat, _minimal_state(), test_codec_frozen_key_order_holds_without_time(), test_codec_time_video_roundtrip(), test_hover_hint_reports_seekable_once(), test_pipeline_stores_video_and_timestamps(), test_viewport_seek_source_video()
+Cohesion: 0.09
+Nodes (12): _ASR, _Chat, _minimal_state(), _row_map(), walk(), test_codec_frozen_key_order_holds_without_time(), test_codec_time_video_roundtrip(), test_hover_hint_reports_seekable_once() (+4 more)
 
 ### Community 86 - "BinView"
 Cohesion: 0.24
@@ -484,6 +480,10 @@ Nodes (10): _select_filler(), test_boot_fillers_structure(), test_delete_filler_
 Cohesion: 0.36
 Nodes (6): invert(), lookAt(), m4(), mul(), perspective(), trs()
 
+### Community 89 - "pathlib"
+Cohesion: 0.08
+Nodes (9): ensure_plan_assets(), prompt_text(), slugify(), _stub_mesh(), StubError, write_stub(), test_slugify(), test_stub_never_clobbers_existing_glb() (+1 more)
+
 ### Community 90 - "mm-pick.js"
 Cohesion: 0.48
 Nodes (6): pick(), ray(), raySphere(), selCenter(), selTopCenter(), slab()
@@ -492,17 +492,17 @@ Nodes (6): pick(), ray(), raySphere(), selCenter(), selTopCenter(), slab()
 Cohesion: 0.16
 Nodes (5): norm_key(), resolve_link(), SceneLibrary, _build_meta(), export_runtime_html()
 
-### Community 93 - "sceneops.py"
-Cohesion: 0.12
-Nodes (6): fillers_from_json(), fillers_to_json(), LinkHelperAdapter, resolve_place(), test_fillers_codec_roundtrip(), test_resolve_place_zero_swap_quirk()
+### Community 92 - "SplatBundleMixin"
+Cohesion: 0.09
+Nodes (3): _cull_pad(), _median_splat_radius(), SplatBundleMixin
 
 ### Community 94 - "Viewport"
 Cohesion: 0.10
 Nodes (13): Viewport, test_boot_scene_default_unchanged(), test_boot_scene_skipped(), test_flow_end_to_end(), test_flow_missing_file(), test_iter_load_state_matches_load_state(), test_iter_load_state_stage_sequence(), test_load_boot_scene_fallback() (+5 more)
 
 ### Community 96 - "test_color_popup.py"
-Cohesion: 0.11
-Nodes (9): PanelSlider, _FakePanel, _run(), test_color_apply_defers_gl_work_to_paint(), test_color_panel_rows_are_independent(), test_every_queued_panel_gets_its_own_target(), test_parked_panel_hides_and_reopening_shows(), test_saved_scene_keeps_the_applied_overrides() (+1 more)
+Cohesion: 0.13
+Nodes (6): PanelSlider, _FakePanel, _run(), test_every_queued_panel_gets_its_own_target(), test_parked_panel_hides_and_reopening_shows(), test_slide_never_overshoots()
 
 ### Community 97 - "tree2scene.py"
 Cohesion: 0.16
@@ -521,87 +521,99 @@ Cohesion: 0.07
 Nodes (12): _FakeASR, _FakeChat, _FakeModel, _FakeSeg, _Resp, test_faster_whisper_transcribe_all(), test_make_backend_ollama_uses_client(), test_openai_backend_http_error_maps_to_hint() (+4 more)
 
 ### Community 101 - "SplatRefineMixin"
-Cohesion: 0.14
-Nodes (3): block_priority(), SplatRefineMixin, view_forward()
+Cohesion: 0.08
+Nodes (8): block_distances(), block_priority(), SplatRefineMixin, view_forward(), _surface(), test_rest_pose_matches_world_aabb_distance(), test_tilted_pose_matches_true_rotated_box(), test_block_priority_favors_centre_over_edge_and_behind()
 
 ### Community 106 - "test_fullscreen.py"
 Cohesion: 0.18
 Nodes (10): test_backend_resolution(), test_escape_key_exits_fullscreen(), test_exit_fullscreen_noop_when_windowed(), test_fullscreen_hides_chrome_and_restores(), test_fullscreen_is_borderless_not_native_state(), test_fullscreen_native_env_fallback(), test_inset_env_can_be_disabled(), test_outliner_reappears_only_if_it_was_open() (+2 more)
 
 ### Community 107 - "test_splat_cull.py"
-Cohesion: 0.09
-Nodes (13): block_boxes(), block_distances(), _surface(), test_rest_pose_matches_world_aabb_distance(), test_tilted_pose_matches_true_rotated_box(), _drive(), _open(), test_block_cull_boxes_wrap_the_robust_boxes() (+5 more)
-
-### Community 108 - "TagChipList"
-Cohesion: 0.17
-Nodes (3): TagChipList, TagFilterPanel, tag_counts()
+Cohesion: 0.11
+Nodes (12): block_boxes(), block_cull_boxes(), _drive(), _open(), test_a_block_whose_reach_grazes_the_frustum_edge_stays_visible(), test_block_cull_boxes_wrap_the_robust_boxes(), test_draw_nodes_are_boxed_by_the_padded_cull_box(), test_refine_visibility_follows_the_padded_box() (+4 more)
 
 ### Community 110 - "spec_constants.py"
 Cohesion: 0.14
 Nodes (5): CameraSpec, ControlsSpec, TopicSpec, TweenSpec, WorldSpec
 
 ### Community 111 - "test_splat_atlas_mode.py"
-Cohesion: 0.05
-Nodes (24): fade_table(), resolve_mode(), _clip(), _FA, _FakeAtlas, FakeCtx, _FakeSlotAtlas, FakeTex (+16 more)
+Cohesion: 0.21
+Nodes (11): _clip(), _make_vp(), _mirror_nodes(), _oracle(), test_chunk_ready_and_settled_use_atlas_in_draw_mode(), test_chunk_ready_routes_per_record_when_off(), test_config_validator_rejects_unknown_atlas(), test_live_words_matches_the_bit_array_oracle() (+3 more)
 
 ### Community 113 - "test_video_import_qt.py"
-Cohesion: 0.10
-Nodes (6): is_video_path(), _VideoWorker, test_dialog_values(), test_is_video_and_analysis_dir(), test_worker_run_emits_done_and_error(), win()
+Cohesion: 0.20
+Nodes (4): is_video_path(), test_dialog_values(), test_is_video_and_analysis_dir(), win()
 
 ### Community 114 - "pack.py"
 Cohesion: 0.29
 Nodes (6): _b64_stream_write(), _gzip_bytes(), _html_head(), _html_tail(), _read_static(), write_html()
 
+### Community 116 - "HistoryMixin"
+Cohesion: 0.15
+Nodes (4): _dig(), _fp(), HistoryMixin, wrapper()
+
 ### Community 117 - "test_splat_lod_bundles_config.py"
-Cohesion: 0.27
-Nodes (4): test_cpu_cache_default_and_range(), test_file_value_turns_it_on(), test_non_boolean_is_rejected(), _write()
+Cohesion: 0.19
+Nodes (6): split_supported(), test_cpu_cache_default_and_range(), test_file_value_turns_it_on(), test_lod_meta_is_routed_as_a_model_not_as_other(), test_non_boolean_is_rejected(), _write()
 
 ### Community 119 - "RefineStatus"
-Cohesion: 0.20
+Cohesion: 0.23
 Nodes (4): RefineStatus, _FakeViewport, test_line_is_empty_when_nothing_refines(), test_line_reads_refining_n_of_m_chunks()
 
 ### Community 120 - "PoseHistory"
-Cohesion: 0.31
-Nodes (4): PoseHistory, test_pose_guards_empty(), test_pose_prev_wraps_negative(), test_pose_push_and_wrap()
+Cohesion: 0.22
+Nodes (5): done(), PoseHistory, test_pose_guards_empty(), test_pose_prev_wraps_negative(), test_pose_push_and_wrap()
+
+### Community 121 - "_ema"
+Cohesion: 0.10
+Nodes (5): SplatLodMixin, _ema(), perrec_rpx(), record_paint(), span()
 
 ### Community 122 - "test_keymap_contract.py"
-Cohesion: 0.06
-Nodes (22): Binding, Keymap, exponential_in_out(), Tween, TweenSystem, test_attach_images_key_bound(), test_enter_without_ctrl_ignored(), test_fullscreen_keys_bound() (+14 more)
+Cohesion: 0.09
+Nodes (13): Binding, Keymap, test_attach_images_key_bound(), test_enter_without_ctrl_ignored(), test_fullscreen_keys_bound(), test_gizmo_guard(), test_gizmo_size_keys_dispatch(), test_gizmo_size_shortcuts_exist() (+5 more)
 
 ### Community 123 - "test_splat_integration.py"
-Cohesion: 0.14
-Nodes (14): splat_fit_scale(), _pump_ready(), test_add_splat_paths_routes_and_pumps(), test_authored_splat_scale_respected(), test_detail_switch_drops_sort_snapshots(), test_duplicate_splat_requeues_or_marks_ready(), test_manifest_roundtrip_preserves_kind(), test_pre_autofit_scene_scale_100_healed_once() (+6 more)
+Cohesion: 0.10
+Nodes (16): splat_fit_scale(), _pump_ready(), _StubBundle, test_add_splat_paths_routes_and_pumps(), test_authored_splat_scale_respected(), test_detail_switch_drops_sort_snapshots(), test_duplicate_splat_requeues_or_marks_ready(), test_manifest_roundtrip_preserves_kind() (+8 more)
 
-### Community 124 - "component_colors"
-Cohesion: 0.23
-Nodes (11): component_colors(), set_component_color(), test_box_row_keeps_the_base_colour_in_sync(), test_each_component_colours_independently(), test_main_window_apply_closes_popup_and_maps_colours(), test_point_light_uniform_uses_the_light_row(), test_rgb_forms_all_land_on_the_same_component(), test_roundtrip_preserves_three_distinct_colours() (+3 more)
+### Community 124 - "test_color_popup.py"
+Cohesion: 0.10
+Nodes (20): as_rgb01(), component_colors(), hex_to_rgb01(), rgb01_to_hex(), set_component_color(), _PaintStub, _Prog, test_box_row_keeps_the_base_colour_in_sync() (+12 more)
+
+### Community 125 - "viewport_splats.py"
+Cohesion: 0.13
+Nodes (12): aabb_visible(), bounds_from_parts(), frustum_planes(), home_mvp(), test_add_asset_paths_preserves_moved_asset(), test_add_asset_paths_row_and_pristine_manifest(), test_asset_report_headless(), test_bounds_from_parts() (+4 more)
 
 ### Community 126 - "GpuSplatSorter"
-Cohesion: 0.31
-Nodes (7): GpuSplatSorter, _ctx430(), _depths(), test_gpu_sort_is_deterministic_and_index_ordered_within_bucket(), test_gpu_sort_matches_cpu_oracle_semantics(), test_gpu_sort_sort_into_vbo(), test_supported_probe()
+Cohesion: 0.13
+Nodes (9): GpuSplatSorter, sort_depths(), _ctx430(), _depths(), test_gpu_sort_is_deterministic_and_index_ordered_within_bucket(), test_gpu_sort_is_exact_depth_order(), test_gpu_sort_matches_cpu_oracle_semantics(), test_gpu_sort_sort_into_vbo() (+1 more)
 
 ### Community 128 - "mm-splat.js"
 Cohesion: 0.24
 Nodes (3): bucketOrder(), resortNeeded(), SplatPayload
 
 ### Community 130 - "math"
-Cohesion: 0.14
-Nodes (6): fan_positions(), test_controls_physics_and_clamps(), test_link_values(), test_radial_widget_values(), test_topic_geometry_values(), test_fan_layout_matches_spec_arc()
+Cohesion: 0.17
+Nodes (4): test_controls_physics_and_clamps(), test_link_values(), test_radial_widget_values(), test_topic_geometry_values()
 
 ### Community 131 - "test_asset_path_resolution.py"
 Cohesion: 0.25
 Nodes (5): _entry(), test_absolute_asset_still_loads(), test_missing_relative_asset_still_fails(), test_relative_asset_resolves_via_scene_dir(), vp()
 
+### Community 132 - "OutlineMixin"
+Cohesion: 0.11
+Nodes (8): OutlineMixin, _splat_world_aabb(), trs(), project(), test_home_pose_looks_at_origin(), test_mb_uploads_column_major_and_depth_in_range(), test_trs_translation_unscaled_in_column3(), test_web_screen_layout()
+
 ### Community 133 - "build.py"
-Cohesion: 0.15
-Nodes (12): _as_list(), box_model(), entity_text(), TextBaker, _asset_payloads(), build_scene(), _f3(), _fillers_payload() (+4 more)
+Cohesion: 0.10
+Nodes (13): AssetBaker, box_model(), _heal_and_seat(), _resolve_asset_file(), resolve_asset_nodes(), TextBaker, _asset_payloads(), build_scene() (+5 more)
 
 ### Community 134 - "test_stub_quarantine.py"
 Cohesion: 0.33
 Nodes (6): _entry(), test_pump_quarantines_stub_as_failed(), test_real_model_replacing_the_stub_loads(), test_scene_relative_stub_also_quarantined(), vp(), _write_stub()
 
 ### Community 135 - "VideoImportDialog"
-Cohesion: 0.11
+Cohesion: 0.10
 Nodes (3): analysis_dir(), VideoImportDialog, VideoImportMixin
 
 ### Community 136 - "test_architecture.py"
@@ -616,85 +628,97 @@ Nodes (7): test_distance_clamps(), test_act_free_zoom_keeps_checkable_in_sync(),
 Cohesion: 0.27
 Nodes (3): style_dict(), blur_offsets(), blur_weights()
 
-### Community 140 - "test_outliner_badge_is_orange_in_column_one"
-Cohesion: 0.33
-Nodes (4): _row_map(), walk(), test_outliner_badge_is_orange_in_column_one(), __init__()
+### Community 140 - "test_relayout.py"
+Cohesion: 0.14
+Nodes (19): audit(), _load_video_scene(), test_dense_video_scene_has_no_overlap(), test_edit_menu_has_rearrange_with_ctrl_r(), test_empty_and_degenerate_scenes(), test_forest_cycle_and_coincident_inputs_survive(), test_label_width_heuristic_and_face_callback(), test_plan_is_deterministic() (+11 more)
 
 ### Community 143 - "test_walk_mode.py"
 Cohesion: 0.20
 Nodes (15): _key(), test_edit_keys_fire_while_walking(), test_enter_keeps_pose_and_pivots_ahead(), test_escape_and_capture_scope(), test_exit_leaves_camera_untouched(), test_external_camera_change_disarms(), test_look_eases_toward_mouse_target(), test_q_rises_e_lowers() (+7 more)
+
+### Community 144 - "OutlinerDock"
+Cohesion: 0.12
+Nodes (3): OutlinerDock, settle(), y()
+
+### Community 145 - "test_sog_lod_select.py"
+Cohesion: 0.11
+Nodes (22): _pick(), test_a_missing_level_is_never_chosen(), test_a_slow_sweep_changes_level_at_most_once_per_threshold(), test_area_shrinks_with_distance_and_behind_eye_has_negative_depth(), test_band_holds_the_coarser_level_when_refining_is_not_yet_allowed(), test_band_holds_the_finer_level_when_within_25_percent_over_target(), test_budget_coarsens_the_farthest_leaves_first(), test_budget_is_not_touched_when_it_fits() (+14 more)
 
 ### Community 146 - "walk_pop_probe.py"
 Cohesion: 0.36
 Nodes (7): main(), run(), finish(), grab_done(), sample(), set_mark(), tick()
 
 ### Community 148 - "AddTopicDialog"
-Cohesion: 0.18
-Nodes (4): AddTopicDialog, AssetImportDialog, AttachImagesDialog, QHBoxLayout_row()
+Cohesion: 0.14
+Nodes (3): AddTopicDialog, AssetImportDialog, QHBoxLayout_row()
 
-### Community 149 - "audio.py"
-Cohesion: 0.17
-Nodes (11): AudioError, extract_wav(), find_ffmpeg(), slice_wav(), wav_duration(), _wav_is_target(), _default_popen(), _make_wav() (+3 more)
+### Community 149 - "json"
+Cohesion: 0.13
+Nodes (17): load(), main(), crop(), node(), naive_decode(), save_lossless(), _meta(), test_malformed_documents_raise_parse_errors() (+9 more)
 
 ### Community 150 - "live_words"
 Cohesion: 0.29
 Nodes (4): live_diff(), live_words(), test_live_words_set_exactly_the_ranges_bits(), test_live_diff_spans_and_identity()
 
-### Community 151 - "BinBuilder"
-Cohesion: 0.12
-Nodes (3): AssetBaker, _resolve_asset_file(), BinBuilder
+### Community 153 - "Tween"
+Cohesion: 0.17
+Nodes (9): exponential_in_out(), Tween, TweenSystem, test_easing_endpoints(), test_easing_is_exponential_shape(), test_easing_monotonic_and_symmetric(), test_keyless_tweens_coexist(), test_tween_reaches_exact_end_and_fires_done() (+1 more)
 
-### Community 155 - "lod_diag.py"
-Cohesion: 0.07
-Nodes (24): _gray(), main(), ssim(), build(), _glow(), main(), _node(), _rounded_tile() (+16 more)
+### Community 154 - "GpuCache"
+Cohesion: 0.19
+Nodes (5): GpuCache, FakeGpu, test_cache_dedup_and_accounting(), test_cache_evicts_stale_lru_respects_cooldown(), test_cache_reupload_after_eviction()
 
-### Community 156 - "_PaintStub"
-Cohesion: 0.25
-Nodes (3): _PaintStub, _Prog, _Uniform
-
-### Community 158 - "search"
-Cohesion: 0.40
-Nodes (3): matches_tags(), _query_tokens(), search()
+### Community 155 - "make_icon.py"
+Cohesion: 0.13
+Nodes (9): _gray(), main(), ssim(), build(), _glow(), main(), _node(), _rounded_tile() (+1 more)
 
 ### Community 159 - "time"
 Cohesion: 0.10
-Nodes (12): lod_converged(), main(), measure(), pct(), splats_settled(), prompt_text(), lod_level_stats(), ply_stats() (+4 more)
+Nodes (11): lod_converged(), main(), measure(), pct(), splats_settled(), lod_level_stats(), ply_stats(), stats() (+3 more)
 
-### Community 164 - "gui"
-Cohesion: 0.18
-Nodes (7): gui(), _export_quit(), snap(), attempt(), done(), stats_report(), test_boot_export_is_self_sustaining()
+### Community 160 - "lod_diag.py"
+Cohesion: 0.24
+Nodes (9): main(), _qapp(), run(), fail(), tick(), on_done(), _settled(), _snap() (+1 more)
+
+### Community 161 - "FakeCtx"
+Cohesion: 0.22
+Nodes (5): FakeCtx, FakeTex, _payload(), test_age_out_frees_anything_unplaced_stalls_ago(), test_all_ready_and_range_ready_semantics()
+
+### Community 163 - "box_vertices"
+Cohesion: 0.22
+Nodes (3): box_vertices(), test_box_distance_is_zero_inside_and_to_the_nearest_face_or_corner(), test_each_box_is_twelve_edges_on_its_own_extent()
+
+### Community 164 - "fade_table"
+Cohesion: 0.25
+Nodes (4): fade_table(), _FA, test_fade_table_empty_when_nothing_fades(), test_fade_table_rows_sorted_deduped_and_sparse()
 
 ### Community 165 - "os"
-Cohesion: 0.23
-Nodes (8): format_tc(), build_cmd(), find_player(), _kind(), launch(), _os_startfile(), test_build_cmd_per_player(), test_format_tc()
-
-### Community 169 - "test_monkeypaw_scene_outlines_by_assigned_text"
-Cohesion: 0.40
-Nodes (4): _rows(), walk(), test_monkeypaw_scene_outlines_by_assigned_text(), test_outliner_dock_spawns_floats_and_toggles()
+Cohesion: 0.19
+Nodes (9): format_tc(), build_cmd(), _default_popen(), find_player(), _kind(), launch(), _os_startfile(), test_build_cmd_per_player() (+1 more)
 
 ### Community 177 - "trs"
-Cohesion: 0.10
-Nodes (16): main(), synth_payload(), main(), main(), look_at(), perspective(), trs(), unproject() (+8 more)
+Cohesion: 0.15
+Nodes (7): main(), synth_payload(), main(), main(), look_at(), perspective(), unproject()
 
 ## Knowledge Gaps
 - **1 isolated node(s):** `mindmapapp`
-  These have ≤1 connection - possible missing edges. (Counts symbols only; 1360 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **55 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+  These have ≤1 connection - possible missing edges. (Counts symbols only; 1364 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **54 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `MainWindow` connect `MainWindow` to `main.py`, `test_asset_annotations.py`, `VideoImportDialog`, `test_free_zoom.py`, `SceneNavHistory`, `ColorPopupMixin`, `pyside6_qtcore`, `test_subscene.py`, `test_link_arrows.py`, `walk_pop_probe.py`, `test_fog_toggle.py`, `test_undo_history.py`, `test_walk_mode.py`, `time`, `lod_diag.py`, `fullscreen.py`, `time`, `relayout.py`, `._open_edit`, `._rebase_edit`, `gui`, `test_monkeypaw_scene_outlines_by_assigned_text`, `test_outliner.py`, `TextPopupMixin`, `._slide`, `ImageUIMixin`, `test_clipping.py`, `test_image_attach.py`, `._prompt_asset_import`, `Viewport`, `test_color_popup.py`, `test_fullscreen.py`, `ClippingDialog`, `test_video_import_qt.py`, `test_keymap_contract.py`, `test_splat_integration.py`, `component_colors`?**
-  _High betweenness centrality (0.072) - this node is a cross-community bridge._
+- **Why does `MainWindow` connect `MainWindow` to `main.py`, `record_edit`, `test_asset_annotations.py`, `VideoImportDialog`, `test_free_zoom.py`, `SceneNavHistory`, `test_relayout.py`, `ColorPopupMixin`, `pyside6_qtcore`, `test_subscene.py`, `test_undo_history.py`, `walk_pop_probe.py`, `test_fog_toggle.py`, `AddTopicDialog`, `test_walk_mode.py`, `time`, `fullscreen.py`, `time`, `lod_diag.py`, `test_outliner.py`, `TextPopupMixin`, `._slide`, `ImageUIMixin`, `test_clipping.py`, `test_image_attach.py`, `Viewport`, `test_color_popup.py`, `test_fullscreen.py`, `ClippingDialog`, `test_video_import_qt.py`, `.__init__`, `test_keymap_contract.py`, `test_splat_integration.py`, `test_color_popup.py`?**
+  _High betweenness centrality (0.056) - this node is a cross-community bridge._
 - **Are the 42 inferred relationships involving `MainWindow` (e.g. with `run()` and `main()`) actually correct?**
   _`MainWindow` has 42 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `mindmapapp` to the rest of the system?**
   _1 weakly-connected nodes found - possible missing edges._
-- **Should `build_text_mesh` be split into smaller, more focused modules?**
-  _Cohesion score 0.05764145954521417 - nodes in this community are weakly interconnected._
-- **Why does `Viewport` connect `Viewport` to `test_asset_annotations.py`, `test_asset_path_resolution.py`, `OutlineMixin`, `MainWindow`, `ActionsMixin`, `SplatMixin`, `test_pipeline.py`, `test_free_zoom.py`, `blur_weights`, `test_selection_outline.py`, `test_stub_quarantine.py`, `viewport_postfx.py`, `test_undo_history.py`, `pyside6_qtcore`, `test_link_arrows.py`, `OrbitCamera`, `test_fog_toggle.py`, `Gizmo`, `SplatUploadMixin`, `time`, `relayout.py`, `mb`, `viewport_paint.py`, `AssetMixin`, `test_splat_refine.py`, `test_sog_lod.py`, `test_splat_bundle.py`, `.__init__`, `test_asset_interactivity.py`, `viewport_splat_refine.py`, `PickMixin`, `test_image_attach.py`, `test_video_seek.py`, `test_fillers.py`, `SplatBundleMixin`, `SplatRefineMixin`, `HistoryMixin`, `SplatLodMixin`, `test_splat_integration.py`?**
-  _High betweenness centrality (0.048) - this node is a cross-community bridge._
+- **Should `main.py` be split into smaller, more focused modules?**
+  _Cohesion score 0.0989247311827957 - nodes in this community are weakly interconnected._
+- **Why does `Viewport` connect `Viewport` to `main.py`, `test_asset_annotations.py`, `test_asset_path_resolution.py`, `OutlineMixin`, `MainWindow`, `ActionsMixin`, `SplatMixin`, `test_stub_quarantine.py`, `test_free_zoom.py`, `blur_weights`, `test_selection_outline.py`, `test_relayout.py`, `viewport_postfx.py`, `test_undo_history.py`, `pyside6_qtcore`, `test_link_arrows.py`, `test_fog_toggle.py`, `Gizmo`, `json`, `SplatUploadMixin`, `SplatAtlasMixin`, `time`, `relayout.py`, `mb`, `viewport_paint.py`, `os`, `.mouseMoveEvent`, `AssetMixin`, `test_splat_refine.py`, `test_splat_bundle.py`, `.__init__`, `test_asset_interactivity.py`, `viewport_diag.py`, `PickMixin`, `test_image_attach.py`, `test_video_seek.py`, `test_fillers.py`, `SplatBundleMixin`, `SplatRefineMixin`, `HistoryMixin`, `.__init__`, `_ema`, `test_splat_integration.py`, `viewport_splats.py`?**
+  _High betweenness centrality (0.049) - this node is a cross-community bridge._
 - **Are the 46 inferred relationships involving `Viewport` (e.g. with `MainWindow` and `run()`) actually correct?**
   _`Viewport` has 46 INFERRED edges - model-reasoned connections that need verification._
-- **Should `test_asset_annotations.py` be split into smaller, more focused modules?**
-  _Cohesion score 0.11904761904761904 - nodes in this community are weakly interconnected._
+- **Should `build_text_mesh` be split into smaller, more focused modules?**
+  _Cohesion score 0.05764145954521417 - nodes in this community are weakly interconnected._

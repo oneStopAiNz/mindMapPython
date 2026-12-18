@@ -122,7 +122,8 @@ def main(argv=None) -> int:
                    "atlas_sort_n", "prof_poll_ms", "prof_mirror_ms",
                    "prof_atlasdraw_ms", "atlas_ic", "atlas_mask_pop",
                    "atlas_ranges_sum", "perrec_ic", "atlas_inflight",
-                   "perrec_rpx16", "atlas_rpx_near", "atlas_rpx_far")
+                   "perrec_rpx16", "atlas_rpx_near", "atlas_rpx_far",
+                    "splat_sort_gpu_ms", "splat_draw_gpu_ms")
 
     def hook():
         if orbit[0]:
@@ -180,6 +181,8 @@ def main(argv=None) -> int:
               f"max={max(d):6.2f}ms -> {1000.0 / pct(d, .5):5.1f} fps "
               f"(splat sort {vp.asset_stats.get('splat_sort_ms')}ms "
               f"draw {vp.asset_stats.get('splat_draw_ms')}ms "
+              f"gpu sort {vp.asset_stats.get('splat_sort_gpu_ms')}ms "
+              f"gpu draw {vp.asset_stats.get('splat_draw_gpu_ms')}ms "
               f"nodes drawn {vp.asset_stats.get('splat_drawn')})")
 
     measure("warm-up", True)

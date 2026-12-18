@@ -37,6 +37,7 @@ import numpy as np
 from mindmap.app.viewport_splats import (SPLAT_SORT_ANGLE_DEG, SPLAT_SORT_POS_FRAC,
                                          _ema, _slim_key, splat_cull_params)
 from mindmap.config import splat_gpu_cache_bytes, splat_lod_budget
+from mindmap.render.gputimer import GpuTimer, stage
 from mindmap.render.splatsort import view_resort_needed
 
 ATLAS_ENV = "MINDMAP_SPLAT_ATLAS"
@@ -364,6 +365,8 @@ class SplatAtlasMixin:
             self._atlas_draw_obj = AtlasDraw(self.ctx, self.p_splat,
                                              atlas.capacity,
                                              getattr(self, "p_splat_attr", None))
+        if getattr(self, "_splat_gpu_timer", None) is None:
+            self._splat_gpu_timer = GpuTimer(self.ctx)
         draw = self._atlas_draw_obj
         # per-slot cross-fade weights (level-switch fades + spatial blends);
         # a weight change never invalidates the sort — only the live set does
@@ -404,20 +407,22 @@ class SplatAtlasMixin:
                                      max_radius, min_px=min_px, cam_pos=eye,
                                      attr=attr)
             sd = getattr(self._gpu_sorter, "sort_dense", None)
-            if sd is not None and attr is not None:
-                sd(count, atlas.tex[0], atlas.w[0], M, view,
-                   draw.buf_order, cull, indirect=draw.buf_cmd,
-                   live=draw.buf_live, attr_tex=attr,
-                   w_attr=atlas.w_attr, rows=atlas.attr_rows)
-            else:
-                # no dense chain (allocation failed): legacy slot-order sort,
-                # fat draw — drop the attr bundle so no stale bake is read
-                cull.pop("attr", None)
-                cull.pop("w_attr", None)
-                self._gpu_sorter.sort_into(count, atlas.tex[0], atlas.w[0],
-                                           M, view, draw.buf_order, cull,
-                                           indirect=draw.buf_cmd,
-                                           live=draw.buf_live)
+            with stage(self._splat_gpu_timer, "splat_sort_gpu_ms"):
+                if sd is not None and attr is not None:
+                    sd(count, atlas.tex[0], atlas.w[0], M, view,
+                       draw.buf_order, cull, indirect=draw.buf_cmd,
+                       live=draw.buf_live, attr_tex=attr,
+                       w_attr=atlas.w_attr, rows=atlas.attr_rows)
+                else:
+                    # no dense chain (allocation failed): legacy slot-order
+                    # sort, fat draw — drop the attr bundle so no stale bake
+                    # is read
+                    cull.pop("attr", None)
+                    cull.pop("w_attr", None)
+                    self._gpu_sorter.sort_into(count, atlas.tex[0], atlas.w[0],
+                                               M, view, draw.buf_order, cull,
+                                               indirect=draw.buf_cmd,
+                                               live=draw.buf_live)
             self._atlas_sorted = {"mk": key, "live": live, "layout": atlas.layout,
                                   "M": np.array(M, "f8"), "key": ckey,
                                   "dense": sd is not None and attr is not None,
@@ -453,25 +458,8 @@ class SplatAtlasMixin:
                 st.get("prof_sort_gpu_ms"),
                 (_time.perf_counter() - t0) * 1000.0), 2)
         t1 = _time.perf_counter()
-        if os.environ.get("MINDMAP_SPLAT_PROFILE") == "1":
-            try:  # instanceCount + CPU twin of the vertex program's quad
-                # radii at both ends of the survivor list (why does fill blow?)
-                from mindmap.render.splatprof import atlas_rpx
-                ic = int(np.frombuffer(draw.buf_cmd.read(size=4, offset=4),
-                                       "u4")[0])
-                st["atlas_ic"] = ic
-                if ic > 32:
-                    head = np.frombuffer(draw.buf_order.read(size=64),
-                                         "u4", count=16)
-                    tail = np.frombuffer(
-                        draw.buf_order.read(size=64, offset=(ic - 16) * 4),
-                        "u4", count=16)
-                    st["atlas_rpx_far"] = atlas_rpx(atlas, draw.buf_order, head,
-                                                    M, view, focal, max_radius)
-                    st["atlas_rpx_near"] = atlas_rpx(atlas, draw.buf_order, tail,
-                                                     M, view, focal, max_radius)
-            except Exception:               # noqa: BLE001 — probe only
-                pass
+        from mindmap.render.splatprof import atlas_probe
+        atlas_probe(atlas, draw, st, M, view, focal, max_radius)
         if os.environ.get("MINDMAP_SPLAT_NOATLASDRAW") != "1":
             _r = os.environ.get("MINDMAP_SPLAT_RAD")
             if _r:
@@ -486,11 +474,16 @@ class SplatAtlasMixin:
                             np.array([4, int(iccap), 0, 0], "u4").tobytes())
                 except Exception:               # noqa: BLE001 — probe only
                     pass
-            draw.draw(atlas, view, mvp, M, (vw, vh), (focal, focal), eye, has_sh,
-                      max_radius=max_radius, fade_ranges=table,
-                      slim=bool((self._atlas_sorted or {}).get("dense")))
+            with stage(self._splat_gpu_timer, "splat_draw_gpu_ms"):
+                draw.draw(atlas, view, mvp, M, (vw, vh), (focal, focal), eye,
+                          has_sh, max_radius=max_radius, fade_ranges=table,
+                          slim=bool((self._atlas_sorted or {}).get("dense")))
         st["atlas_draw_ms"] = round(_ema(st.get("atlas_draw_ms"),
                                          (_time.perf_counter() - t1) * 1000.0), 2)
+        # honest GPU-side stage times (P2d): query pairs drained one paint
+        # behind the dispatches they bracket (poll never blocks)
+        for k, ms in self._splat_gpu_timer.poll():
+            st[k] = round(_ema(st.get(k), ms), 2)
         st["atlas_live"] = len(members)
         st["atlas_ranges"] = len(ranges)
         st["atlas_ranges_sum"] = getattr(draw, "ranges_sum", 0)
