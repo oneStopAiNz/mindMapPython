@@ -131,6 +131,49 @@ def test_dense_drops_overflow_rows_and_keeps_count_exact():
     ctx.release()
 
 
+def test_dense_gather_is_deterministic_and_stable_on_ties():
+    """Visual stability contract: two identical sorts must draw the SAME
+    splats in the SAME depth order (the sequence of baked depths through the
+    order buffer), so the blend of coplanar splats cannot flicker frame to
+    frame. Attribute ROW numbers may permute (the claim atomic is arrival
+    order), but row content travels with the row — the depth sequence must
+    be identical."""
+    ctx = _ctx430()
+    from mindmap.render.splatsort import draw_command
+    from mindmap.render.splatsort_dense import GpuDenseSorter
+    n = 4096
+    pl, core, shape, model, view, mvp, cull = _setup(ctx, n, seed=13)
+    # force exact depth ties: collapse centers onto shared view-plane depths
+    cen = np.asarray(pl["center"], "f4")
+    cen[:, 2] = np.round(cen[:, 2] * 8.0) / 8.0
+    packed = np.zeros((n, 4), "f4")
+    packed[:, :3] = cen
+    packed[:, 3] = 1.0
+    core.write(packed.tobytes())
+    gs = GpuDenseSorter(ctx)
+    dst = ctx.buffer(reserve=n * 4)
+    live = ctx.buffer(np.full(n // 32, 0xFFFFFFFF, "u4").tobytes())
+    cmd = ctx.buffer(draw_command(0))
+    attr = ctx.texture((16, n * 4 // 16), 4, dtype="f4")
+    fbo = ctx.framebuffer(color_attachments=[attr])
+    seqs = []
+    for _ in range(3):
+        gs.sort_dense(n, core, n, model, view, dst, cull, indirect=cmd,
+                      live=live, attr_tex=attr, w_attr=16, rows=n)
+        order = np.frombuffer(dst.read(), "u4", count=n)
+        raw = np.frombuffer(fbo.read(components=4, dtype="f4"),
+                            "f4").reshape(-1, 4)
+        seqs.append(raw[order * 4, 3].astype("f8"))   # drawn depth sequence
+    d = seqs[0]
+    assert np.all(np.diff(d) <= 1e-4), "not far-first"
+    assert np.allclose(seqs[0], seqs[1], atol=1e-9) and \
+        np.allclose(seqs[1], seqs[2], atol=1e-9), \
+        "drawn depth sequence changed between identical sorts (flicker)"
+    fbo.release()
+    gs.release()
+    ctx.release()
+
+
 def test_dense_legacy_api_still_works():
     """The subclass must not disturb the per-record path: run_numpy (legacy
     chain) keeps producing the far-first permutation over splat indices."""

@@ -56,13 +56,25 @@ ATLAS_STALL_FRAMES = 12             # paints an UNREFERENCED partial atlas
 # drops below LOW; the drawn + warm set is always served. Blocks then simply
 # keep their primary record while tight — slightly firmer boundaries, never a
 # hole or an eviction spiral.
-ATLAS_PRESSURE_HIGH = 0.80
-ATLAS_PRESSURE_LOW = 0.72
+# Intake throttle (P1 fix after the BASE-8M bench exposed the storm, P1.5
+# retune after the LIVE-1.5 freeze: the drawn set + warm off-screen + blend
+# partners legitimately occupy ~80 % of capacity, so a latch that closes at
+# 80 % and needs 72 % to open can NEVER release — intake stayed refused and
+# refinement froze. HIGH/LOW now bracket the true steady state; and OFF-SCREEN
+# warm records lose their unconditional intake under tight (their blocks are
+# not being looked at; on re-entry they re-place and may show a brief soft
+# chunk — a far lesser evil than a frozen scene):
+ATLAS_PRESSURE_HIGH = 0.92
+ATLAS_PRESSURE_LOW = 0.80
+# Cross-fade/blend partner placements per paint (the fb/fo/bpf roles). 85
+# blend partners alone occupied ~3 M slots that the refinement queue needed;
+# boundaries outside the cap simply harden until pressure frees room.
+ATLAS_BLEND_CAP = 48
 # Upload-intake window: at most this many SECONDARY records (prefetches, blend
 # partners, fade-olds) may sit partially uploaded at once. The 130-prefetch
 # queue of the 8 M BASE cannot physically fit the atlas (130 x 524 k splats
 # vs 16 M slots), and placing them all only builds an eviction treadmill.
-ATLAS_INFLIGHT = 8
+ATLAS_INFLIGHT = 12
 ATLAS_ATTR_MAX_ROWS = 12_000_000   # dense attr cap: 12 M survivors x 64 B = 768 MB
 SECONDARY_ROLES = ("pf", "bpf", "fb", "fo")
 
@@ -176,13 +188,19 @@ class SplatAtlasMixin:
             self._atlas_tight = False
         tight = self._atlas_tight and mode == "draw"
         order, payload_of = [], {}
-        inflight = atlas.partial_count()
+        # In-flight window counts ONLY the secondary records this paint admits.
+        # Counting atlas-wide partials instead let abandoned blend-partials
+        # (re-stamped by band flicker, aged out only 12 paints later) occupy
+        # every slot, and refinement froze after a handful of upgrades — the
+        # exact stall reported 2026-12-18. Active partials still upload
+        # front-to-back in `order`, so nothing needs the global count.
 
-        def feed(key, payload, secondary: bool) -> bool:
-            nonlocal full, skipped, inflight
+        def feed(key, payload, gated: bool) -> bool:
+            nonlocal full, skipped
             if key in payload_of:
                 return atlas.ready(key)
-            if secondary and (tight or inflight >= ATLAS_INFLIGHT):
+            already = key in atlas.atlas      # placed: the stamp must survive
+            if gated and tight and not already:
                 skipped += 1
                 return False
             if atlas.place(key, payload["n"], frame) is None:
@@ -190,10 +208,7 @@ class SplatAtlasMixin:
                 return False
             payload_of[key] = payload
             order.append(key)
-            if not atlas.ready(key):
-                inflight += 1
-                return False
-            return True
+            return atlas.ready(key)
 
         primaries, secondaries = [], []
         for node in nodes:
@@ -203,19 +218,20 @@ class SplatAtlasMixin:
             if payload is None:
                 continue
             if node.get("_role") in SECONDARY_ROLES:
-                secondaries.append((float(node.get("_lod_prio") or 0.0), payload))
+                secondaries.append((float(node.get("_lod_prio") or 0.0),
+                                    node.get("_role", "draw"), payload))
             else:
                 primaries.append(payload)
         secondaries.sort(key=lambda t: -t[0])   # centre of view first
-        secondaries = [pl for _p, pl in secondaries]
         warm = []
         if mode == "draw":
+            vis_keys = {p["sha"] for p in primaries}
             for bst in self._splat_bundles.values():
                 if not bst.complete():
                     continue
                 for b in range(bst.blocks.n):
                     payload = bst.chunks.get((b, int(bst.drawn[b])))
-                    if payload is not None:
+                    if payload is not None and payload["sha"] not in vis_keys:
                         warm.append(payload)
         for payload in primaries:
             key = payload["sha"]
@@ -225,25 +241,39 @@ class SplatAtlasMixin:
                 if not atlas.check(key, payload):
                     st_stats["atlas_bad"] = st_stats.get("atlas_bad", 0) + 1
         for payload in warm:
-            feed(payload["sha"], payload, False)
-        for payload in secondaries:
+            # off-screen drawn records: intake-gated under tight (see the
+            # throttle comment — they are what the blend/fade cap frees up)
             feed(payload["sha"], payload, True)
-        # SERIAL-ORDER upload: records complete front-to-back (a partially
-        # uploaded record never yields its budget share to a later one, so
-        # nothing sits in an upload limbo), but every record whose rows fit in
-        # the remaining budget is uploaded THIS paint — one tiny L6 record
-        # must never wait eight frames behind an L0 chunk (the spin-start
-        # hole burst of 2026-12-18).
-        for key in order:
-            if not atlas.ready(key):
-                streaming = True
-                if budget > 0:
-                    budget -= atlas.upload(key, payload_of[key], budget)
+        nfade = 0
+        for _prio, role, payload in secondaries:
+            if role in ("fb", "fo", "bpf"):
+                if nfade >= ATLAS_BLEND_CAP:
+                    skipped += 1
+                    continue
+                nfade += 1
+            feed(payload["sha"], payload, True)
+        # Upload budget: FINISH started partials first — whatever their
+        # priority — then hand out fresh starts up to the in-flight window.
+        # Priority-ordered heads alone starved while the camera moved (every
+        # paint re-ranked, nothing completed), and gate-before-place let
+        # age_out free partials that refinement still wanted: the two
+        # together froze refinement at 130 pending at 77 % pressure
+        # (2026-12-18 report). Small records that fit the remaining budget
+        # still complete THIS paint (no spin-start hole burst).
+        started = [k for k in order
+                   if 0 < atlas._rec[k][0] < atlas._rec[k][1]]
+        fresh = [k for k in order if k not in started and not atlas.ready(k)]
+        for key in started + fresh[:ATLAS_INFLIGHT]:
+            if budget <= 0:
+                break
+            budget -= atlas.upload(key, payload_of[key], budget)
+        streaming = any(not atlas.ready(k) for k in order)
         st_stats["atlas_used"] = atlas.atlas.used()
         st_stats["atlas_capacity"] = atlas.capacity
         st_stats["atlas_full"] = full
         st_stats["atlas_resident"] = len(payload_of)
-        st_stats["atlas_inflight"] = inflight
+        st_stats["atlas_inflight"] = len(started) + min(len(fresh),
+                                                        ATLAS_INFLIGHT)
         st_stats["atlas_pressure"] = round(100.0 * p, 1)
         st_stats["atlas_tight"] = int(tight)
         st_stats["atlas_skipped"] = skipped

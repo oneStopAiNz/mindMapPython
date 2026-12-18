@@ -253,6 +253,9 @@ class _FakeSlotAtlas:
         self.ranges = {}
         self.used_n = 0
 
+    def __contains__(self, key):
+        return key in self.ranges
+
     def alloc(self, key, n, frame):
         self.ranges[key] = (self.used_n, n)
         self.used_n += n
@@ -273,6 +276,7 @@ class _FakeAtlas:
         self.capacity = 1000
         self._p = float(pressure)
         self.placed = []
+        self._rec = {}
 
     def pressure(self):
         return self._p
@@ -282,7 +286,9 @@ class _FakeAtlas:
 
     def place(self, key, n, frame):
         self.placed.append(key)
-        return self.atlas.alloc(key, n, frame)[0]
+        rng = self.atlas.alloc(key, n, frame)
+        self._rec.setdefault(key, [0, n])
+        return rng[0]
 
     def ready(self, key):
         return False
@@ -309,7 +315,7 @@ def _mirror_nodes():
 def test_mirror_serves_primaries_and_refuses_secondaries_when_tight():
     vp = _make_vp()
     vp._atlas_active = "draw"
-    vp._atlas = _FakeAtlas(0.85)                  # above HIGH -> tight
+    vp._atlas = _FakeAtlas(0.95)                  # above HIGH -> tight
     nodes, payloads = _mirror_nodes()
     vp._splat_payloads = payloads
 
@@ -326,15 +332,17 @@ def test_mirror_serves_primaries_and_refuses_secondaries_when_tight():
     vp._splat_payloads["warm1"] = {"sha": "warm1", "n": 50}
     streaming = vp._atlas_mirror(nodes, frame=1)
     assert streaming
-    assert "p1" in vp._atlas.placed and "warm1" in vp._atlas.placed
+    # tight: visible primaries still serve; OFF-SCREEN warm + secondaries gate
+    assert "p1" in vp._atlas.placed
+    assert "warm1" not in vp._atlas.placed
     assert not any(k in vp._atlas.placed for k in ("pf1", "fb1", "fo1"))
-    assert vp.asset_stats["atlas_tight"] == 1 and vp.asset_stats["atlas_skipped"] == 3
-    # hysteresis: still tight at 0.75 (between LOW and HIGH)
-    vp._atlas._p = 0.75
+    assert vp.asset_stats["atlas_tight"] == 1 and vp.asset_stats["atlas_skipped"] == 4
+    # hysteresis: still tight at 0.85 (between LOW 0.80 and HIGH 0.92)
+    vp._atlas._p = 0.85
     vp._atlas_mirror(nodes, frame=2)
     assert vp._atlas_tight
-    # below LOW: released, secondaries accepted again
-    vp._atlas._p = 0.5
+    # below LOW: released, gated records accepted again
+    vp._atlas._p = 0.7
     vp._atlas.placed.clear()
     vp._atlas_mirror(nodes, frame=3)
     assert not vp._atlas_tight

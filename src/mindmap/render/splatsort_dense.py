@@ -23,8 +23,8 @@ import numpy as np
 from mindmap.render.splatattr import PREP_ATTR_BODY, PREP_ATTR_DECL
 from mindmap.render.splatsort_gpu import (GpuSplatSorter, _BITS_DRAW,
                                           _barrier)
-from mindmap.render.splatsort_passes import (GHIST_D, GROUP, INIT_D,
-                                             PASS_SHIFTS, SCATTER_D)
+from mindmap.render.splatsort_passes import (GHIST_D, GROUP, INIT_A, INIT_B,
+                                             PASS_SHIFTS, SCAN_D, SCATTER_D)
 
 _LOCAL = 128
 
@@ -74,8 +74,8 @@ void main() {
     // hard way: every imageStore collapsed to lin == 4).
     uint at_rank = atomicAdd(rng.r[2], 1u);   // claim the dense attribute row
     rk.r[i] = at_rank;
-    float dq = max(d, 0.0);                   // (imageStore beyond the texture
-    if (at_rank < uint(u_rows))               //  bounds is GL-dropped anyway)
+    if (at_rank >= uint(u_rows)) return;      // overflow frame: NO tag, so
+    float dq = max(d, 0.0);                   // INIT_A/B and the count skip it
 @ATTR@
     dep.d[i] = floatBitsToInt(dq) | 0x80000000u;
     uint k = sortable(dq);
@@ -94,13 +94,17 @@ class GpuDenseSorter(GpuSplatSorter):
         self._cs_prep_d = ctx.compute_shader(
             source=_PREP_D.replace("@ATTRD@", PREP_ATTR_DECL)
             .replace("@ATTR@", PREP_ATTR_BODY.replace("ATTR_DST", "at_rank")))
-        self._cs_init_d = ctx.compute_shader(source=INIT_D)
+        self._cs_init_a = ctx.compute_shader(source=INIT_A)
+        self._cs_scan_d = ctx.compute_shader(source=SCAN_D)
+        self._cs_init_b = ctx.compute_shader(source=INIT_B)
         self._cs_ghist_d = ctx.compute_shader(source=GHIST_D)
         self._cs_scatter_d = ctx.compute_shader(source=SCATTER_D)
         self.buf_rng = ctx.buffer(
             np.array([0xFFFFFFFF, 0, 0, 0], "u4").tobytes())
         self.buf_rk = None
         self._rk_n = 0
+        self.buf_cnt = None
+        self._cnt_n = 0
 
     # ------------------------------------------------------------------ core
     def _grow_rk(self, n: int) -> None:
@@ -110,6 +114,14 @@ class GpuDenseSorter(GpuSplatSorter):
             self.buf_rk.release()
         self.buf_rk = self.ctx.buffer(reserve=n * 4)
         self._rk_n = n
+
+    def _grow_cnt(self, blocks: int) -> None:
+        if self._cnt_n >= blocks:
+            return
+        if self.buf_cnt is not None:
+            self.buf_cnt.release()
+        self.buf_cnt = self.ctx.buffer(reserve=blocks * 4)
+        self._cnt_n = blocks
 
     def _bind_common_prep(self, cs, cull, core_tex, w_core, mvb, attr_tex,
                           w_attr):
@@ -165,6 +177,7 @@ class GpuDenseSorter(GpuSplatSorter):
         cull["n"] = n
         self._grow(n)
         self._grow_rk(n)
+        self._grow_cnt((n + 1023) // 1024)
         sgroups = (n + GROUP - 1) // GROUP
         self._grow_colpre(sgroups)
         self._grow_pairs(n)
@@ -188,11 +201,22 @@ class GpuDenseSorter(GpuSplatSorter):
         cs.run((n + _LOCAL - 1) // _LOCAL)
         _barrier(self.ctx)
 
-        self._cs_init_d["n"].value = n
-        self._cs_init_d["u_rows"].value = int(rows)
+        # deterministic compaction: count per block, scan the bases (clamped
+        # survivor total lands in the indirect count), place by index order —
+        # equal depths gather identically EVERY sort (flicker fix)
+        self.buf_cnt.bind_to_storage_buffer(binding=16)
         self.buf_ka.bind_to_storage_buffer(binding=9)
         self.buf_ia.bind_to_storage_buffer(binding=10)
-        self._cs_init_d.run((n + 1023) // 1024)
+        s1024 = (n + 1023) // 1024
+        self._cs_init_a["n"].value = n
+        self._cs_init_a.run(s1024)
+        _barrier(self.ctx)
+        self._cs_scan_d["nb"].value = s1024
+        self._cs_scan_d["u_rows"].value = int(rows)
+        self._cs_scan_d.run(1)
+        _barrier(self.ctx)
+        self._cs_init_b["n"].value = n
+        self._cs_init_b.run(s1024)
         _barrier(self.ctx)
 
         src, dst_pair = (self.buf_ka, self.buf_ia), (self.buf_kb, self.buf_ib)
@@ -221,9 +245,11 @@ class GpuDenseSorter(GpuSplatSorter):
 
     def release(self):
         super().release()
-        if self.buf_rk is not None:
-            try:
-                self.buf_rk.release()
-            except Exception:               # noqa: BLE001
-                pass
-            self.buf_rk = None
+        for name in ("buf_rk", "buf_cnt"):
+            b = getattr(self, name)
+            if b is not None:
+                try:
+                    b.release()
+                except Exception:               # noqa: BLE001
+                    pass
+            setattr(self, name, None)

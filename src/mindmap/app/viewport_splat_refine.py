@@ -48,6 +48,7 @@ from mindmap.app.viewport_splat_bundle import FADE_SECONDS
 from mindmap.assets.sog_lod_rings import boundary_radii, fit_ramp_q, level_need
 from mindmap.assets.sog_lod_select import box_distance, project_area
 from mindmap.assets.splat_order import separating_order
+from mindmap.render.splatsort import view_resort_needed
 from mindmap.spec_constants import CAMERA
 
 REFINE_INFLIGHT = 6      # concurrent Stage B decodes per bundle
@@ -55,6 +56,13 @@ REFINE_SUBMIT = 4        # new Stage B decodes queued per paint
 PRUNE_STALL_FRAMES = 60  # paints a partial upload must sit untouched before the
                          # GPU prune releases it (re-entry then resumes, not
                          # restarts from zero — the frustum-flicker hole fix)
+# LOD re-fit gates while moving (P5-minimal in viewport_splat_refine):
+# re-select levels after turning this far...
+SPLAT_FIT_ANGLE = 30.0
+# ...or after the mean eye distance changed by this fraction, or when the
+# camera settles (one final re-fit). Small drags keep the level mix frozen:
+# per-paint refits were the interactive flicker.
+SPLAT_FIT_DIST = 0.25
 
 
 def block_boxes(st, model):
@@ -161,10 +169,36 @@ class SplatRefineMixin:
                                      CAMERA.fov, vh)
             r_ref = st.r_ref if st.r_ref is not None else np.ones(st.blocks.n)
             cap = self.splat_lod_max_level      # View ▸ Max Splat LOD (None = open)
-            need = level_need(st.counts, dist, r_ref, scale, focal, min_level=cap)
-            q, lo, hi, s, drawn, _over = fit_ramp_q(
-                st.counts, need, vis, self.splat_lod_budget,
-                prev_q=getattr(st, "ramp_q", None), min_level=cap)
+            # P5-minimal (2026-12-18, user flicker report): the ramp re-fits
+            # only at LOD_FIT gates, not every paint. While the camera moves,
+            # the level mix FREEZES — blocks entering view keep drawing their
+            # warmed record, no band partner churn, no mid-drag switches (the
+            # interactive flicker was the per-paint refit oscillating). The
+            # moment the view settles (or turns past the angle/distance gates)
+            # one refit cascades, and the fade/blend machinery smooths it.
+            # Mirrors upstream supersplat-viewer's lodUpdateAngle design.
+            fit = getattr(st, "fit", None)
+            key = (cap, self.splat_lod_budget, st.counts.shape[1],
+                   model.tobytes())
+            dref = float(np.mean(dist[vis])) if np.any(vis) else 1.0
+            moved = view_resort_needed(view, fit["view"] if fit else None,
+                                       dref, SPLAT_FIT_ANGLE, SPLAT_FIT_DIST) \
+                if fit is not None else True
+            stopped = (fit is not None and not moved
+                       and fit.get("moved_last", False))
+            if (fit is None or moved or stopped or fit.get("key") != key):
+                need = level_need(st.counts, dist, r_ref, scale, focal,
+                                  min_level=cap)
+                q, lo, hi, s, drawn, _over = fit_ramp_q(
+                    st.counts, need, vis, self.splat_lod_budget,
+                    prev_q=getattr(st, "ramp_q", None), min_level=cap)
+                st.fit = {"view": np.array(view, "f8"), "key": key, "q": q,
+                          "lo": lo, "hi": hi, "s": s, "drawn": drawn,
+                          "moved_last": bool(moved)}
+            else:
+                q, lo, hi, s = fit["q"], fit["lo"], fit["hi"], fit["s"]
+                drawn = fit["drawn"]
+                st.fit["moved_last"] = bool(moved)
             st.ramp_q = q
             st.ring_d = (boundary_radii(st.counts, r_ref, scale, focal, q,
                                         min_level=cap)

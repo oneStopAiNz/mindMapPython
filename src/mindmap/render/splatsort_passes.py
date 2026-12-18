@@ -188,25 +188,95 @@ void main() {
 # count cmd.c[1] instead of the CPU-side span n: culled splats cost one
 # early-out, not a radix slot.
 
-INIT_D = """#version 430
+INIT_A = """#version 430
 layout(local_size_x = 1024) in;
 layout(std430, binding = 6) buffer D { uint d[]; } dep;
 layout(std430, binding = 15) buffer K { uint r[]; } rk;   // source splat -> attr row
+layout(std430, binding = 16) buffer N { uint c[]; } cnt;  // survivors per block
+uniform int n;
+shared uint sh[1024];
+void main() {
+    // Pass A: per-block survivor counts (exact gather positions come from
+    // SCAN_D, so equal-depth ties keep index order EVERY sort — an atomic
+    // arrival order made the blend of coplanar splats flicker per frame).
+    uint t = gl_LocalInvocationID.x;
+    uint i = gl_GlobalInvocationID.x;
+    uint keep = (i < uint(n) && dep.d[i] != 0u) ? 1u : 0u;
+    sh[t] = keep;
+    barrier();
+    if (t == 0u) {
+        uint s = 0u;
+        for (uint k = 0u; k < 1024u; k++) s += sh[k];
+        cnt.c[gl_WorkGroupID.x] = s;
+    }
+}
+"""
+
+SCAN_D = """#version 430
+layout(local_size_x = 1024) in;
+layout(std430, binding = 16) buffer N { uint c[]; } cnt;
+layout(std430, binding = 7) buffer C { uint c[4]; } cmd;
+uniform int nb;
+uniform int u_rows;            // clamp: never claim a gather slot past the cap
+shared uint sh[1024];
+shared uint total;
+void main() {
+    // single workgroup: exclusive scan of the block counts IN PLACE, the
+    // (clamped) survivor total lands in the indirect instanceCount word
+    int t = int(gl_LocalInvocationID.x);
+    uint carry = 0u;
+    for (int b0 = 0; b0 < nb; b0 += 1024) {
+        int b = b0 + t;
+        uint v = (b < nb) ? cnt.c[b] : 0u;
+        sh[t] = v;
+        barrier();
+        for (int off = 1; off < 1024; off <<= 1) {
+            uint x = (t >= off) ? sh[t - off] : 0u;
+            barrier();
+            sh[t] += x;
+            barrier();
+        }
+        if (b < nb) cnt.c[b] = carry + sh[t] - v;
+        if (t == 0) total = sh[1023];
+        barrier();
+        carry += total;
+        barrier();
+    }
+    if (t == 0) cmd.c[1] = min(carry, uint(u_rows));
+}
+"""
+
+INIT_B = """#version 430
+layout(local_size_x = 1024) in;
+layout(std430, binding = 6) buffer D { uint d[]; } dep;
+layout(std430, binding = 15) buffer K { uint r[]; } rk;
+layout(std430, binding = 16) buffer N { uint c[]; } cnt;
 layout(std430, binding = 9) buffer KA { uint k[]; } ka;
 layout(std430, binding = 10) buffer IA { uint v[]; } ia;
-layout(std430, binding = 7) buffer C { uint c[4]; } cmd;  // c[1] survivor count
-uniform int n;             // span upper bound (dispatch size)
-uniform int u_rows;        // attr row capacity; survivors above it are dropped
+uniform int n;
+uniform int u_rows;
+shared uint sh[1024];
 void main() {
+    // Pass B: deterministic per-block placement — a shared scan of the
+    // survivor flags gives each kept splat its exact gather slot (block base
+    // + local rank), so equal keys keep source-index order across frames.
+    uint t = gl_LocalInvocationID.x;
     uint i = gl_GlobalInvocationID.x;
-    if (i >= uint(n)) return;
-    uint t = dep.d[i];
-    if (t == 0u) return;                    // culled: dep zeroed by prep
-    uint rrow = rk.r[i];                    // prep's dense attribute row
-    if (rrow >= uint(u_rows)) return;       // grow frame: drop, count stays exact
-    uint j = atomicAdd(cmd.c[1], 1u);       // bounded survivor count = draw count
-    ka.k[j] = ~t;                           // ascending ~key = far first
-    ia.v[j] = rrow;                         // the dense attribute row
+    bool alive = i < uint(n);
+    uint keep = (alive && dep.d[i] != 0u) ? 1u : 0u;
+    sh[t] = keep;
+    barrier();
+    for (int off = 1; off < 1024; off <<= 1) {
+        uint x = (t >= off) ? sh[t - off] : 0u;
+        barrier();
+        sh[t] += x;
+        barrier();
+    }
+    if (!alive || keep == 0u) return;
+    uint rank = sh[t] - keep;                   // exclusive local rank
+    uint pos = cnt.c[gl_WorkGroupID.x] + rank;  // exclusive block base
+    ka.k[pos] = ~dep.d[i];
+    ia.v[pos] = rk.r[i];
 }
 """
 
