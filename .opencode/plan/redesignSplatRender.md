@@ -1,9 +1,11 @@
 # Splat render & LOD redesign — adapt the supersplat-viewer architecture
 
-Status: **LIVE — P0, P1, P1.5, P1.5b, P1.5c, P2 (P2a/P2c/P2d; P2b skipped by
-measurement) done and committed (2026-12-18/19); atlas draw mode is the
-shipped default (`splat.atlas: auto` → draw with bundles on).** Next up:
-P3, P4, P5, P6.
+Status: **LIVE — P0, P1, P1.5, P1.5b, P1.5c, P2 (a/c/d done, b skipped by
+measurement) plus the post-P2 incident hardening (VRAM-overcommit guard,
+composite-boundary f32 depth, attr-growth TDR crash fix) done and committed
+through `780716d` (2026-12-19); atlas draw mode is the shipped default
+(`splat.atlas: auto` → draw with bundles on).** Next up: P3, then P4, P5,
+P6 (§5; §11 = handoff; §10 = status log).
 This file is the contract. Update the status log at the bottom (§10) as each
 phase lands; if a phase fails its acceptance gate, revert to the last green
 phase (§9 Fallback) instead of pushing forward. **§11 is the session handoff —
@@ -678,6 +680,14 @@ compaction (flicker), intake retune (freeze), move-freeze (churn); `0c30228`
 | load → quiescent | 218 s | **7.5 s** |
 | walk spin 400f holes/switches | 0 / 144 | **0 / 15** |
 | per-record bundle cache | 1.16 GB | **0 MB** |
+
+**P2 close-out numbers (2026-12-19, same floor config, post crash-fix):**
+conv-static 18.6–19.3 ms, orbit p50 94–95 / p95 151–161, DRAINED 5.8–8.1 s,
+walk spin-500 0 holes / 9–30 switches, determinism + lag 0.0000, timers
+opt-in (`MINDMAP_SPLAT_TIMER=1`). The floor remains the never-regress
+baseline. (User-validated live: budget raised to 16M / cache 6 GB — heavy
+attr growth across the doubling chain, zero crashes; their
+`config/config_baseline.json` + live config drift is user work, leave it.)
 
 Remaining known costs: moving frames pay full-span prep + bake (P2a landed
 the live-range window + live-first reject — measured NEAR-NO-OP on this
