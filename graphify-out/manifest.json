@@ -1324,9 +1324,9 @@
     "semantic_hash": ""
   },
   "src/mindmap/app/viewport_splat_refine.py": {
-    "mtime": 1797560864.1979134,
-    "seen": 1797562394.7882066,
-    "ast_hash": "d107979bf1fbed619e3940d2a59c3a16",
+    "mtime": 1797565383.113188,
+    "seen": 1797565719.2951064,
+    "ast_hash": "2f8cfb6c6472d129ecba83bb34bd9871",
     "semantic_hash": ""
   },
   "tests/unit/test_splat_refine.py": {

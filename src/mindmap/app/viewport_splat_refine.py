@@ -63,6 +63,9 @@ SPLAT_FIT_ANGLE = 30.0
 # camera settles (one final re-fit). Small drags keep the level mix frozen:
 # per-paint refits were the interactive flicker.
 SPLAT_FIT_DIST = 0.25
+# moving re-fits happen at most every this many seconds (walking trips the
+# distance gate every frame; the settle re-fit bypasses the throttle)
+SPLAT_FIT_MIN_S = 0.25
 
 
 def block_boxes(st, model):
@@ -152,6 +155,7 @@ class SplatRefineMixin:
         frame = getattr(self, "_frame_no", 0)
         planes = frustum_planes(mvp)
         eye = np.asarray(eye, "f8")
+        pending = False
         for parent in self.asset_nodes:
             if parent.get("kind") != "splat" or not parent.get("visible", True):
                 continue
@@ -186,7 +190,15 @@ class SplatRefineMixin:
                 if fit is not None else True
             stopped = (fit is not None and not moved
                        and fit.get("moved_last", False))
-            if (fit is None or moved or stopped or fit.get("key") != key):
+            # Throttle (walk churn): fast translation trips the distance gate
+            # every frame; cap moving re-fits to one per SPLAT_FIT_MIN_S. The
+            # settle re-fit bypasses it so a stilled view always ends fresh.
+            due = (fit is None or moved or stopped
+                   or fit.get("key") != key)
+            throttled = (fit is not None and not stopped and
+                         time.perf_counter() - fit.get("t", 0.0) <
+                         SPLAT_FIT_MIN_S)
+            if due and not throttled:
                 need = level_need(st.counts, dist, r_ref, scale, focal,
                                   min_level=cap)
                 q, lo, hi, s, drawn, _over = fit_ramp_q(
@@ -194,7 +206,8 @@ class SplatRefineMixin:
                     prev_q=getattr(st, "ramp_q", None), min_level=cap)
                 st.fit = {"view": np.array(view, "f8"), "key": key, "q": q,
                           "lo": lo, "hi": hi, "s": s, "drawn": drawn,
-                          "moved_last": bool(moved)}
+                          "moved_last": bool(moved),
+                          "t": time.perf_counter()}
             else:
                 q, lo, hi, s = fit["q"], fit["lo"], fit["hi"], fit["s"]
                 drawn = fit["drawn"]
@@ -224,6 +237,22 @@ class SplatRefineMixin:
             self.asset_stats["lod_drawn_hist"] = np.bincount(
                 st.drawn[vis], minlength=levels_n).tolist()
             self._bundle_prune_gpu(st, frame)
+            pending = (pending or bool(st.futures) or bool(st.prefetch)
+                       or bool(st.blend_prefetch)
+                       or bool(getattr(st, "fade", {}))
+                       or bool(np.any(wanted & (lo != st.drawn))))
+        # Paint keep-alive (user report 2026-12-18 "a handful upgrade, then
+        # nothing loads and nothing unloads"; A/B proven): the refinement
+        # pipeline advances ONLY on paints — decodes are polled, records
+        # placed, switches promoted, fades stepped — so ANY pending work must
+        # schedule the next frame. The mirror's streaming flag alone misses
+        # the state where a ready record simply waits for the next refine
+        # pass, and bundles_busy() alone misses the last-mile case where all
+        # decodes are done, the record is uploaded and only the promotion is
+        # outstanding (measured: frozen 30 s at refining=1, inflight=0,
+        # prefetch=1, atlas ready=True). One pending check rules them all.
+        if pending:
+            self.update()
 
     def _bundle_prune_gpu(self, st, frame=None):
         """Release bundle records the paint no longer reaches.
