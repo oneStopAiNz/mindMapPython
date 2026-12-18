@@ -360,7 +360,11 @@ class SplatAtlasMixin:
         M = first["_model"] if "_model" in first else self._splat_model(first)
         ranges = sorted({atlas.atlas.range_of(n["sha"]) for n in members})
         live = tuple(ranges)
-        count = max(s + n for s, n in ranges)
+        span_end = max(s + n for s, n in ranges)
+        # P2a: dispatch prep + INIT over the 1024-aligned live-range window
+        # instead of the address space 0..span_end (the radix is m-bounded)
+        base = ranges[0][0] & ~1023
+        count = ((span_end + 1023) & ~1023) - base
         if getattr(self, "_atlas_draw_obj", None) is None:
             self._atlas_draw_obj = AtlasDraw(self.ctx, self.p_splat,
                                              atlas.capacity,
@@ -412,15 +416,16 @@ class SplatAtlasMixin:
                     sd(count, atlas.tex[0], atlas.w[0], M, view,
                        draw.buf_order, cull, indirect=draw.buf_cmd,
                        live=draw.buf_live, attr_tex=attr,
-                       w_attr=atlas.w_attr, rows=atlas.attr_rows)
+                       w_attr=atlas.w_attr, rows=atlas.attr_rows, base=base)
                 else:
                     # no dense chain (allocation failed): legacy slot-order
                     # sort, fat draw — drop the attr bundle so no stale bake
                     # is read
                     cull.pop("attr", None)
                     cull.pop("w_attr", None)
-                    self._gpu_sorter.sort_into(count, atlas.tex[0], atlas.w[0],
-                                               M, view, draw.buf_order, cull,
+                    self._gpu_sorter.sort_into(span_end, atlas.tex[0],
+                                               atlas.w[0], M, view,
+                                               draw.buf_order, cull,
                                                indirect=draw.buf_cmd,
                                                live=draw.buf_live)
             self._atlas_sorted = {"mk": key, "live": live, "layout": atlas.layout,
@@ -428,7 +433,9 @@ class SplatAtlasMixin:
                                   "dense": sd is not None and attr is not None,
                                   "view": np.array(view, "f8")}
             st["atlas_sorts"] = st.get("atlas_sorts", 0) + 1
-            st["atlas_sort_n"] = count
+            st["atlas_sort_n"] = span_end
+            st["atlas_prep_base"] = base
+            st["atlas_prep_n"] = count
             st["atlas_baked"] = int(attr is not None)
             st["atlas_rows"] = atlas.attr_rows
         if getattr(atlas, "attr_err", ""):

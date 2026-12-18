@@ -1304,7 +1304,11 @@ viewport); plan: `.opencode/plan/splatLODimplmentation.md`)
   texture (the F3 bake: clip pos, conic, quad basis, colour — 64 B per
   SURVIVOR, not per slot; ~256 MB–768 MB, doubling on demand up to
   `ATLAS_ATTR_MAX_ROWS`), and the three radix passes run over the GPU-side
-  survivor count m, never the span. One such sort per model group, then ONE
+  survivor count m, never the span. Since P2a the prep/INIT dispatch itself
+  covers only the 1024-aligned window around the live slot ranges (stats
+  `atlas_prep_base`/`atlas_prep_n`), and a slot outside the live ranges is
+  rejected on its mask bit before any texture fetch or bake work.
+  One such sort per model group, then ONE
   attribute-baked instanced draw: depth order is exact across blocks, the
   separating-plane ambiguity no longer applies to bundle content, and the
   per-vertex cost equals the per-record slim path's four fetches.
@@ -1338,9 +1342,11 @@ viewport); plan: `.opencode/plan/splatLODimplmentation.md`)
   behind) bracketing the sort chain and the draw; the submission-side
   `atlas_sort_ms`/`atlas_draw_ms` EMAs understate the true GPU sort cost
   several-fold. Measured (heavy bundle,
-  RTX 2060, bench 220f warm60 + converge gate): static 30.0 ms vs 41.9
-  per-record, orbit 118.7 vs 186.8, converged still 29.5 vs 38.7, walk
-  spin probes hole-free, per-record splat cache 0 MB.
+  RTX 2060, bench 160f warm50 + converge 240 gate, P2a): conv-static
+  **19.3 ms** vs 41.9 per-record, orbit p50 **94.2** / p95 **160.8** vs
+  186.8/263.6, DRAINED in 6.4 s, walk spin probes hole-free, per-record
+  splat cache 0 MB (P1.5-era 220f-warm60 phase: static 30.0, orbit 118.7,
+  converged still 29.5).
 
 - **Diagnostics overlay (`` ` ``, app addition, off by default)**: draws the robust box of
   every visible bundle block as wire lines (`app/viewport_diag.py`, drawn after the splat

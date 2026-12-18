@@ -123,6 +123,7 @@ def main(argv=None) -> int:
                    "prof_atlasdraw_ms", "atlas_ic", "atlas_mask_pop",
                    "atlas_ranges_sum", "perrec_ic", "atlas_inflight",
                    "perrec_rpx16", "atlas_rpx_near", "atlas_rpx_far",
+                    "atlas_prep_base", "atlas_prep_n",
                     "splat_sort_gpu_ms", "splat_draw_gpu_ms")
 
     def hook():

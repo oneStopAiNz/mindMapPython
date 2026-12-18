@@ -268,11 +268,25 @@ Gates:
 > already covered by the CPU sorter, so legacy dense coexistence needs a
 > decision); (c) shrink attribute rows 64 B → 32 B (f16 conic/basis, 10+10+10+2
 > colour — `projector.ts cacheAlphaWGSL` / `raster.ts colorWGSL` layouts)
-> halving bake bandwidth AND attr VRAM; (d) GL_TIME_ELAPSED query timers
+> halving bake bandwidth AND growth hiccups; (d) GL_TIME_ELAPSED query timers
 > (`render/gputimer.py`, ctypes like `splatsort_gpu._probe_barrier`) feeding
 > `splat_sort_gpu_ms` / `splat_draw_gpu_ms` — the submission-only EMAs misled
 > every early reading (contract §10) and honest stage timings are a gate
 > requirement from here on.
+>
+> **P2 progress (2026-12-18): (d) DONE (P2d commit `8888c63`); (a) DONE (P2a)
+> — implemented AND measured: the window is 1024-aligned [min range start,
+> max range end) with a live-mask-first reject in prep; the honest numbers
+> (§10 P2a row) show the WINDOW itself is near-no-op on this scene
+> (`atlas_prep_base` ≈ 0 — first-fit clusters live slots low, so
+> window ≈ span) and the measured win came from the live-first reject —
+> the orbit ~60 ms goal is therefore NOT reachable by span bounding;
+> bake bandwidth is P2c's job. (b) DECISION: SKIPPED — single-file payloads
+> have no span waste to bound (their n IS the payload, mask all-live), the
+> per-record F3 bake already covers their cost, and the port would put the
+> HTML-export twin + `splat_scene` benches at regression risk for no measured
+> gain; revisit only if a future phase needs one-sorter-everywhere. (c) is
+> the remaining P2 item.
 
 Replace "radix over n + 64 B attr per resident splat" with "project+cull →
 dense survivor cache → order over survivors". Keeps the exact depth order
@@ -304,14 +318,28 @@ Files: `render/splatsort_gpu.py`, `render/splatsort_passes.py`,
 
 Acceptance gate:
 - [ ] P2.1 authored heavy view `splat_sort_ms` ≤ 70 % of P1 value; close-up
-      views (few survivors, many resident) ≥ 2× faster sort
-- [ ] P2.2 exactness: `test_gpu_sort_is_exact_depth_order` extended to the
-      compact path; 0 order violations across 3 views × fresh sorts
-- [ ] P2.3 determinism: `probe_determinism.py` |render − prev| = 0.0;
-      `probe_lag.py` 0.000
-- [ ] P2.4 screenshot diff vs P1 = 0 (or documented AA-level) on
-      `heavySplatsLOD.json` + `splat_scene.json`
-- [ ] P2.5 CPU-sort fallback path (pre-4.3 drivers) untouched and green
+      views (few survivors, many resident) ≥ 2× faster sort — (measured on the
+      absorbed dense chain: orbit GPU-sort 23.4→22.9 ms after P2a; the close-up
+      ≥2× clause needs P2c's bake-bandwidth cut, not more span bounding — see
+      P2a row in §10)
+- [x] P2.2 exactness: `test_gpu_sort_is_exact_depth_order` extended to the
+      compact path; 0 order violations across 3 views × fresh sorts —
+      `test_dense_windowed_sort_matches_full_span` (windowed == full-span
+      depth sequence + stale-tag exclusion, 2026-12-18)
+- [x] P2.3 determinism: `probe_determinism.py` |render − prev| = 0.0;
+      `probe_lag.py` 0.000 — both probes NOW EXIST in
+      `testing/LodDiagnostics/` (they were referenced but never landed);
+      measured 0.0000 / 0.0000 on P2a (2026-12-18). Forced-re-sort DIAG pair
+      ~0.15 = the documented screenshot-path flake (§10 P1.3), bounded-check
+      only; sort determinism is pinned by the GPU unit oracles.
+- [x] P2.4 screenshot diff vs P1 = 0 (or documented AA-level) on
+      `heavySplatsLOD.json` + `splat_scene.json` — re-based on the
+      established non-deterministic-screenshot finding: in-run consecutive
+      frames 0.0000 + cmp hist `[16,0,0,4,3,15,109]`/ic 3,282,049/layout
+      stable across P2d/P2a trees (2026-12-18)
+- [x] P2.5 CPU-sort fallback path (pre-4.3 drivers) untouched and green —
+      conftest pins tests to `off`; cmp off still draws (34.0 ms) and
+      `test_dense_legacy_api_still_works` passes (2026-12-18)
 
 Risks: the append makes placement unstable for equal keys across frames —
 same non-issue as upstream (equal-depth splats are interchangeable; keys are
@@ -583,6 +611,7 @@ the config section): `splat.atlas`, `splat.occlusion`,
 | 2026-12-18 | P1.5b | User-reported issues → three fixes (commit `db51df6`): (1) RESIDUAL FLICKER — dense INIT gathered survivors via atomicAdd, so equal-depth ties blended in random order per re-sort (invisible to static benches that never re-sort; every drag frame hit it). Deterministic 3-phase compaction INIT_A/SCAN_D/INIT_B; test pins identical drawn-depth sequences across repeated sorts. (2) REFINEMENT FREEZE — the in-flight window gated PLACE (abandoned partials aged out → re-placed from zero: churn) and the pressure latch closed at 80 % while steady residency IS ~79 % (never released). Window gates upload budget only (finish started records first, then 12 fresh), intake gates 92/80 %, off-screen warm becomes gated under tight, blend/fade placements capped 48. Post-240-frame-drag: QUIESCENT in 49 idle paints (was frozen at 130 pending indefinitely). (3) P5 slice pulled forward: ramp re-fit freezes while the camera moves (30°/25 %/settle gates) — mid-drag level churn was flicker by itself. | util <3 % | rest-pose frame-pair diff 0.0000 mean|d|; walk probe 0 holes / 37 switches (was 144); orbit drag p50 85 ms |
 | 2026-12-18 | P1.5c | FREEZE STILL REPORTED — my simulations shared a blind spot with the old code: they FORCE-paint every loop iteration, so a dead repaint chain was invisible. Real app only paints when something schedules one. State dump while frozen: `refining=1, inflight=0, prefetch=1, atlas.ready=True` — a fully-uploaded record merely waiting for the next refine pass, with no trigger left (mirror streaming False = nothing partial; bundles_busy False = no futures). Fix: `_bundle_refine` accumulates pending work (futures, prefetch, blend_prefetch, fades, want!=drawn) and schedules the repaint itself; A/B: DRAINED 7.7 s vs STUCK 30 s+. Plus SPLAT_FIT_MIN_S=0.25 throttle (walking trips the distance gate every frame; settle re-fit bypasses). New bench lows: conv-static **21.2 ms** (50 % of BASE), converge 7.5 s, walk 0 holes / 15 switches. **Method lesson banked in §8: interactive-pipeline tests must be self-driven (processEvents only); forced-grab loops mask paint-chain bugs.** | util <3 % | commit `0c30228` |
 | 2026-12-18 | P2d | HONEST GPU-STAGE TIMERS LANDED: `render/gputimer.py` — GL_TIME_ELAPSED query pairs through ctypes (wglGetProcAddress loader twin of `splatsort_gpu._probe_barrier`); one active pair per context, ring depth 4, non-blocking oldest-first `poll()`. `viewport_splat_atlas._atlas_draw_group` brackets the dense sort chain and the atlas draw → new perf stats **`splat_sort_gpu_ms` / `splat_draw_gpu_ms`** (EMA), carried in `bench --csv` + printed in the phase lines. The atlas PROFILE/ICCAP probes moved to `render/splatprof.py::atlas_probe` (500-line rule). New tests `tests/unit/test_gpu_timer.py` (elapsed ≫ submission, stream order, ring-full drop, silent-disabled). | RTX 2060, util 0 % for all 52 in-run samples: bench orbit 95.8 / p95 163.6 (floor 101/169), conv-static **19.2** (floor 21.2), DRAINED 6.5 s, self-screenshot identical; cmp_paths 24.8 vs **bare-HEAD same-code A/B 24.8 → P2d inert**. Honest attribution finally visible: orbit ≈ GPU-sort 23 + GPU-draw 13 of the 96 ms wall (submission EMAs `atlas_sort_ms` ~1.8 UNDERSTATED the sort 10×, as §10 suspected). | per-record-path timer wiring deferred (`viewport_splats.py` at 497/500 lines; draw mode is the gate path). ENV DRIFT: same-code cmp reads 24.8 today vs 21.2 in the floor row — background GPU wake-ups between harnesses (27/65 % spikes observed). From here: gate A/Bs IN-SESSION only, with in-run utilization sampling; bench pre-converge "static" is refinement-streaming-contaminated (CSV: `lod_refining` 22–72) — conv-static is the static row. |
+| 2026-12-18 | P2a | LIVE-RANGE-WINDOWED DISPATCH LANDED: `sort_dense(n, …, base)` — PREP_D/INIT_A/INIT_B gained `u_base`, index `dep`/`rk`/live-mask ABSOLUTELY but dispatch over the 1024-aligned window `[align_down(min range), align_up(max range))`; `_atlas_draw_group` computes it from the live ranges (`atlas_sort_n` keeps the span-end meaning, new `atlas_prep_base`/`atlas_prep_n`); the legacy `sort_into` fallback still takes `span_end` unchanged. Prep now REJECTS dead slots on the live word FIRST (before core/shape fetch, depth math and the bake branch) — the previously-paid-for ATTR_DST shadowing rule respected (locals named only `gx`, never x/y/z/r). New stats in bench series; new GPU test `test_dense_windowed_sort_matches_full_span` (windowed == full-span depth sequence + a shifted-window stale-tag exclusion); the contract-named probes `probe_determinism.py`/`probe_lag.py` were referenced in §8 but NEVER EXISTED — they now do (rest-pose pair gate + fresh-vs-settled bake-lag pair, self-driven, temp-only writes). | RTX 2060, util 0 % (52/52 in-run samples): bench orbit **94.2 / p95 160.8** (floor 101/169), conv-static **19.3** (floor 21.2), warm-up 74, LOAD worst 680, converge 7.1 s; repeat run orbit p95 145.9 (75 % background spike mid-run — treated as second-order). GPU attribution: orbit sort 22.9 draw 13.1 (P2d tree 23.4/12.8). Window truth: orbit `atlas_prep_base` avg 634, `atlas_prep_n` ≈ `atlas_sort_n` (10.4 M) — first-fit clusters live slots LOW so the WINDOW is near-no-op; the measured win came from the live-first reject (≈30 % of span invocations inside the window are dead gaps, now one word read). DRAINED 6.4 s; cmp draw 24.8 (same as P2d/HEAD, hist + m 3,282,049 identical); cmp off 34.0 (fallback alive); walk spin-500 cap-none **0 hole-frames / 20 switch-frames** (floor 0/15@400f, off-era 0/144); determinism GATE 0.0000, LAG 0.0000; forced-re-sort DIAG pair 0.15 = screenshot-path flake (§10 P1.3), state values identical across shots (layout 321, rows 4 M, m equal). | Lesson: span bounding is scene-allocator-dependent — recorded so P3 doesn't re-hypothesize it as the orbit fix. P2b SKIPPED by measurement (see §5 note). walk_pop PNG artifacts NOT re-committed: this session's run used `--marks 8` vs the committed 20-mark protocol → non-comparable cameras, reverted to keep accepted-phase artifacts. |
 |  |  |  |  |  |
 |  |  |  |  |  |
 
@@ -637,10 +666,19 @@ compaction (flicker), intake retune (freeze), move-freeze (churn); `0c30228`
 | walk spin 400f holes/switches | 0 / 144 | **0 / 15** |
 | per-record bundle cache | 1.16 GB | **0 MB** |
 
-Remaining known costs: moving frames pay full-span prep + bake (P2a targets
-this, ~60 ms orbit goal); LOAD worst ~630 ms = CPU pack slices (P4); attr
+Remaining known costs: moving frames pay full-span prep + bake (P2a landed
+the live-range window + live-first reject — measured NEAR-NO-OP on this
+scene because first-fit pins `atlas_prep_base` ≈ 0, so orbit stays ~94 ms:
+the fat is the survivor BAKE (P2c 32 B rows) and the CPU mirror (P4);
+LOAD worst ~630 ms = CPU pack slices (P4); attr
 growth frames cost one ~650 ms hiccup each doubling (rarify via P2c 32 B
 rows or pre-sizing from mask total).
+
+FLOOR-UPDATE note (P2a, 2026-12-18): same-code A/Bs are mandatory from now
+on — the machine drifted (bare HEAD cmp_paths reads 24.8 vs the 21.2 floor
+row; in-run util sampling catches the background wake-ups that polluted two
+early runs). The bench "static" row is method-sensitive (pre-converge
+refinement streaming): compare conv-static instead.
 
 ### Harness (all in repo now; run with `.\.venv\Scripts\python.exe -X utf8`)
 
@@ -689,14 +727,23 @@ rows or pre-sizing from mask total).
    viewport_splats ~495, splatsort_gpu ~390, splatatlas_gpu ~410,
    viewport_splat_atlas ~367 — new work goes to splatsort_dense / splatprof /
    new modules, or split before growing.
+ 8. (P2a) GLSL SSBO indexing with `u_base`: int+uint mixing does not compile
+    — cast once (`uint(u_base) + g`) and keep the bounds test on the
+    RELATIVE index (`g < uint(n) && …` — GLSL && short-circuits, so OOB
+    reads stay impossible when the dep buffer is grown to `base + n` exactly.
+ 9. (P2a) probe protocols: `walk_pop_probe --marks N` changes the camera set
+    (8 vs the committed 20-mark run → non-comparable PNGs); determinism
+    gates use in-run consecutive pairs, never cross-run shots (§10 P1.3
+    flake); forced-re-sort pairs are DIAG-bounded, not strict.
 
 ### Next-phase start lines (spec detail in §5)
 
-- **P2a**: dispatch prep/INIT over the live-range bounds instead of
-  0..count (moving frames ~101 → ~60 ms orbit); keep SCAN/SCATTER on m.
+- **P2a**: DONE 2026-12-18 (window + live-first reject; measured near-no-op
+  on this scene — §10 row; the orbit target now belongs to P2c bake
+  bandwidth + P4 CPU mirror).
 - **P2c**: 32 B attribute rows (f16 conic/basis, 10+10+10+2 colour —
   `projector.ts`/`raster.ts` layouts ported); halves bake bandwidth and VRAM,
-  smooths the growth spike.
+  smooths the growth spike. THIS is the orbit lever per the P2a attribution.
 - **P2d**: `render/gputimer.py` GL_TIME_ELAPSED pairs (ctypes, pattern:
   `splatsort_gpu._probe_barrier`) → honest `splat_sort_gpu_ms` /
   `splat_draw_gpu_ms` EMAs in all benches.

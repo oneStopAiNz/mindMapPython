@@ -194,14 +194,17 @@ layout(std430, binding = 6) buffer D { uint d[]; } dep;
 layout(std430, binding = 15) buffer K { uint r[]; } rk;   // source splat -> attr row
 layout(std430, binding = 16) buffer N { uint c[]; } cnt;  // survivors per block
 uniform int n;
+uniform int u_base;              // P2a: live-window start (1024-aligned)
 shared uint sh[1024];
 void main() {
     // Pass A: per-block survivor counts (exact gather positions come from
     // SCAN_D, so equal-depth ties keep index order EVERY sort — an atomic
     // arrival order made the blend of coplanar splats flicker per frame).
+    // dep/rk are absolute-slot indexed; cnt is WINDOW-local (one block entry
+    // per dispatched workgroup), which is what SCAN_D and INIT_B both read.
     uint t = gl_LocalInvocationID.x;
-    uint i = gl_GlobalInvocationID.x;
-    uint keep = (i < uint(n) && dep.d[i] != 0u) ? 1u : 0u;
+    uint g = gl_GlobalInvocationID.x;
+    uint keep = (g < uint(n) && dep.d[uint(u_base) + g] != 0u) ? 1u : 0u;
     sh[t] = keep;
     barrier();
     if (t == 0u) {
@@ -255,14 +258,17 @@ layout(std430, binding = 9) buffer KA { uint k[]; } ka;
 layout(std430, binding = 10) buffer IA { uint v[]; } ia;
 uniform int n;
 uniform int u_rows;
+uniform int u_base;              // P2a: live-window start (1024-aligned)
 shared uint sh[1024];
 void main() {
     // Pass B: deterministic per-block placement — a shared scan of the
     // survivor flags gives each kept splat its exact gather slot (block base
     // + local rank), so equal keys keep source-index order across frames.
+    // dep/rk are absolute-slot indexed (window); ka/ia are dense ranks.
     uint t = gl_LocalInvocationID.x;
-    uint i = gl_GlobalInvocationID.x;
-    bool alive = i < uint(n);
+    uint g = gl_GlobalInvocationID.x;
+    uint i = uint(u_base) + g;                   // absolute slot
+    bool alive = g < uint(n);
     uint keep = (alive && dep.d[i] != 0u) ? 1u : 0u;
     sh[t] = keep;
     barrier();

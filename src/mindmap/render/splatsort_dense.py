@@ -34,7 +34,8 @@ layout(std430, binding = 1) buffer R { uint r[4]; } rng;     // r[2] = claim ctr
 layout(std430, binding = 6) buffer D { uint d[]; } dep;      // depth tag / 0
 layout(std430, binding = 15) buffer K { uint r[]; } rk;      // splat -> attr row
 uniform int n;
-uniform int u_rows;      // dense attribute row capacity (store guard)
+uniform int u_base;    // P2a: first slot of the live-window (1024-aligned)
+uniform int u_rows;    // dense attribute row capacity (store guard)
 uniform mat4 mv, mvp;
 uniform sampler2D u_core, u_shape;
 uniform int u_w, u_ws, u_cull, u_live;
@@ -47,9 +48,14 @@ uint sortable(float f) {
     return (b & 0x80000000u) != 0u ? ~b : (b | 0x80000000u);
 }
 void main() {
-    int i = int(gl_GlobalInvocationID.x);
-    if (i >= n) return;
-    dep.d[i] = 0u;                          // reset: INIT_D gathers nonzero
+    int gx = int(gl_GlobalInvocationID.x);     // NOT x/y/z/r: PREP_ATTR_BODY
+    if (gx >= n) return;                        // declares those at fn scope
+    int i = u_base + gx;                        // absolute slot (P2a window)
+    dep.d[i] = 0u;                            // reset: INIT gathers nonzero
+    // live-mask reject FIRST (P2a): dead gaps inside the window cost one
+    // word read, not a projection attempt + bake. The window contains every
+    // live range, so nothing that could survive is skipped by the offset.
+    if (u_live != 0 && ((live.w[i >> 5] >> (i & 31)) & 1u) == 0u) return;
     vec4 core = texelFetch(u_core, ivec2(i % u_w, i / u_w), 0);
     float d = -((mv[0][2]*core.x + mv[1][2]*core.y + mv[2][2]*core.z)
                 + mv[3][2]);
@@ -67,7 +73,6 @@ void main() {
             && abs(cp.x) <= d * (1.0 + 2.0 * mg / u_viewport.x)
             && abs(cp.y) <= d * (1.0 + 2.0 * mg / u_viewport.y);
     }
-    if (u_live != 0 && ((live.w[i >> 5] >> (i & 31)) & 1u) == 0u) keep = false;
     if (!keep) return;
     // at_rank NOT "r": the spliced PREP_ATTR_BODY declares float r = quat.w
     // at function scope; a local named r would be shadowed by it (found the
@@ -165,18 +170,24 @@ class GpuDenseSorter(GpuSplatSorter):
 
     def sort_dense(self, n: int, core_tex, w_core: int, model, view, dst,
                    cull, indirect, live, attr_tex, w_attr: int,
-                   rows: int) -> None:
+                   rows: int, base: int = 0) -> None:
         """Dense variant of sort_into: bakes attributes for the survivors of
         the cull into attr_tex (rows x w_attr RGBA32F, 4 texels per survivor)
         and writes the survivor rows, far-first, into dst. `indirect` receives
         the survivor count as its instanceCount. Returns nothing; read
-        indirect word 1 (async) to size `rows` growth."""
+        indirect word 1 (async) to size `rows` growth.
+
+        P2a: the prep + INIT dispatches cover the live-window [base, base+n)
+        — an aligned span around the sorted slot ranges — instead of the
+        whole address space 0..span. dep/rk stay absolute-slot indexed
+        (grown to base+n); cnt/ka/ia and the radix stay in window/dense-rank
+        space, so the deterministic compaction is unchanged."""
         if n == 0:
             return
         cull = dict(cull)
-        cull["n"] = n
-        self._grow(n)
-        self._grow_rk(n)
+        cull["n"] = n                        # relative window guard
+        self._grow(base + n)                 # dep is ABSOLUTE-slot indexed
+        self._grow_rk(base + n)
         self._grow_cnt((n + 1023) // 1024)
         sgroups = (n + GROUP - 1) // GROUP
         self._grow_colpre(sgroups)
@@ -198,6 +209,7 @@ class GpuDenseSorter(GpuSplatSorter):
         self._bind_common_prep(cs, cull, core_tex, w_core, mv, attr_tex, w_attr)
         cs["u_attr_on"].value = 1           # the bake is the point
         cs["u_rows"].value = int(rows)
+        cs["u_base"].value = int(base)
         cs.run((n + _LOCAL - 1) // _LOCAL)
         _barrier(self.ctx)
 
@@ -209,6 +221,7 @@ class GpuDenseSorter(GpuSplatSorter):
         self.buf_ia.bind_to_storage_buffer(binding=10)
         s1024 = (n + 1023) // 1024
         self._cs_init_a["n"].value = n
+        self._cs_init_a["u_base"].value = int(base)
         self._cs_init_a.run(s1024)
         _barrier(self.ctx)
         self._cs_scan_d["nb"].value = s1024
@@ -216,6 +229,7 @@ class GpuDenseSorter(GpuSplatSorter):
         self._cs_scan_d.run(1)
         _barrier(self.ctx)
         self._cs_init_b["n"].value = n
+        self._cs_init_b["u_base"].value = int(base)
         self._cs_init_b.run(s1024)
         _barrier(self.ctx)
 

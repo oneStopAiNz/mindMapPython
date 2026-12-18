@@ -191,3 +191,61 @@ def test_dense_legacy_api_still_works():
     assert np.all(np.diff(d) <= span / 1023.0 + 1e-4)
     gs.release()
     ctx.release()
+
+
+def test_dense_windowed_sort_matches_full_span():
+    """P2a: dispatching [base, base+n) must equal the old 0..span dispatch —
+    same survivor count, same far-first drawn-depth sequence — and a window
+    that EXCLUDES the previous window must not inherit its stale depth tags
+    (tags outside the window are never read, so a narrower live set counts
+    exactly its own survivors)."""
+    ctx = _ctx430()
+    from mindmap.render.splatsort import draw_command
+    from mindmap.render.splatsort_dense import GpuDenseSorter
+    n = 12288
+    pl, core, shape, model, view, mvp, cull = _setup(ctx, n, seed=21)
+    rows = n
+    gs = GpuDenseSorter(ctx)
+    dst = ctx.buffer(reserve=n * 4)
+    cmd = ctx.buffer(draw_command(0))
+    attr = ctx.texture((16, rows * 4 // 16), 4, dtype="f4")
+    fbo = ctx.framebuffer(color_attachments=[attr])
+
+    def live_buf(ranges):
+        arr = np.zeros(n // 32, "u4")
+        for s, e in ranges:
+            for w in range(s // 32, -(-e // 32)):
+                lo, hi = max(s, w * 32) % 32, min(e, (w + 1) * 32) % 32 or 32
+                arr[w] |= np.uint32(((1 << hi) - (1 << lo)) & 0xFFFFFFFF)
+        return ctx.buffer(arr.tobytes())
+
+    def run(sort_n, base, live, tag):
+        kw = {"base": base} if base else {}
+        gs.sort_dense(sort_n, core, n, model, view, dst, cull, indirect=cmd,
+                      live=live, attr_tex=attr, w_attr=16, rows=rows, **kw)
+        m = _read_ic(ctx, cmd)
+        order = np.frombuffer(dst.read(), "u4", count=m)
+        raw = np.frombuffer(fbo.read(components=4, dtype="f4"),
+                            "f4").reshape(-1, 4)
+        d = raw[order * 4, 3].astype("f8")
+        assert sorted(order.tolist()) == list(range(m)), f"{tag}: rows"
+        assert np.all(np.diff(d) <= 1e-3), f"{tag}: not far-first"
+        return m, d
+
+    ranges = [(1024, 3072), (5000, 6144), (8192, 9216)]
+    live = live_buf(ranges)
+    m_full, d_full = run(n, 0, live, "full-span")
+    assert m_full == sum(e - s for s, e in ranges), "full-span count wrong"
+    # windowed over the same live set: aligned [1024, 9216)
+    m_win, d_win = run(9216 - 1024, 1024, live, "windowed")
+    assert m_win == m_full, f"windowed count {m_win} != {m_full}"
+    assert np.allclose(d_win, d_full, atol=1e-9), \
+        "windowed sort drew a different depth sequence (ordering broke)"
+    # stale-tag guard: a live set entirely ABOVE the previous window —
+    # old tags live below base and must never be counted or gathered
+    live2 = live_buf([(10240, 10752), (11264, 11776)])
+    m2, _d2 = run(11776 - 10240, 10240, live2, "shifted-window")
+    assert m2 == 1024, f"stale tags leaked into the shifted window: {m2}"
+    fbo.release()
+    gs.release()
+    ctx.release()
