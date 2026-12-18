@@ -11,6 +11,15 @@
 - Also mention deliberate quirks/fixes when they change what the user sees, and move retired features to §13 ("Deliberate quirks, retired features & known gaps") rather than silently deleting them.
 - Before finishing, verify by asking: "Could a user do something differently after my change?" If yes, `Functions.md` must already reflect it.
 
+## Session reasoning maps (closing step)
+
+- Any session that changed code, fixed a bug, ran an investigation, or made
+  decisions worth remembering MUST end by recording its chain of thought with
+  the `session-mindmap` skill (`.opencode/skills/session-mindmap/SKILL.md`):
+  write/extend `sessions/<slug>/spec.json`, run `build_thoughtmap.py`, then
+  `audit_scenes.py` — before finishing. Sessions that are pure Q&A or trivial
+  edits may skip it. Output lives in git-ignored `sessions/`.
+
 ## graphify
 
 This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.

@@ -514,9 +514,9 @@
     "semantic_hash": ""
   },
   "AGENTS.md": {
-    "mtime": 1796478827.5892012,
-    "seen": 1796482422.6190426,
-    "ast_hash": "5d40e5da112d4d6bd4bd42fab692a4b9",
+    "mtime": 1797610885.6582096,
+    "seen": 1797611414.8026834,
+    "ast_hash": "5509de7f2dfdcd47af9fb5b03b237c57",
     "semantic_hash": ""
   },
   "scripts/check_sao_mask.py": {
@@ -1186,9 +1186,9 @@
     "semantic_hash": ""
   },
   "config/mindmap.json": {
-    "mtime": 1797599907.2629693,
-    "seen": 1797600114.3997476,
-    "ast_hash": "18f7509342586c28c72bf626f007f1d9",
+    "mtime": 1797609676.6086257,
+    "seen": 1797609802.7232528,
+    "ast_hash": "9f9699221b92231597ec8f4932925cd2",
     "semantic_hash": ""
   },
   "src/mindmap/config.py": {
@@ -2320,9 +2320,9 @@
     "semantic_hash": ""
   },
   ".opencode/plan/redesignSplatRender.md": {
-    "mtime": 1797607829.2060928,
-    "seen": 1797607943.4768088,
-    "ast_hash": "af49624c0e2c5d3c195ea18679358b44",
+    "mtime": 1797609774.8782918,
+    "seen": 1797609802.7232528,
+    "ast_hash": "007a03a86cd79f31e3736159e512fa3b",
     "semantic_hash": ""
   },
   "src/mindmap/render/splatsort_dense.py": {
@@ -2347,12 +2347,6 @@
     "mtime": 1797603710.8451998,
     "seen": 1797604041.796628,
     "ast_hash": "60739bc27507febd44e7abf8527f71b7",
-    "semantic_hash": ""
-  },
-  "config/mindmap - Copy.json": {
-    "mtime": 1797595230.465306,
-    "seen": 1797598668.3382177,
-    "ast_hash": "18f7509342586c28c72bf626f007f1d9",
     "semantic_hash": ""
   },
   "src/mindmap/render/gputimer.py": {
@@ -2386,9 +2380,9 @@
     "semantic_hash": ""
   },
   ".opencode/skills/session-mindmap/scripts/build_thoughtmap.py": {
-    "mtime": 1797603937.7472548,
-    "seen": 1797604041.796628,
-    "ast_hash": "6d40f4129f9ae0fd69401a36585a173d",
+    "mtime": 1797611355.28829,
+    "seen": 1797611414.8016827,
+    "ast_hash": "58c3e8077acd5d5a6cf0339f52c05a53",
     "semantic_hash": ""
   },
   ".opencode/skills/session-mindmap/scripts/sync_exe.ps1": {
@@ -2422,9 +2416,15 @@
     "semantic_hash": ""
   },
   ".opencode/skills/session-mindmap/references/thought-spec.md": {
-    "mtime": 1797604006.0278244,
-    "seen": 1797604041.796628,
-    "ast_hash": "94e60536dcccab611a6c56d2388de8ec",
+    "mtime": 1797611368.7863653,
+    "seen": 1797611414.8026834,
+    "ast_hash": "8b26a77c263be0f6c0b48aa6b428b119",
+    "semantic_hash": ""
+  },
+  "config/config_baseline.json": {
+    "mtime": 1797608818.2287736,
+    "seen": 1797609802.7232528,
+    "ast_hash": "18f7509342586c28c72bf626f007f1d9",
     "semantic_hash": ""
   }
 }

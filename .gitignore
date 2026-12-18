@@ -14,6 +14,8 @@ monkeyPaw/
 *.exe
 # scene drafts & scratch; the compat corpus under tests/compat/corpus IS tracked
 tmp/
+# agent reasoning maps (session-mindmap skill output) — local visual record, not repo state
+sessions/
 # transient SAVE outputs from manual testing (default filename scene.json);
 # deliberate fixtures belong in tests/compat/corpus/ instead
 scene.json
