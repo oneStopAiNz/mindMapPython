@@ -29,10 +29,12 @@ Needs a GL-capable session; it deliberately does not use QT_QPA_PLATFORM=offscre
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 from pathlib import Path
 
+os.environ.setdefault("MINDMAP_SPLAT_TIMER", "1")   # honest stage stats here
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import numpy as np                                     # noqa: E402

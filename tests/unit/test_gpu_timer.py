@@ -9,6 +9,7 @@ busy or the entry points are unavailable.
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ["MINDMAP_SPLAT_TIMER"] = "1"    # the timer is opt-in in the app
 
 import pytest
 

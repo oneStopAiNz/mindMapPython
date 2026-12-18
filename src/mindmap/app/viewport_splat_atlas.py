@@ -371,7 +371,7 @@ class SplatAtlasMixin:
                                              atlas.capacity,
                                              getattr(self, "p_splat_attr", None))
         if getattr(self, "_splat_gpu_timer", None) is None:
-            self._splat_gpu_timer = GpuTimer(self.ctx)   # MINDMAP_SPLAT_TIMER=0 -> inert
+            self._splat_gpu_timer = GpuTimer(self.ctx)   # opt-in: TIMER=1
         draw = self._atlas_draw_obj
         # per-slot cross-fade weights (level-switch fades + spatial blends);
         # a weight change never invalidates the sort — only the live set does

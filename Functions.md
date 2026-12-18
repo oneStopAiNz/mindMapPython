@@ -75,9 +75,10 @@ geometric fullscreen detection never fires), `MINDMAP_FS_MPO=0` (skip the
 per-window `DWMWA_MPO_PREFERENCE=NEVER` attribute — see §2, the Windows
 HDR/colour-flip fix), `MINDMAP_SPLAT_ATLAS=off|check|draw` (overrides the
 `splat.atlas` config for one run; legacy value `1` means `check` — §7.1a),
-`MINDMAP_SPLAT_TIMER=0` (skip the GL_TIME_ELAPSED stage-timer queries — the
-`splat_sort_gpu_ms`/`splat_draw_gpu_ms` stats go stale; bisect switch for
-the P2d timers, §7.1a).
+`MINDMAP_SPLAT_TIMER=1` (opts INTO the GL_TIME_ELAPSED stage-timer queries —
+the `splat_sort_gpu_ms`/`splat_draw_gpu_ms` stats — which are OFF by default
+because open query pairs turn a recoverable desktop GPU hiccup into a process
+abort; benches/harnesses set it themselves — §7.1a).
 
 Local-AI environment variables (video distill, §6.14): `MINDMAP_OLLAMA_URL`
 (chat/distill server, default `http://127.0.0.1:11434`), `MINDMAP_OLLAMA_TIMEOUT`
@@ -1314,8 +1315,11 @@ viewport); plan: `.opencode/plan/splatLODimplmentation.md`)
   The sort is DENSE: the prep dispatch culls (frustum/alpha/sub-pixel/live
   mask) AND compacts — every survivor claims a row in a shared attribute
   texture (the F3 bake: clip pos, conic, quad basis, colour — a 32 B packed
-  row per SURVIVOR, not per slot: exact-f32 screen positions, f16
-  conic/basis/depth/fog/alpha and 10+10+10+2 colour, words bit-cast into
+  row per SURVIVOR, not per slot: exact-f32 screen positions AND depth
+  (an f16 z has tens of world units of granularity near the far plane and
+  z-fought the GLB composite boundary — corrected after P2c), f16
+  conic/basis-as-(e1,e2,theta)/fog/alpha and 10+10+10+2 colour, words
+  bit-cast into
   RGBA32F texels; ~128 MB–384 MB, doubling on demand up to
   `ATLAS_ATTR_MAX_ROWS`), and the three radix passes run over the GPU-side
   survivor count m, never the span. Since P2a the prep/INIT dispatch itself
@@ -1355,7 +1359,8 @@ viewport); plan: `.opencode/plan/splatLODimplmentation.md`)
   query pairs (`render/gputimer.py`, non-blocking, collected one paint
   behind) bracketing the sort chain and the draw; the submission-side
   `atlas_sort_ms`/`atlas_draw_ms` EMAs understate the true GPU sort cost
-  several-fold; `MINDMAP_SPLAT_TIMER=0` disables the queries. The atlas
+  several-fold; the queries are OPT-IN (`MINDMAP_SPLAT_TIMER=1`, off by
+  default — see §1). The atlas
   never allocates past the VRAM the driver reports free either: capacity
   is clamped at creation (`atlas_vram_clamped` = the refused number, 0 =
   unclamped; §1). Measured (heavy bundle,

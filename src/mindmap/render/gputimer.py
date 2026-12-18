@@ -84,12 +84,21 @@ def _load():
 
 class GpuTimer:
     """A ring of ``depth`` query pairs. begin(key)/end() around GPU work;
-    poll() drains finished pairs as [(key, ms)] (empty while the GPU lags)."""
+    poll() drains finished pairs as [(key, ms)] (empty while the GPU lags).
+    Inert unless the ``MINDMAP_SPLAT_TIMER`` env is ``"1"`` (opt-in: open
+    time-elapsed pairs across a driver TDR make an un-recoverable reset
+    more likely, and the stage stats are diagnostics only — the shipped
+    app path therefore never queries; benches/harnesses opt in)."""
 
     def __init__(self, ctx, depth: int = 4):
         self.ctx = ctx
-        self._f = None if os.environ.get("MINDMAP_SPLAT_TIMER", "1") == "0" \
-            else _load()
+        # OPT-IN by design (2026-12-19): open query pairs across a driver
+        # TDR turn a recoverable desktop hiccup into a process abort, and
+        # these stats are diagnostics only. Harnesses/benches set
+        # MINDMAP_SPLAT_TIMER=1; the shipped app path never touches GL
+        # queries unless the user asks.
+        self._f = _load() if os.environ.get("MINDMAP_SPLAT_TIMER") == "1" \
+            else None
         self._free = deque()
         self._pending = deque()          # (key, id) in command-stream order
         self._open = None
@@ -111,7 +120,11 @@ class GpuTimer:
         if self._f is None or self._open is not None or not self._free:
             return False
         self._open = (key, self._free.popleft())
-        self._f["begin"](GL_TIME_ELAPSED, ctypes.c_uint(self._open[1]))
+        try:
+            self._f["begin"](GL_TIME_ELAPSED, ctypes.c_uint(self._open[1]))
+        except OSError:                       # driver went away mid-session
+            self._f, self._open = None, None
+            return False
         return True
 
     def end(self) -> None:
@@ -119,7 +132,11 @@ class GpuTimer:
             return
         key, q = self._open
         self._open = None
-        self._f["end"](GL_TIME_ELAPSED, ctypes.c_uint(q))
+        try:
+            self._f["end"](GL_TIME_ELAPSED, ctypes.c_uint(q))
+        except OSError:
+            self._f = None
+            return
         self._pending.append((key, q))
 
     def poll(self) -> list:

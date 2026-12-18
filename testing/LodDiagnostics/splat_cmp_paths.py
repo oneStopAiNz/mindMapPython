@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
 sys.argv = ["x"]
 os.environ["MINDMAP_SPLAT_ATLAS"] = MODE
 os.environ.setdefault("MINDMAP_SPLAT_PROFILE", "1")
+os.environ.setdefault("MINDMAP_SPLAT_TIMER", "1")   # honest stage stats
 
 from PySide6.QtGui import QSurfaceFormat
 from PySide6.QtWidgets import QApplication

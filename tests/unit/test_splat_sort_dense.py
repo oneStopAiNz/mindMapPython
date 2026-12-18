@@ -3,8 +3,8 @@
 The dense contract, checked against numpy oracles:
 - the gather count lands in the indirect command's instanceCount;
 - the order buffer [0, m) is a permutation of the claimed attribute rows;
-- walking the order and reading each row's packed z_ndc (word t0.z's first
-  half, monotonic in view depth) yields far-first depths equal to the CPU
+- walking the order and reading each row's z_ndc (word t0.z, exact f32,
+  monotonic in view depth) yields far-first depths equal to the CPU
   oracle's ordering;
 - attribute rows carry the baked clip data for SURVIVORS (rows are dense:
   exactly [0, m) claimed, no gaps);
@@ -96,7 +96,7 @@ def test_dense_order_is_far_first_permutation_of_rows():
     assert m == n, f"count {m} != {n} (nothing should be culled)"
     order = np.frombuffer(dst.read(), "u4", count=m)
     assert sorted(order.tolist()) == list(range(m)), "rows not a permutation"
-    # depths via the baked z_ndc (P2c f16 half, monotonic in view depth)
+    # depths via the baked z_ndc (exact f32 in t0.z, monotonic in view depth)
     fbo = ctx.framebuffer(color_attachments=[attr])
     dec = unpack_rows(np.frombuffer(fbo.read(components=4, dtype="f4"),
                                     "f4").reshape(-1, 2, 4))

@@ -12,13 +12,15 @@ splat once in its prep dispatch, linearly through the same textures. This
 module carries the GLSL chunks that extend that pass to also emit the final
 draw attributes - clip pos, conic, quad basis, colour, alpha, fog distance -
 into a per-payload attr texture of TWO packed RGBA32F texels per splat (P2c: the
-32 B packed row — f16 conic/basis/depth/fog/alpha, 10+10+10+2 colour, the
+32 B packed row — f32 ndc.xy AND z (an f16 depth z-fought the GLB composite
+boundary — fixed 2026-12-19), f16 conic/alpha/basis-as-(e1,e2,theta)/fog,
+10+10+10+2 colour, the
 upstream projector.ts cacheAlphaWGSL / raster.ts colorWGSL shape). The
 app then renders with VERT_SPLAT_ATTR, whose only per-vertex work is those
 two fetches, their unpack and a corner offset. Same maths, evaluated once
 per splat instead of four times, in the coalesced access order the GPU is
-good at. Positions (ndc.x/ndc.y) stay f32-exact bits: the P1.5b no-flicker
-contract is geometric.
+good at. Positions (ndc.x/ndc.y) and depth stay f32-exact: the P1.5b
+no-flicker contract is geometric.
 
 `attr_cpu` below is the numpy twin of the pack (like splatsort.visible_mask
 is the twin of the cull test) — a test oracle, not a render path: the CPU
@@ -32,7 +34,8 @@ import numpy as np
 from mindmap.render.splatpack import SH_COEFFS
 
 #: u32 words written per splat row: P2c packs the F3 bake into 32 B (2 x
-#: packed RGBA32F texels, words bit-cast via intBitsToFloat) — f16 conic/basis/z/fog/alpha + 10+10+10+2 colour.
+#: packed RGBA32F texels, words bit-cast via intBitsToFloat) — f32 ndc.xy/z,
+#: f16 conic/alpha/(e1,e2,theta)/fog + 10+10+10+2 colour.
 #: The upstream projector cache is the same shape (half-floats, ~24-32 B).
 TEX_ATTR = 2
 
@@ -135,16 +138,15 @@ PREP_ATTR_BODY = """
         }
         // ATTR_DST: source index i for the per-record bake, dense survivor
         // rank for the atlas chain (splatsort_gpu / splatsort_dense).
-        // P2c 32 B row: t0 = (ndc.x, ndc.y f32, packHalf(z_ndc, fogd),
-        // colour 10+10+10 mantissas | 2-bit shared scale {1,2,4,8});
-        // t1 = packHalf(conic a,b | conic c,alpha | basis1 | basis2) —
-        // the upstream projector cache shape (projector.ts cacheAlphaWGSL /
-        // raster.ts colorWGSL). Positions stay f32-exact: the P1.5b
-        // no-flicker contract is geometric. The packed words are bit-cast
-        // into the RGBA32F image (intBitsToFloat) because moderngl/NVIDIA
-        // silently no-ops uimage2D stores on non-zero image units — the
-        // bits round-trip through f4 texels unchanged.
+        // P2c-v2 32 B row: t0 = (ndc.x, ndc.y, z_ndc, colour 10+10+10 |
+        // 2-bit shared scale {1,2,4,8}) — positions AND depth stay f32:
+        // an f16 z quantizes to tens of world units under the near/far
+        // mapping, which z-fought the GLB composite boundary (regression
+        // fix 2026-12-19). t1 = packHalf(conic a,b | conic c,alpha |
+        // e1,e2 | theta,fogd) — the basis travels as (e1, e2, angle):
+        // u2 = (-u1.y, u1.x) exactly, so 3 halves carry what 4 did.
         vec3 ndc3 = cp2.xyz / cp2.w;              // cp2.w == d > near > 0
+        float th = atan(u1.y, u1.x);
         float fogd2 = min(length(wp.xyz - u_cam_pos), 65504.0);
         vec3 ccol = min(max(col, vec3(0.0)), vec3(8.0));
         float cmax = max(ccol.r, max(ccol.g, ccol.b));
@@ -154,17 +156,15 @@ PREP_ATTR_BODY = """
         uint cw = cq.r | (cq.g << 10u) | (cq.b << 20u) | (cexp << 30u);
         int lin = int(ATTR_DST) * 2;
         imageStore(u_attr, ivec2(lin % u_wa, lin / u_wa),
-                   vec4(ndc3.x, ndc3.y,
-                        intBitsToFloat(int(packHalf2x16(vec2(ndc3.z,
-                                                             fogd2)))),
-                        intBitsToFloat(int(cw))));
+                   vec4(ndc3.x, ndc3.y, ndc3.z, intBitsToFloat(int(cw))));
         imageStore(u_attr, ivec2((lin + 1) % u_wa, (lin + 1) / u_wa),
                    vec4(intBitsToFloat(int(packHalf2x16(vec2(cc, -cb)
                                                         / det))),
                         intBitsToFloat(int(packHalf2x16(vec2(ca / det,
                                                              core.w)))),
-                        intBitsToFloat(int(packHalf2x16(e1 * u1))),
-                        intBitsToFloat(int(packHalf2x16(e2 * u2)))));
+                        intBitsToFloat(int(packHalf2x16(vec2(e1, e2)))),
+                        intBitsToFloat(int(packHalf2x16(vec2(th,
+                                                             fogd2))))));
     }
 """
 
@@ -303,12 +303,13 @@ def attr_cpu(pl, model, view, mvp, focal_px, viewport_px, cam_pos,
     sc = (1 << cexp).astype("f8")
     q = np.floor(ccol * 1023.0 / sc[:, None] + 0.5)
     ndc = cp[j] / cp[j][:, 3:4]
-    attrs[j, 0] = np.stack([ndc[:, 0], ndc[:, 1], _h16(ndc[:, 2]),
+    th = np.arctan2(u1y, u1x)
+    attrs[j, 0] = np.stack([ndc[:, 0], ndc[:, 1], ndc[:, 2],
                             _h16(np.minimum(fogd, 65504.0))], -1).astype("f4")
     attrs[j, 1] = _h16(np.stack([cc / det, -cb / det, ca / det, a[j]],
                                 -1)).astype("f4")
-    attrs[j, 2] = _h16(np.stack([e1 * u1x, e1 * u1y, e2 * u2x, e2 * u2y],
-                                -1)).astype("f4")
+    attrs[j, 2] = np.stack([_h16(e1), _h16(e2), _h16(th),
+                            np.zeros_like(th)], -1).astype("f4")
     attrs[j, 3] = np.concatenate([q * sc[:, None] / 1023.0,
                                   cexp[:, None].astype("f8")], -1).astype("f4")
     return attrs, keep
@@ -346,16 +347,16 @@ def unpack_rows(raw):
     out = np.zeros((m, 4, 4), "f4")
     out[:, 0, 0] = u[:, 0, 0].astype("u4").view("f4").astype("f8")
     out[:, 0, 1] = u[:, 0, 1].astype("u4").view("f4").astype("f8")
-    zf = _ph(u[:, 0, 2])
-    out[:, 0, 2], out[:, 0, 3] = zf[:, 0], zf[:, 1]
+    out[:, 0, 2] = u[:, 0, 2].astype("u4").view("f4").astype("f8")
     ab = _ph(u[:, 1, 0])
     out[:, 1, 0], out[:, 1, 1] = ab[:, 0], ab[:, 1]
     ca = _ph(u[:, 1, 1])
     out[:, 1, 2], out[:, 1, 3] = ca[:, 0], ca[:, 1]
-    b1 = _ph(u[:, 1, 2])
-    out[:, 2, 0], out[:, 2, 1] = b1[:, 0], b1[:, 1]
-    b2 = _ph(u[:, 1, 3])
-    out[:, 2, 2], out[:, 2, 3] = b2[:, 0], b2[:, 1]
+    ef = _ph(u[:, 1, 2])                  # e1, e2
+    out[:, 2, 0], out[:, 2, 1] = ef[:, 0], ef[:, 1]
+    tf = _ph(u[:, 1, 3])                  # theta, fogd
+    out[:, 0, 3] = tf[:, 1]
+    out[:, 2, 2] = tf[:, 0]
     cw = u[:, 0, 3].astype("u8")
     cexp = ((cw >> np.uint64(30)) & np.uint64(3)).astype("f8")
     sc = (np.uint64(1) << cexp.astype("u8").astype("u8")).astype("f8")

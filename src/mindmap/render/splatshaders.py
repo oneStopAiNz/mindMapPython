@@ -288,18 +288,21 @@ void main() {
     // reject before any fetch, exactly like VERT_SPLAT does.
     if (si < 0) { gl_Position = vec4(2.0, 2.0, 0.0, 1.0); return; }
     int b = si * 2;
-    vec4 a0 = fetch1(u_tex_attr, b, u_w_attr);       // ndc.xy | z,fog | col
-    vec4 a1 = fetch1(u_tex_attr, b + 1, u_w_attr);   // conic | basis halves
-    vec2 zf = ph(a0.z);                              // (z_ndc, fogd)
+    vec4 a0 = fetch1(u_tex_attr, b, u_w_attr);       // ndc.xyz f32 | col
+    vec4 a1 = fetch1(u_tex_attr, b + 1, u_w_attr);   // conic|alpha|e|theta
     vec4 ab = vec4(ph(a1.x), ph(a1.y));               // a, b, c, alpha
-    vec4 bs = vec4(ph(a1.z), ph(a1.w));               // e1u1 | e2u2
-    vec2 off = in_corner.x * bs.xy + in_corner.y * bs.zw;
+    vec2 ef = ph(a1.z);                              // e1, e2
+    vec2 tf = ph(a1.w);                              // theta, fogd
+    float cs = cos(tf.x), sn = sin(tf.x);
+    // e1*u1 = e1*(cs,sn); e2*u2 = e2*(-sn,cs) — u2 = perp(u1) exactly
+    vec2 off = in_corner.x * ef.x * vec2(cs, sn)
+             + in_corner.y * ef.y * vec2(-sn, cs);
     v_xy = off;
     v_conic = ab.xyz;
     v_alpha = ab.w;
     v_col = unpack_col(a0.w);
-    v_fogd = zf.y;
+    v_fogd = tf.y;
     vec2 ndc = a0.xy + off * 2.0 / u_viewport;
-    gl_Position = vec4(ndc, zf.x, 1.0);
+    gl_Position = vec4(ndc, a0.z, 1.0);
 }
 """

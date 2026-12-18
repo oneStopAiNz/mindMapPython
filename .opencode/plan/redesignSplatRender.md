@@ -286,8 +286,13 @@ Gates:
 > have no span waste to bound (their n IS the payload, mask all-live), the
 > per-record F3 bake already covers their cost, and the port would put the
 > HTML-export twin + `splat_scene` benches at regression risk for no measured
-> gain; revisit only if a future phase needs one-sorter-everywhere. (c) is
-> the remaining P2 item.
+> gain; revisit only if a future phase needs one-sorter-everywhere. (c) DONE
+> (commit `3097730`, corrected by P2c-v2 — the first cut packed NDC depth as
+> f16 and z-fought the GLB composite boundary; see §10 rows 2026-12-18/19:
+> z is raw f32, basis as (e1, e2, theta), boundary test pinned).
+> Post-P2 incident hardening: VRAM-overcommit guard (`render/glinfo.py`,
+> atlas + cache clamps) and the query timers moved to OPT-IN
+> (`MINDMAP_SPLAT_TIMER=1`).
 
 Replace "radix over n + 64 B attr per resident splat" with "project+cull →
 dense survivor cache → order over survivors". Keeps the exact depth order
@@ -615,6 +620,7 @@ the config section): `splat.atlas`, `splat.occlusion`,
 | 2026-12-18 | P2a | LIVE-RANGE-WINDOWED DISPATCH LANDED: `sort_dense(n, …, base)` — PREP_D/INIT_A/INIT_B gained `u_base`, index `dep`/`rk`/live-mask ABSOLUTELY but dispatch over the 1024-aligned window `[align_down(min range), align_up(max range))`; `_atlas_draw_group` computes it from the live ranges (`atlas_sort_n` keeps the span-end meaning, new `atlas_prep_base`/`atlas_prep_n`); the legacy `sort_into` fallback still takes `span_end` unchanged. Prep now REJECTS dead slots on the live word FIRST (before core/shape fetch, depth math and the bake branch) — the previously-paid-for ATTR_DST shadowing rule respected (locals named only `gx`, never x/y/z/r). New stats in bench series; new GPU test `test_dense_windowed_sort_matches_full_span` (windowed == full-span depth sequence + a shifted-window stale-tag exclusion); the contract-named probes `probe_determinism.py`/`probe_lag.py` were referenced in §8 but NEVER EXISTED — they now do (rest-pose pair gate + fresh-vs-settled bake-lag pair, self-driven, temp-only writes). | RTX 2060, util 0 % (52/52 in-run samples): bench orbit **94.2 / p95 160.8** (floor 101/169), conv-static **19.3** (floor 21.2), warm-up 74, LOAD worst 680, converge 7.1 s; repeat run orbit p95 145.9 (75 % background spike mid-run — treated as second-order). GPU attribution: orbit sort 22.9 draw 13.1 (P2d tree 23.4/12.8). Window truth: orbit `atlas_prep_base` avg 634, `atlas_prep_n` ≈ `atlas_sort_n` (10.4 M) — first-fit clusters live slots LOW so the WINDOW is near-no-op; the measured win came from the live-first reject (≈30 % of span invocations inside the window are dead gaps, now one word read). DRAINED 6.4 s; cmp draw 24.8 (same as P2d/HEAD, hist + m 3,282,049 identical); cmp off 34.0 (fallback alive); walk spin-500 cap-none **0 hole-frames / 20 switch-frames** (floor 0/15@400f, off-era 0/144); determinism GATE 0.0000, LAG 0.0000; forced-re-sort DIAG pair 0.15 = screenshot-path flake (§10 P1.3), state values identical across shots (layout 321, rows 4 M, m equal). | Lesson: span bounding is scene-allocator-dependent — recorded so P3 doesn't re-hypothesize it as the orbit fix. P2b SKIPPED by measurement (see §5 note). walk_pop PNG artifacts NOT re-committed: this session's run used `--marks 8` vs the committed 20-mark protocol → non-comparable cameras, reverted to keep accepted-phase artifacts. |
 | 2026-12-18 | P2c | 32 B ATTRIBUTE ROWS LANDED — `PREP_ATTR_BODY` bakes the packed row: t0 = (ndc.x, ndc.y f32, packHalf(z_ndc, fogd), colour 10+10+10 | 2-bit shared scale {1,2,4,8}), t1 = packHalf(conic×3+alpha, basis×4); `TEX_ATTR` 4 → 2; `VERT_SPLAT_ATTR` unpacks (`#version 430` for unpackHalf2x16 — the fat VERT_SPLAT/WebGL export untouched). NOT implemented as RGBA32UI images: **moderngl 5.13/NVIDIA silently no-ops `uimage2D` imageStores on any image unit ≠ 0** (imageSize proves the bind; unit-0 works; f4 unit-3 works) — the words are bit-cast through the proven RGBA32F path via `intBitsToFloat`/`floatBitsToInt` (bits round-trip, the NaN-quad incident of §10 P1 already proved arbitrary float bit patterns survive these textures). Oracle parity: the driver's `packHalf2x16` rounds **toward zero**, RNE-overshoot corrected in `splatattr._h16`; `unpack_rows` is the readback twin (attr_cpu stays logical (n,4,4)). `GLSL "packed"` is RESERVED (NVIDIA C1012) — shader args name it `pw`. | RTX 2060: conv-static **18.9** (floor 21.2), DRAINED 6.1 s, cmp draw 26.3 p50 with hist `[16,0,0,4,3,15,109]` + ic 3,282,049 byte-identical to P2a-era; cmp shot A/B vs P2a: mean|d| 0.30, >16 on 0.08 % of px (the documented AA-level quantization delta — positions f32-exact, conic/basis/depth/fog f16, colour 10-bit, alpha f16); determinism GATE 0.0000, LAG 0.0000 (bit-identical first-vs-settled with the new unpack); walk spin-500 cap-none **0 holes / 9 switch-frames / 9 switches** (better than P2a's 20). Attr VRAM 4 M rows: 256 → 128 MB; cap 768 → 384 MB; a growth doubling writes half the bytes. orbit 95.1/168.1 — unchanged within noise, this run had a 66 % background spike: honest verdict = bake-bandwidth was NOT the orbit wall (fetch+bake maths and the CPU mirror are), recorded before P3/P4 targeting. | 5 files: splatattr (pack + oracle + unpack_rows), splatshaders (VERT), splatgpu/splatatlas_gpu (comments; allocations stay f4), splatsort_dense (doc). Tests: 33 pass across attr/dense/degree incl. bit-parity alpha. |
 | 2026-12-19 | incident | TDR-HARDENING LANDED (user report: "app crashes mid-navigating, never happened before"). Diagnosis from Windows events: 4x System-4101 (nvlddmkm reset) 00:59:49-01:05:26, each ~4 s BEFORE the python.exe `nvoglv64.dll` 0xc0000409 fastfail (identical offset 10af33d) — the GPU engine hung first, the process died in the driver aftermath. Trigger: the user's experimental config (budget 16 M, gpu_cache 10 GB, sh 3): with atlas-draw NOW the default path (P1.5c), the first paint eagerly allocates `min(2x budget, cache-bytes) x 168 B ≈ 4.9-5.9 GB` on this 6144 MiB card; with their desktop apps resident the working set crossed into WDDM paging -> engine stall > TDR watchdog. Not a numerical regression (three real-window scripted repros — atlas, mixed, classic scenes — survived on the floor config), but the shipped default turned an oversized config from "wasteful" into "fatal" — fixed by construction: new `render/glinfo.py` reads NVX_gpu_memory_info via ctypes (1.1 imports only) and clamps EVERY eager budget to driver-reported-free minus margin (atlas capacity: 768 MiB margin, floor 1 M slots, stat `atlas_vram_clamped`; GpuCache caps: 320 MiB; unknown drivers = previous behaviour). Plus: the P2a window could read `live.w[i>>5]` past `buf_live` when capacity % 1024 != 0 (align_up(span_end) > capacity) — clamped; `MINDMAP_SPLAT_TIMER=0` kill-switch on the P2d queries (inert = stats go stale, no GL query calls). | big-config repro (heavySplatsLOD, real window, orbit+wheel+pan): BEFORE guard the user crashed 4/4 attempts at 00:59-01:05; AFTER: SURVIVED x2 (exit 0, zero new 4101s; `atlas_capacity` 32 M -> 29.3 M -> 27.7 M with the wider margin; VRAM peak 5.74/6.14 GB; honest `splat_sort_gpu_ms` 286-394 ms — still pathological-but-alive, the config's own fault, not the app's). Post-change floor-config: DRAINED 8.0 s, capacity exactly 16 000 000 with clamped=0, caches 4.0/4.0 GB untouched, full suite 876 pass (only the known outliner failure). | ctypes traps banked in §11 pitfall 10: `CFUNCTYPE(...)()(lib.func)` builds a callback TRAMPOLINE whose call is an access violation — configure restype/argtypes in place; and GL_NUM_EXTENSIONS / extension-list enumeration missed NVX on this core context although the counters read — probe the pnames directly (sentinel + drain glGetError). |
+| 2026-12-19 | P2c-v2 | TWO USER-REPORTED REGRESSIONS FIXED. (1) **Composite-boundary flicker vs GLBs**: P2c packed `ndc.z` as an f16 half — NDC depth is hyperbolically compressed, so one half-ULP near |z|≈1 is ~60 WORLD units at far=1000: the splat-vs-occluder depth test flipped while moving (my "AA-level" risk note was off by orders of magnitude). New row shape keeps **z as raw f32**: t0 = (ndc.x, ndc.y, z, colour), t1 = (conic ab | conic c,alpha | e1,e2 | theta,fogd) — the basis travels as `(e1, e2, atan2(u1))` (u2 = perp(u1) exactly, so 3 halves carry what 4 did), the vertex reconstructs with one sincos. Still 32 B, same bandwidth win. New pinned test `test_slim_depth_matches_fat_at_opaque_boundary`: opaque plane at the cloud's median z, fat-vs-slim composite over it, occlusion-winner flips < max(64, covered/400) — measured: **55 flips fixed-f32 vs 51,542 with the f16 layout** (a ~940x magnitude the old suites could not see: they only compared against an empty depth buffer). (2) **Second driver crash (03:00) on the FLOOR config** — dump (`%LOCALAPPDATA%\CrashDumps\python.exe.29516.dmp`, parsed with the minidump lib): paint thread inside moderngl→nvoglv64 `fastfail(7)` (driver's fatal-app-exit on its TDR/device-lost path), System-4101 same second. The app-side GL usage was spec-legal, but P2d's *pending query pairs* are exactly what makes a reset un-recoverable for the process — so the timers are now **opt-in** (`MINDMAP_SPLAT_TIMER=1`; default OFF = zero query objects in the shipped path; bench + cmp + self_drain opt in themselves), `begin/end` are OSError-tolerant, and `GpuTimer.release` semantics unchanged. | gates re-run post-fix, all on a quiet GPU: attr/dense/sh-degree/sort-gpu suites green incl. the new boundary test (6 pass in test_splat_attr); full suite 877; DRAINED 8.1 s; cmp draw p50 25.1, hist + ic 3,282,049 identical; determinism GATE 0.0000, LAG 0.0000 (both probes exit 0); bench conv-static **18.6** (floor 21.2), orbit 95.4/151.4, converge 6.7 s; walk spin-500 0 holes/30 switches (first attempt TIMEOUT in stage_a under a background graphify rebuild — contention, not code; clean on retry). | Lesson for P3+: any value the RASTER/DEPTH hardware compares (not just blend inputs) must keep f32 through the pack — f16 is for screen-space magnitudes, never for NDC. If the crash recurs with the timer OFF, the dump is the next data point (bump WER LocalDumps if needed). |
 |  |  |  |  |  |
 |  |  |  |  |  |
 
@@ -645,8 +651,9 @@ compaction (flicker), intake retune (freeze), move-freeze (churn); `0c30228`
    Intake gates 0.92/0.80 with `atlas_tight`; stranded records (partial OR
    complete) age out after 12 unplaced paints (`age_out` = the LRU teeth).
 3. Sort + draw (`splatsort_dense.py` + `splatatlas_gpu.py`): `sort_dense` =
-   prep (cull + compact + bake the P2c 32 B packed row — 2 RGBA32F texels per
-   survivor, words bit-cast halves + 10+10+10+2 colour — live-mask gated,
+   prep (cull + compact + bake the P2c-v2 32 B packed row — 2 RGBA32F texels
+   per survivor: f32 ndc.xy + f32 z + bit-cast half pairs + 10+10+10+2
+   colour, basis as (e1,e2,theta) — live-mask gated,
    deterministic rank claims, dispatch bounded to the aligned live-range
    window with the mask reject FIRST) → INIT_A count → SCAN_D bases (+clamped
    instanceCount) → INIT_B deterministic gather → 3×(GHIST_D/COLSCAN/
@@ -702,6 +709,8 @@ refinement streaming): compare conv-static instead.
   `test_splat_refine.py` (freeze + promotion + eviction)
 - Diagnostic envs (documented in Functions.md §1/§7.1a):
   `MINDMAP_SPLAT_PROFILE=1` (stage timings + ic/rpx probes),
+  `MINDMAP_SPLAT_TIMER=1` (GL query stage timers — OFF by default since the
+  2026-12-19 incident; bench/cmp/self_drain set it themselves),
   `MINDMAP_SPLAT_HOLES=1`, `NOATLASDRAW` / `ICCAP` / `RAD` / `NOFADE` / `FAT`
 
 ### Pitfalls already paid for (do not re-earn)
@@ -756,6 +765,19 @@ refinement streaming): compare conv-static instead.
     near-zero clamp silently drops all survivors; allocation failure
     correctly degrades to the fat draw) must clamp against
     `render/glinfo.free_bytes()`, never against config arithmetic alone.
+ 12. (P2c-v2) **NDC depth must never be half-float.** z_ndc is nonlinear in
+    world depth (≈2/d² slope): one f16 ULP near |z|≈1 is tens of world
+    units, so the splat-vs-GLB depth TEST flips while moving = the reported
+    composite-boundary flicker (unit proof: 51,542 occlusion flips with f16
+    z vs 55 with f32 — invisible to a fat-vs-slim diff on an EMPTY depth
+    buffer). Rule: f16 packs may carry screen-space MAGNITUDES (conic,
+    basis, fog, alpha) — anything the fragment maths only softens — but
+    values a hardware COMPARE consumes stay f32. The basis fits as
+    (e1, e2, theta) because u2 = perp(u1) exactly.
+ 13. (P2c-v2) GL query pairs are crash-amplifiers: pending time-elapsed
+    queries across a driver reset make an otherwise-recoverable desktop
+    hiccup fatal to the process. Diagnostic-only GL state machinery must be
+    OPT-IN (MINDMAP_SPLAT_TIMER=1), never on the shipped default path.
 
 ### Next-phase start lines (spec detail in §5)
 

@@ -124,16 +124,17 @@ def test_attr_texture_matches_the_numpy_oracle(sorted_attr):
         # band; positions/colours/fog are the visually meaningful fields.
         assert np.allclose(g, c, rtol=2e-2, atol=2e-2), (
             f"attr texel {k}: worst |d| = {np.abs(g - c).max()}")
-    # texel 2: the eigen BASIS direction is ill-conditioned for near-circular
-    # splats (b ~ l1-a ~ 0: an f32/f64 ULP swaps which branch picks the axis).
-    # The quad SHAPE — the two eigen-offset magnitudes — is what the raster
-    # depends on, so compare those per pair.
+    # row 2 is (e1, e2, theta, 0): the quad SHAPE — the two eigen-offset
+    # magnitudes — is what the raster depends on. The EIGEN DIRECTION is
+    # ill-conditioned for near-circular splats (e1 ~ e2: an f32/f64 ULP
+    # swaps which branch picks the axis), and in the angle form that shows
+    # up as theta drift — physically irrelevant (the same ellipse), so the
+    # oracle check stays on the magnitudes, as the vector form's hypot
+    # check was.
     g2 = attrs[idx, 2].astype("f8")
     c2 = a_cpu[idx, 2].astype("f8")
-    gm = np.stack([np.hypot(g2[:, 0], g2[:, 1]), np.hypot(g2[:, 2], g2[:, 3])], 1)
-    cm = np.stack([np.hypot(c2[:, 0], c2[:, 1]), np.hypot(c2[:, 2], c2[:, 3])], 1)
-    assert np.allclose(gm, cm, rtol=2e-2, atol=2e-2), (
-        f"quad radii differ: worst |d| = {np.abs(gm - cm).max()}")
+    assert np.allclose(g2[:, :2], c2[:, :2], rtol=2e-2, atol=2e-2), (
+        f"quad radii differ: worst |d| = {np.abs(g2[:, :2] - c2[:, :2]).max()}")
 
 
 def test_kept_slots_and_sentinels_agree_with_the_pack(sorted_attr):
@@ -180,6 +181,58 @@ def test_attr_render_matches_the_fat_vertex_program(sorted_attr):
     assert float(d.mean()) < 1.5, f"mean |diff| {d.mean()}"
     assert int((d.max(axis=2) > 16).sum()) < 640 * 480 // 50, \
         "too many pixels moved between the fat and the slim program"
+
+
+def test_slim_depth_matches_fat_at_opaque_boundary(sorted_attr):
+    """Composite-boundary regression (user report 2026-12-19): the packed
+    attr row must carry z_ndc as FULL f32. With an f16 depth the splat-vs-
+    occluder depth test flips over tens of world units, and the seam with
+    GLB geometry shimmered while moving. Method: write an opaque plane at
+    the median splat ndc.z, composite the splats over it with DEPTH_TEST on
+    via fat and slim, and demand the same occlusion winners."""
+    import moderngl
+    ctx, rec, gs, params, attrs, order, pl = sorted_attr
+    zq = float(np.median(attrs[:, 0, 2][attrs[:, 0, 2] != 0.0]))
+
+    quad = ctx.program(
+        vertex_shader="""#version 330
+in vec2 in_p;
+void main() { gl_Position = vec4(in_p * 0.9, %s, 1.0); }""" % ("%.7f" % zq),
+        fragment_shader="""#version 330
+out vec4 fragC;
+void main() { fragC = vec4(1.0, 1.0, 1.0, 1.0); }""")
+    vbo = ctx.buffer(np.array([-1, -1, 1, -1, -1, 1, 1, 1], "f4").tobytes())
+    qvao = ctx.simple_vertex_array(quad, vbo, "in_p")
+
+    def comp(slim):
+        col = ctx.texture((640, 480), 4)
+        dep = ctx.depth_texture((640, 480))
+        fbo = ctx.framebuffer(color_attachments=[col], depth_attachment=dep)
+        fbo.use()
+        ctx.clear(0.0, 0.0, 0.0, 1.0, depth=1.0)
+        ctx.enable(moderngl.DEPTH_TEST)
+        ctx.disable(moderngl.BLEND)        # default depth func is LESS
+        qvao.render(moderngl.TRIANGLE_STRIP)
+        rec._attr_valid = True if slim else False
+        rec.draw(VIEW, MVP, MODEL, (640, 480), (300.0, 300.0), EYE,
+                 max_radius=MAXR, attr=slim)
+        arr = np.frombuffer(col.read(), np.uint8).reshape(480, 640, 4)
+        fbo.release()
+        col.release()
+        dep.release()
+        return arr
+
+    fat = comp(False)
+    slim = comp(True)
+    assert ctx.error == "GL_NO_ERROR"
+    # occluded = pure white quad pixel survived the splat composite
+    occ_f = (fat[..., 0] >= 250) & (fat[..., 3] >= 250)
+    occ_s = (slim[..., 0] >= 250) & (slim[..., 3] >= 250)
+    flips = int((occ_f != occ_s).sum())
+    covered = int(occ_f.sum() + (~occ_f & (fat[..., 3] > 0)).sum())
+    assert flips < max(64, covered // 400), (
+        f"composite-boundary flips: {flips} px of {covered} "
+        "(packed z_ndc must stay f32 — see splatattr PREP_ATTR_BODY)")
 
 
 def test_indirect_count_is_the_sort_survivor_count(sorted_attr):
