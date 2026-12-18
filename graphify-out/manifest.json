@@ -610,9 +610,9 @@
     "semantic_hash": ""
   },
   "Functions.md": {
-    "mtime": 1797562468.8009317,
-    "seen": 1797562556.2281656,
-    "ast_hash": "05cd3396700f8832e5e9e50b8e1b66f1",
+    "mtime": 1797565804.9550376,
+    "seen": 1797565812.4848325,
+    "ast_hash": "9b9c129e668fcbf319b3a19dcd8ef4f3",
     "semantic_hash": ""
   },
   "src/mindmap/app/subscene.py": {
@@ -2320,9 +2320,9 @@
     "semantic_hash": ""
   },
   ".opencode/plan/redesignSplatRender.md": {
-    "mtime": 1797565739.0500712,
-    "seen": 1797565740.782272,
-    "ast_hash": "25cdd7a5e942959a9adaf4d66865aa35",
+    "mtime": 1797565751.0527718,
+    "seen": 1797565812.4848325,
+    "ast_hash": "8820601285c4680607391732e4a4eeb9",
     "semantic_hash": ""
   },
   "src/mindmap/render/splatsort_dense.py": {

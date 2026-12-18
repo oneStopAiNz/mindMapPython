@@ -1,10 +1,10 @@
 {
   "splat": {
     "sh_degree": 1,
-    "gpu_cache_gb": 4,
-    "lod_budget": 8000000,
+    "gpu_cache_gb": 8,
+    "lod_budget": 16000000,
     "lod_density": 1.0,
     "lod_bundles": true,
-    "lod_cpu_cache_gb": 3
+    "lod_cpu_cache_gb": 4
   }
 }
