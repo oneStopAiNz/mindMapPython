@@ -1277,8 +1277,9 @@ viewport); plan: `.opencode/plan/splatLODimplmentation.md`)
 - **Not yet** (known gaps, see §13): no HTML export of bundles, and the
   worst-case frame (camera at the scene with every block in view) is not
   measured. Single-file `.ply`/`.splat` captures still use the per-record
-  path; the dense survivor chain (atlas mode's compact sort) is the next
-  thing to port there (plan P2).
+  path; porting them onto the dense survivor chain was evaluated in plan P2b
+  and SKIPPED by measurement (no span waste on single payloads, no measured
+  win — see plan §5).
 - **Global splat atlas — the default bundle path** (plan phase 4 steps 2–3,
   P1 + P1.5 of redesignSplatRender.md; `render/splatatlas_gpu.py`,
   `render/splatsort_dense.py`, `app/viewport_splat_atlas.py`): every bundle
@@ -1301,8 +1302,10 @@ viewport); plan: `.opencode/plan/splatLODimplmentation.md`)
   walk-tilt hole fix, atlas edition).
   The sort is DENSE: the prep dispatch culls (frustum/alpha/sub-pixel/live
   mask) AND compacts — every survivor claims a row in a shared attribute
-  texture (the F3 bake: clip pos, conic, quad basis, colour — 64 B per
-  SURVIVOR, not per slot; ~256 MB–768 MB, doubling on demand up to
+  texture (the F3 bake: clip pos, conic, quad basis, colour — a 32 B packed
+  row per SURVIVOR, not per slot: exact-f32 screen positions, f16
+  conic/basis/depth/fog/alpha and 10+10+10+2 colour, words bit-cast into
+  RGBA32F texels; ~128 MB–384 MB, doubling on demand up to
   `ATLAS_ATTR_MAX_ROWS`), and the three radix passes run over the GPU-side
   survivor count m, never the span. Since P2a the prep/INIT dispatch itself
   covers only the 1024-aligned window around the live slot ranges (stats
@@ -1311,7 +1314,7 @@ viewport); plan: `.opencode/plan/splatLODimplmentation.md`)
   One such sort per model group, then ONE
   attribute-baked instanced draw: depth order is exact across blocks, the
   separating-plane ambiguity no longer applies to bundle content, and the
-  per-vertex cost equals the per-record slim path's four fetches.
+  per-vertex cost equals the per-record slim path's two fetches.
   Blocks mid level-switch (cross-fade) or mid spatial blend ride the SAME
   draw: per-slot weights travel in the vertex program's `u_fade_ranges`
   uniform table (≤64 sorted slot ranges, binary search;

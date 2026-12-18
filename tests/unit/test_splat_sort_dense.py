@@ -3,8 +3,9 @@
 The dense contract, checked against numpy oracles:
 - the gather count lands in the indirect command's instanceCount;
 - the order buffer [0, m) is a permutation of the claimed attribute rows;
-- walking the order and reading each row's clip position (attr texel 0,
-  whose w is the view depth) yields far-first depths;
+- walking the order and reading each row's packed z_ndc (word t0.z's first
+  half, monotonic in view depth) yields far-first depths equal to the CPU
+  oracle's ordering;
 - attribute rows carry the baked clip data for SURVIVORS (rows are dense:
   exactly [0, m) claimed, no gaps);
 - survivors beyond `rows` capacity are dropped, count stays exact.
@@ -19,6 +20,8 @@ import pytest
 
 pytestmark = pytest.mark.gpu
 pytest.importorskip("moderngl")
+
+from mindmap.render.splatattr import TEX_ATTR, unpack_rows
 
 
 def _ctx430():
@@ -81,7 +84,7 @@ def test_dense_order_is_far_first_permutation_of_rows():
     n = 6000
     pl, core, shape, model, view, mvp, cull = _setup(ctx, n)
     rows = 8192
-    attr = ctx.texture((16, rows * 4 // 16), 4, dtype="f4")
+    attr = ctx.texture((16, rows * TEX_ATTR // 16), 4, dtype="f4")
     dst = ctx.buffer(reserve=n * 4)
     live = ctx.buffer(np.full(-(-n // 32), 0xFFFFFFFF, "u4").tobytes())
     from mindmap.render.splatsort import draw_command
@@ -93,17 +96,20 @@ def test_dense_order_is_far_first_permutation_of_rows():
     assert m == n, f"count {m} != {n} (nothing should be culled)"
     order = np.frombuffer(dst.read(), "u4", count=m)
     assert sorted(order.tolist()) == list(range(m)), "rows not a permutation"
-    # depths via the baked clip w: attr row r, texel 0 -> clip pos, w == d
+    # depths via the baked z_ndc (P2c f16 half, monotonic in view depth)
     fbo = ctx.framebuffer(color_attachments=[attr])
-    raw = np.frombuffer(fbo.read(components=4, dtype="f4"), "f4").reshape(-1, 4)
+    dec = unpack_rows(np.frombuffer(fbo.read(components=4, dtype="f4"),
+                                    "f4").reshape(-1, 2, 4))
     fbo.release()
-    d = raw[order * 4, 3].astype("f8")
+    d = dec[order, 0, 2].astype("f8")
     assert np.all(np.diff(d) <= 1e-3), "order not far-first by baked depth"
-    # oracle cross-check: CPU depths of the same centers
-    from mindmap.render.splatsort import sort_depths
-    dc = sort_depths(np.asarray(pl["center"], "f8"), model, view)
-    assert d[0] == pytest.approx(dc.max(), rel=1e-3, abs=1e-3)
-    assert d[-1] == pytest.approx(dc.min(), rel=1e-3, abs=1e-3)
+    # oracle cross-check: the drawn z-sequence IS the far-first ordering of
+    # the CPU-projected depths (P2.2: 0 order violations over the survivor set)
+    cp = np.concatenate([np.asarray(pl["center"], "f8"),
+                         np.ones((n, 1), "f8")], 1) @ np.asarray(mvp, "f8").T
+    z = cp[:, 2] / cp[:, 3]
+    assert np.allclose(d, np.sort(z)[::-1], atol=2e-3), \
+        "drawn depth order violates the CPU oracle"
     gs.release()
     ctx.release()
 
@@ -116,7 +122,7 @@ def test_dense_drops_overflow_rows_and_keeps_count_exact():
     n = 5000
     pl, core, shape, model, view, mvp, cull = _setup(ctx, n, seed=9)
     rows = 1000                              # way too few: cap at rows
-    attr = ctx.texture((16, rows * 4 // 16), 4, dtype="f4")
+    attr = ctx.texture((16, rows * TEX_ATTR // 16), 4, dtype="f4")
     dst = ctx.buffer(reserve=n * 4)
     live = ctx.buffer(np.full(-(-n // 32), 0xFFFFFFFF, "u4").tobytes())
     cmd = ctx.buffer(draw_command(0))
@@ -154,16 +160,16 @@ def test_dense_gather_is_deterministic_and_stable_on_ties():
     dst = ctx.buffer(reserve=n * 4)
     live = ctx.buffer(np.full(n // 32, 0xFFFFFFFF, "u4").tobytes())
     cmd = ctx.buffer(draw_command(0))
-    attr = ctx.texture((16, n * 4 // 16), 4, dtype="f4")
+    attr = ctx.texture((16, n * TEX_ATTR // 16), 4, dtype="f4")
     fbo = ctx.framebuffer(color_attachments=[attr])
     seqs = []
     for _ in range(3):
         gs.sort_dense(n, core, n, model, view, dst, cull, indirect=cmd,
                       live=live, attr_tex=attr, w_attr=16, rows=n)
         order = np.frombuffer(dst.read(), "u4", count=n)
-        raw = np.frombuffer(fbo.read(components=4, dtype="f4"),
-                            "f4").reshape(-1, 4)
-        seqs.append(raw[order * 4, 3].astype("f8"))   # drawn depth sequence
+        dec = unpack_rows(np.frombuffer(fbo.read(components=4, dtype="f4"),
+                                        "f4").reshape(-1, 2, 4))
+        seqs.append(dec[order, 0, 2].astype("f8"))   # drawn depth sequence
     d = seqs[0]
     assert np.all(np.diff(d) <= 1e-4), "not far-first"
     assert np.allclose(seqs[0], seqs[1], atol=1e-9) and \
@@ -208,7 +214,7 @@ def test_dense_windowed_sort_matches_full_span():
     gs = GpuDenseSorter(ctx)
     dst = ctx.buffer(reserve=n * 4)
     cmd = ctx.buffer(draw_command(0))
-    attr = ctx.texture((16, rows * 4 // 16), 4, dtype="f4")
+    attr = ctx.texture((16, rows * TEX_ATTR // 16), 4, dtype="f4")
     fbo = ctx.framebuffer(color_attachments=[attr])
 
     def live_buf(ranges):
@@ -225,26 +231,27 @@ def test_dense_windowed_sort_matches_full_span():
                       live=live, attr_tex=attr, w_attr=16, rows=rows, **kw)
         m = _read_ic(ctx, cmd)
         order = np.frombuffer(dst.read(), "u4", count=m)
-        raw = np.frombuffer(fbo.read(components=4, dtype="f4"),
-                            "f4").reshape(-1, 4)
-        d = raw[order * 4, 3].astype("f8")
+        dec = unpack_rows(np.frombuffer(fbo.read(components=4, dtype="f4"),
+                                        "f4").reshape(-1, 2, 4))
+        seq = dec[order].astype("f8")          # drawn attribute sequence
+        d = seq[:, 0, 2]
         assert sorted(order.tolist()) == list(range(m)), f"{tag}: rows"
         assert np.all(np.diff(d) <= 1e-3), f"{tag}: not far-first"
-        return m, d
+        return m, d, seq
 
     ranges = [(1024, 3072), (5000, 6144), (8192, 9216)]
     live = live_buf(ranges)
-    m_full, d_full = run(n, 0, live, "full-span")
+    m_full, d_full, s_full = run(n, 0, live, "full-span")
     assert m_full == sum(e - s for s, e in ranges), "full-span count wrong"
     # windowed over the same live set: aligned [1024, 9216)
-    m_win, d_win = run(9216 - 1024, 1024, live, "windowed")
+    m_win, d_win, s_win = run(9216 - 1024, 1024, live, "windowed")
     assert m_win == m_full, f"windowed count {m_win} != {m_full}"
-    assert np.allclose(d_win, d_full, atol=1e-9), \
-        "windowed sort drew a different depth sequence (ordering broke)"
+    assert np.array_equal(s_win, s_full), \
+        "windowed sort drew different attributes/order (ordering broke)"
     # stale-tag guard: a live set entirely ABOVE the previous window —
     # old tags live below base and must never be counted or gathered
     live2 = live_buf([(10240, 10752), (11264, 11776)])
-    m2, _d2 = run(11776 - 10240, 10240, live2, "shifted-window")
+    m2, _d2, _s2 = run(11776 - 10240, 10240, live2, "shifted-window")
     assert m2 == 1024, f"stale tags leaked into the shifted window: {m2}"
     fbo.release()
     gs.release()

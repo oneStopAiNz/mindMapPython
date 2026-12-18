@@ -76,7 +76,7 @@ ATLAS_BLEND_CAP = 48
 # queue of the 8 M BASE cannot physically fit the atlas (130 x 524 k splats
 # vs 16 M slots), and placing them all only builds an eviction treadmill.
 ATLAS_INFLIGHT = 12
-ATLAS_ATTR_MAX_ROWS = 12_000_000   # dense attr cap: 12 M survivors x 64 B = 768 MB
+ATLAS_ATTR_MAX_ROWS = 12_000_000   # dense attr cap: 12 M survivors x 32 B = 384 MB
 SECONDARY_ROLES = ("pf", "bpf", "fb", "fo")
 
 

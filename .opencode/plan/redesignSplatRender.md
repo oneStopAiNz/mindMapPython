@@ -1,8 +1,9 @@
 # Splat render & LOD redesign — adapt the supersplat-viewer architecture
 
-Status: **LIVE — P0, P1, P1.5, P1.5b, P1.5c done and committed (2026-12-18);
-atlas draw mode is the shipped default (`splat.atlas: auto` → draw with
-bundles on).** Next up: P2 (remaining scope, see §5), then P3, P4, P5, P6.
+Status: **LIVE — P0, P1, P1.5, P1.5b, P1.5c, P2 (P2a/P2c/P2d; P2b skipped by
+measurement) done and committed (2026-12-18/19); atlas draw mode is the
+shipped default (`splat.atlas: auto` → draw with bundles on).** Next up:
+P3, P4, P5, P6.
 This file is the contract. Update the status log at the bottom (§10) as each
 phase lands; if a phase fails its acceptance gate, revert to the last green
 phase (§9 Fallback) instead of pushing forward. **§11 is the session handoff —
@@ -612,6 +613,7 @@ the config section): `splat.atlas`, `splat.occlusion`,
 | 2026-12-18 | P1.5c | FREEZE STILL REPORTED — my simulations shared a blind spot with the old code: they FORCE-paint every loop iteration, so a dead repaint chain was invisible. Real app only paints when something schedules one. State dump while frozen: `refining=1, inflight=0, prefetch=1, atlas.ready=True` — a fully-uploaded record merely waiting for the next refine pass, with no trigger left (mirror streaming False = nothing partial; bundles_busy False = no futures). Fix: `_bundle_refine` accumulates pending work (futures, prefetch, blend_prefetch, fades, want!=drawn) and schedules the repaint itself; A/B: DRAINED 7.7 s vs STUCK 30 s+. Plus SPLAT_FIT_MIN_S=0.25 throttle (walking trips the distance gate every frame; settle re-fit bypasses). New bench lows: conv-static **21.2 ms** (50 % of BASE), converge 7.5 s, walk 0 holes / 15 switches. **Method lesson banked in §8: interactive-pipeline tests must be self-driven (processEvents only); forced-grab loops mask paint-chain bugs.** | util <3 % | commit `0c30228` |
 | 2026-12-18 | P2d | HONEST GPU-STAGE TIMERS LANDED: `render/gputimer.py` — GL_TIME_ELAPSED query pairs through ctypes (wglGetProcAddress loader twin of `splatsort_gpu._probe_barrier`); one active pair per context, ring depth 4, non-blocking oldest-first `poll()`. `viewport_splat_atlas._atlas_draw_group` brackets the dense sort chain and the atlas draw → new perf stats **`splat_sort_gpu_ms` / `splat_draw_gpu_ms`** (EMA), carried in `bench --csv` + printed in the phase lines. The atlas PROFILE/ICCAP probes moved to `render/splatprof.py::atlas_probe` (500-line rule). New tests `tests/unit/test_gpu_timer.py` (elapsed ≫ submission, stream order, ring-full drop, silent-disabled). | RTX 2060, util 0 % for all 52 in-run samples: bench orbit 95.8 / p95 163.6 (floor 101/169), conv-static **19.2** (floor 21.2), DRAINED 6.5 s, self-screenshot identical; cmp_paths 24.8 vs **bare-HEAD same-code A/B 24.8 → P2d inert**. Honest attribution finally visible: orbit ≈ GPU-sort 23 + GPU-draw 13 of the 96 ms wall (submission EMAs `atlas_sort_ms` ~1.8 UNDERSTATED the sort 10×, as §10 suspected). | per-record-path timer wiring deferred (`viewport_splats.py` at 497/500 lines; draw mode is the gate path). ENV DRIFT: same-code cmp reads 24.8 today vs 21.2 in the floor row — background GPU wake-ups between harnesses (27/65 % spikes observed). From here: gate A/Bs IN-SESSION only, with in-run utilization sampling; bench pre-converge "static" is refinement-streaming-contaminated (CSV: `lod_refining` 22–72) — conv-static is the static row. |
 | 2026-12-18 | P2a | LIVE-RANGE-WINDOWED DISPATCH LANDED: `sort_dense(n, …, base)` — PREP_D/INIT_A/INIT_B gained `u_base`, index `dep`/`rk`/live-mask ABSOLUTELY but dispatch over the 1024-aligned window `[align_down(min range), align_up(max range))`; `_atlas_draw_group` computes it from the live ranges (`atlas_sort_n` keeps the span-end meaning, new `atlas_prep_base`/`atlas_prep_n`); the legacy `sort_into` fallback still takes `span_end` unchanged. Prep now REJECTS dead slots on the live word FIRST (before core/shape fetch, depth math and the bake branch) — the previously-paid-for ATTR_DST shadowing rule respected (locals named only `gx`, never x/y/z/r). New stats in bench series; new GPU test `test_dense_windowed_sort_matches_full_span` (windowed == full-span depth sequence + a shifted-window stale-tag exclusion); the contract-named probes `probe_determinism.py`/`probe_lag.py` were referenced in §8 but NEVER EXISTED — they now do (rest-pose pair gate + fresh-vs-settled bake-lag pair, self-driven, temp-only writes). | RTX 2060, util 0 % (52/52 in-run samples): bench orbit **94.2 / p95 160.8** (floor 101/169), conv-static **19.3** (floor 21.2), warm-up 74, LOAD worst 680, converge 7.1 s; repeat run orbit p95 145.9 (75 % background spike mid-run — treated as second-order). GPU attribution: orbit sort 22.9 draw 13.1 (P2d tree 23.4/12.8). Window truth: orbit `atlas_prep_base` avg 634, `atlas_prep_n` ≈ `atlas_sort_n` (10.4 M) — first-fit clusters live slots LOW so the WINDOW is near-no-op; the measured win came from the live-first reject (≈30 % of span invocations inside the window are dead gaps, now one word read). DRAINED 6.4 s; cmp draw 24.8 (same as P2d/HEAD, hist + m 3,282,049 identical); cmp off 34.0 (fallback alive); walk spin-500 cap-none **0 hole-frames / 20 switch-frames** (floor 0/15@400f, off-era 0/144); determinism GATE 0.0000, LAG 0.0000; forced-re-sort DIAG pair 0.15 = screenshot-path flake (§10 P1.3), state values identical across shots (layout 321, rows 4 M, m equal). | Lesson: span bounding is scene-allocator-dependent — recorded so P3 doesn't re-hypothesize it as the orbit fix. P2b SKIPPED by measurement (see §5 note). walk_pop PNG artifacts NOT re-committed: this session's run used `--marks 8` vs the committed 20-mark protocol → non-comparable cameras, reverted to keep accepted-phase artifacts. |
+| 2026-12-18 | P2c | 32 B ATTRIBUTE ROWS LANDED — `PREP_ATTR_BODY` bakes the packed row: t0 = (ndc.x, ndc.y f32, packHalf(z_ndc, fogd), colour 10+10+10 | 2-bit shared scale {1,2,4,8}), t1 = packHalf(conic×3+alpha, basis×4); `TEX_ATTR` 4 → 2; `VERT_SPLAT_ATTR` unpacks (`#version 430` for unpackHalf2x16 — the fat VERT_SPLAT/WebGL export untouched). NOT implemented as RGBA32UI images: **moderngl 5.13/NVIDIA silently no-ops `uimage2D` imageStores on any image unit ≠ 0** (imageSize proves the bind; unit-0 works; f4 unit-3 works) — the words are bit-cast through the proven RGBA32F path via `intBitsToFloat`/`floatBitsToInt` (bits round-trip, the NaN-quad incident of §10 P1 already proved arbitrary float bit patterns survive these textures). Oracle parity: the driver's `packHalf2x16` rounds **toward zero**, RNE-overshoot corrected in `splatattr._h16`; `unpack_rows` is the readback twin (attr_cpu stays logical (n,4,4)). `GLSL "packed"` is RESERVED (NVIDIA C1012) — shader args name it `pw`. | RTX 2060: conv-static **18.9** (floor 21.2), DRAINED 6.1 s, cmp draw 26.3 p50 with hist `[16,0,0,4,3,15,109]` + ic 3,282,049 byte-identical to P2a-era; cmp shot A/B vs P2a: mean|d| 0.30, >16 on 0.08 % of px (the documented AA-level quantization delta — positions f32-exact, conic/basis/depth/fog f16, colour 10-bit, alpha f16); determinism GATE 0.0000, LAG 0.0000 (bit-identical first-vs-settled with the new unpack); walk spin-500 cap-none **0 holes / 9 switch-frames / 9 switches** (better than P2a's 20). Attr VRAM 4 M rows: 256 → 128 MB; cap 768 → 384 MB; a growth doubling writes half the bytes. orbit 95.1/168.1 — unchanged within noise, this run had a 66 % background spike: honest verdict = bake-bandwidth was NOT the orbit wall (fetch+bake maths and the CPU mirror are), recorded before P3/P4 targeting. | 5 files: splatattr (pack + oracle + unpack_rows), splatshaders (VERT), splatgpu/splatatlas_gpu (comments; allocations stay f4), splatsort_dense (doc). Tests: 33 pass across attr/dense/degree incl. bit-parity alpha. |
 |  |  |  |  |  |
 |  |  |  |  |  |
 
@@ -642,15 +644,17 @@ compaction (flicker), intake retune (freeze), move-freeze (churn); `0c30228`
    Intake gates 0.92/0.80 with `atlas_tight`; stranded records (partial OR
    complete) age out after 12 unplaced paints (`age_out` = the LRU teeth).
 3. Sort + draw (`splatsort_dense.py` + `splatatlas_gpu.py`): `sort_dense` =
-   prep (cull + compact + bake 4 RGBA32F rows per survivor, live-mask gated,
-   deterministic rank claims) → INIT_A count → SCAN_D bases (+clamped
+   prep (cull + compact + bake the P2c 32 B packed row — 2 RGBA32F texels per
+   survivor, words bit-cast halves + 10+10+10+2 colour — live-mask gated,
+   deterministic rank claims, dispatch bounded to the aligned live-range
+   window with the mask reject FIRST) → INIT_A count → SCAN_D bases (+clamped
    instanceCount) → INIT_B deterministic gather → 3×(GHIST_D/COLSCAN/
    SCATTER_D) over m only. Draw: ONE instanced slim `VERT_SPLAT_ATTR` pass
    per model group with `u_fade_ranges` slot weights. Sort cache invalidates
    on: exact camera key (baked attrs are view-dependent!), live set, layout
-   version (placement changes), M, budget. Attr texture rows start 4 M,
-   double on a 30-paint 4-byte readback cadence, cap 12 M
-   (`ATLAS_ATTR_MAX_ROWS`).
+   version (placement changes), M, budget. Attr texture rows start 4 M
+   (32 B packed rows since P2c), double on a 30-paint 4-byte readback
+   cadence, cap 12 M = 384 MB (`ATLAS_ATTR_MAX_ROWS`).
 4. Classic path intact: `splat.atlas=off` restores per-record everything
    (`_bundle_warm_drawn` / `_splat_priority_uploads` / `_ready` gates);
    `check` mirrors + verifies while per-record draws. Tests pin both routes.
@@ -741,12 +745,18 @@ refinement streaming): compare conv-static instead.
 - **P2a**: DONE 2026-12-18 (window + live-first reject; measured near-no-op
   on this scene — §10 row; the orbit target now belongs to P2c bake
   bandwidth + P4 CPU mirror).
-- **P2c**: 32 B attribute rows (f16 conic/basis, 10+10+10+2 colour —
-  `projector.ts`/`raster.ts` layouts ported); halves bake bandwidth and VRAM,
-  smooths the growth spike. THIS is the orbit lever per the P2a attribution.
-- **P2d**: `render/gputimer.py` GL_TIME_ELAPSED pairs (ctypes, pattern:
-  `splatsort_gpu._probe_barrier`) → honest `splat_sort_gpu_ms` /
-  `splat_draw_gpu_ms` EMAs in all benches.
+- **P2c**: DONE 2026-12-19 (packed 32 B rows — but NOT as u32 images:
+  moderngl 5.13/NVIDIA silently no-ops `uimage2D` stores on image units ≠ 0,
+  so the packed words are bit-cast through RGBA32F via intBitsToFloat; the
+  vertex unpacks with floatBitsToInt + unpackHalf2x16, GLSL `packed` is a
+  reserved word — name it `pw`). The bake oracle must mirror the driver's
+  round-TOWARD-ZERO float→half in packHalf2x16 (`splatattr._h16`), bit-parity
+  was proven by the alpha test. Remaining VRAM/hitch headroom gained; orbit
+  wall unchanged within noise — the dense sort chain's fat is now the
+  3.3 M-survivor fetch/bake MATHS, P3 occlusion + P4 CPU mirror are next.
+- **P2b**: SKIPPED by measurement (decision recorded in §5).
+- **P2d**: DONE 2026-12-18 (`render/gputimer.py`, honest
+  `splat_sort_gpu_ms` / `splat_draw_gpu_ms` in bench + --csv, A/B inert).
 - **P3**: `render/splatoccl.py` (port reduce.ts 8/32px grids + nodesRemoved
   rule), auto-suspend <8 %; `splat.color_update_angle` geometry/colour split.
 - **P4**: `render/splatpack_gpu.py` compute repack → atlas uploads from raw

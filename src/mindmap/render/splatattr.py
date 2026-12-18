@@ -11,10 +11,14 @@ The GL 4.3 compute sorter (render/splatsort_gpu.py) already touches every
 splat once in its prep dispatch, linearly through the same textures. This
 module carries the GLSL chunks that extend that pass to also emit the final
 draw attributes - clip pos, conic, quad basis, colour, alpha, fog distance -
-into a per-payload RGBA32F attr texture (4 texels/splat, texel i*4+k). The
+into a per-payload attr texture of TWO packed RGBA32F texels per splat (P2c: the
+32 B packed row — f16 conic/basis/depth/fog/alpha, 10+10+10+2 colour, the
+upstream projector.ts cacheAlphaWGSL / raster.ts colorWGSL shape). The
 app then renders with VERT_SPLAT_ATTR, whose only per-vertex work is those
-four fetches and a corner offset. Same maths, evaluated once per splat
-instead of four times, in the coalesced access order the GPU is good at.
+two fetches, their unpack and a corner offset. Same maths, evaluated once
+per splat instead of four times, in the coalesced access order the GPU is
+good at. Positions (ndc.x/ndc.y) stay f32-exact bits: the P1.5b no-flicker
+contract is geometric.
 
 `attr_cpu` below is the numpy twin of the pack (like splatsort.visible_mask
 is the twin of the cull test) — a test oracle, not a render path: the CPU
@@ -27,8 +31,10 @@ import numpy as np
 
 from mindmap.render.splatpack import SH_COEFFS
 
-#: RGBA32F texels written per splat (clip | conic+alpha | basis | color+fog)
-TEX_ATTR = 4
+#: u32 words written per splat row: P2c packs the F3 bake into 32 B (2 x
+#: packed RGBA32F texels, words bit-cast via intBitsToFloat) — f16 conic/basis/z/fog/alpha + 10+10+10+2 colour.
+#: The upstream projector cache is the same shape (half-floats, ~24-32 B).
+TEX_ATTR = 2
 
 #: prep-shader file-scope chunk: uniforms + the SH fetch helper. Spliced in
 #: right after the shape sampler declaration of _CS_PREP.
@@ -39,7 +45,7 @@ uniform vec3 u_cam_pos;
 uniform int u_wsh, u_has_sh, u_wa, u_attr_on;
 uniform int u_shs, u_shd;               // SH texels per splat, SH degree uploaded
 uniform sampler2D u_sh;
-uniform writeonly image2D u_attr;
+uniform writeonly image2D u_attr;      // RGBA32F, bit-packed halves (intBitsToFloat)
 vec3 sh_at_(int si, int j) {
     int lin = si * u_shs + j;
     return texelFetch(u_sh, ivec2(lin % u_wsh, lin / u_wsh), 0).rgb;
@@ -128,15 +134,37 @@ PREP_ATTR_BODY = """
             }
         }
         // ATTR_DST: source index i for the per-record bake, dense survivor
-        // rank r for the atlas chain (splatsort_gpu / splatsort_dense).
-        int lin = int(ATTR_DST) * 4;
-        imageStore(u_attr, ivec2((lin + 0) % u_wa, (lin + 0) / u_wa), cp2);
+        // rank for the atlas chain (splatsort_gpu / splatsort_dense).
+        // P2c 32 B row: t0 = (ndc.x, ndc.y f32, packHalf(z_ndc, fogd),
+        // colour 10+10+10 mantissas | 2-bit shared scale {1,2,4,8});
+        // t1 = packHalf(conic a,b | conic c,alpha | basis1 | basis2) —
+        // the upstream projector cache shape (projector.ts cacheAlphaWGSL /
+        // raster.ts colorWGSL). Positions stay f32-exact: the P1.5b
+        // no-flicker contract is geometric. The packed words are bit-cast
+        // into the RGBA32F image (intBitsToFloat) because moderngl/NVIDIA
+        // silently no-ops uimage2D stores on non-zero image units — the
+        // bits round-trip through f4 texels unchanged.
+        vec3 ndc3 = cp2.xyz / cp2.w;              // cp2.w == d > near > 0
+        float fogd2 = min(length(wp.xyz - u_cam_pos), 65504.0);
+        vec3 ccol = min(max(col, vec3(0.0)), vec3(8.0));
+        float cmax = max(ccol.r, max(ccol.g, ccol.b));
+        uint cexp = cmax <= 1.0 ? 0u : (cmax <= 2.0 ? 1u
+                          : (cmax <= 4.0 ? 2u : 3u));
+        uvec3 cq = uvec3(floor(ccol * 1023.0 / float(1u << cexp) + 0.5));
+        uint cw = cq.r | (cq.g << 10u) | (cq.b << 20u) | (cexp << 30u);
+        int lin = int(ATTR_DST) * 2;
+        imageStore(u_attr, ivec2(lin % u_wa, lin / u_wa),
+                   vec4(ndc3.x, ndc3.y,
+                        intBitsToFloat(int(packHalf2x16(vec2(ndc3.z,
+                                                             fogd2)))),
+                        intBitsToFloat(int(cw))));
         imageStore(u_attr, ivec2((lin + 1) % u_wa, (lin + 1) / u_wa),
-                   vec4(vec3(cc, -cb, ca) / det, core.w));
-        imageStore(u_attr, ivec2((lin + 2) % u_wa, (lin + 2) / u_wa),
-                   vec4(e1 * u1, e2 * u2));
-        imageStore(u_attr, ivec2((lin + 3) % u_wa, (lin + 3) / u_wa),
-                   vec4(max(col, 0.0), length(wp.xyz - u_cam_pos)));
+                   vec4(intBitsToFloat(int(packHalf2x16(vec2(cc, -cb)
+                                                        / det))),
+                        intBitsToFloat(int(packHalf2x16(vec2(ca / det,
+                                                             core.w)))),
+                        intBitsToFloat(int(packHalf2x16(e1 * u1))),
+                        intBitsToFloat(int(packHalf2x16(e2 * u2)))));
     }
 """
 
@@ -146,7 +174,9 @@ def attr_cpu(pl, model, view, mvp, focal_px, viewport_px, cam_pos,
              margin=2.0, sh_degree=3):
     """(attrs (n,4,4) f4, keep (n,) bool) — the numpy twin of the pre-pass.
 
-    attrs[i][k] is texel i*4+k of the GPU attr texture (module docstring).
+    attrs[i] is the LOGICAL 4x4 view of splat i's packed row (module
+    docstring) — quantized like the GPU pack; compare GPU readbacks after
+    unpack_rows().
     Rows for culled splats are zero — the order buffer keeps them at
     CULL_SLOT, so nothing ever reads them. Float64 math then f32 store; tests
     compare against the GPU pack with a tolerance covering that (plus the
@@ -154,7 +184,7 @@ def attr_cpu(pl, model, view, mvp, focal_px, viewport_px, cam_pos,
     """
     c = np.asarray(pl["center"], "f8")
     n = len(c)
-    attrs = np.zeros((n, TEX_ATTR, 4), "f4")
+    attrs = np.zeros((n, 4, 4), "f4")     # logical view; GPU rows pack 2 u32
     m = np.asarray(model, "f8")
     v = np.asarray(view, "f8")
     full = np.asarray(mvp, "f8") @ m
@@ -266,10 +296,71 @@ def attr_cpu(pl, model, view, mvp, focal_px, viewport_px, cam_pos,
     col = np.maximum(col, 0.0)
     fogd = np.linalg.norm(w[j] - np.asarray(cam_pos, "f8"), axis=1)
 
-    attrs[j, 0] = cp[j].astype("f4")
-    attrs[j, 1] = np.stack([cc / det, -cb / det, ca / det, a[j]],
-                           -1).astype("f4")
-    attrs[j, 2] = np.stack([e1 * u1x, e1 * u1y, e2 * u2x, e2 * u2y],
-                           -1).astype("f4")
-    attrs[j, 3] = np.concatenate([col, fogd[:, None]], -1).astype("f4")
+    ccol = np.clip(col, 0.0, 8.0)
+    cmax = ccol.max(axis=1)
+    cexp = np.where(cmax <= 1.0, 0,
+                    np.where(cmax <= 2.0, 1, np.where(cmax <= 4.0, 2, 3)))
+    sc = (1 << cexp).astype("f8")
+    q = np.floor(ccol * 1023.0 / sc[:, None] + 0.5)
+    ndc = cp[j] / cp[j][:, 3:4]
+    attrs[j, 0] = np.stack([ndc[:, 0], ndc[:, 1], _h16(ndc[:, 2]),
+                            _h16(np.minimum(fogd, 65504.0))], -1).astype("f4")
+    attrs[j, 1] = _h16(np.stack([cc / det, -cb / det, ca / det, a[j]],
+                                -1)).astype("f4")
+    attrs[j, 2] = _h16(np.stack([e1 * u1x, e1 * u1y, e2 * u2x, e2 * u2y],
+                                -1)).astype("f4")
+    attrs[j, 3] = np.concatenate([q * sc[:, None] / 1023.0,
+                                  cexp[:, None].astype("f8")], -1).astype("f4")
     return attrs, keep
+
+
+def _h16(v):
+    """float->half EXACTLY as GLSL packHalf2x16 does on the target driver:
+    round-toward-zero, not RNE (measured RTX 2060 / driver 617.14: the f16
+    nearest-even step is taken down whenever RNE overshot the input). Mirror
+    it so the oracle stays bit-identical with the GPU pack."""
+    x = np.asarray(v, "f4")
+    h = x.astype("f2")
+    over = np.abs(h.astype("f4")) > np.abs(x)
+    return np.where(over, np.nextafter(h, np.float16(0.0)), h).astype("f8")
+
+
+def _ph(u32):
+    """Unpack one packed word holding packHalf2x16 -> (n, 2) f8 halves."""
+    lo = np.asarray(u32, "u4").astype("u4") & 0xFFFF
+    hi = (np.asarray(u32, "u4") >> np.uint32(16)) & 0xFFFF
+    return np.stack([lo.astype("u2").view("f2").astype("f8"),
+                     hi.astype("u2").view("f2").astype("f8")], -1)
+
+
+def unpack_rows(raw):
+    """Decode packed attribute rows from an RGBA32F texel readback (float32
+    values whose BITS hold the packed words — see PREP_ATTR_BODY) into the
+    logical (n, 4, 4) f32 layout attr_cpu emits: pass a flat f4 array or an
+    (…, 4) texel view; rows are 2 texels. Test/readback twin of
+    VERT_SPLAT_ATTR's unpacking."""
+    a = np.asarray(raw, "f4")
+    u = np.frombuffer(np.ascontiguousarray(a).tobytes(), "u4")
+    u = u.reshape(-1, 2, 4)
+    m = len(u)
+    out = np.zeros((m, 4, 4), "f4")
+    out[:, 0, 0] = u[:, 0, 0].astype("u4").view("f4").astype("f8")
+    out[:, 0, 1] = u[:, 0, 1].astype("u4").view("f4").astype("f8")
+    zf = _ph(u[:, 0, 2])
+    out[:, 0, 2], out[:, 0, 3] = zf[:, 0], zf[:, 1]
+    ab = _ph(u[:, 1, 0])
+    out[:, 1, 0], out[:, 1, 1] = ab[:, 0], ab[:, 1]
+    ca = _ph(u[:, 1, 1])
+    out[:, 1, 2], out[:, 1, 3] = ca[:, 0], ca[:, 1]
+    b1 = _ph(u[:, 1, 2])
+    out[:, 2, 0], out[:, 2, 1] = b1[:, 0], b1[:, 1]
+    b2 = _ph(u[:, 1, 3])
+    out[:, 2, 2], out[:, 2, 3] = b2[:, 0], b2[:, 1]
+    cw = u[:, 0, 3].astype("u8")
+    cexp = ((cw >> np.uint64(30)) & np.uint64(3)).astype("f8")
+    sc = (np.uint64(1) << cexp.astype("u8").astype("u8")).astype("f8")
+    for k in range(3):
+        mant = ((cw >> np.uint64(10 * k)) & np.uint64(0x3FF)).astype("f8")
+        out[:, 3, k] = mant * sc / 1023.0
+    out[:, 3, 3] = cexp
+    return out

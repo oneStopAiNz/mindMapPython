@@ -29,7 +29,8 @@ straight into the instanceCount of a DrawArraysIndirect command, so the draw
 is sized on the GPU with no CPU readback (the old KeptRing readback is gone),
 and the prep
 dispatch can run the attribute pre-pass — per-splat clip pos, conic, quad
-basis and SH-lit colour packed into 4 RGBA32F texels that VERT_SPLAT_ATTR
+basis and SH-lit colour packed into the 32 B attr row (2 bit-packed
+RGBA32F texels, P2c) that VERT_SPLAT_ATTR
 turns into a cheap vertex stage. The GLSL chunks and the numpy oracle live in
 render/splatattr.py, keeping this module inside the 500-line budget.
 

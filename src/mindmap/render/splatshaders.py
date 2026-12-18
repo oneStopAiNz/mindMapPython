@@ -231,31 +231,43 @@ void main() {{
 # F3: the slim draw program used when the compute pre-pass (render/splatattr.py
 # chunk in the sorter's prep dispatch) has filled the per-splat attribute
 # texture. Everything VERT_SPLAT computes — clip pos, conic, eigen quad basis,
-# SH colour, alpha, fog distance — arrives as 4 RGBA32F texels per splat, so
-# the per-vertex work is one sentinel test, four texelFetches and a corner
-# offset. Same varyings, so FRAG_SPLAT is shared unchanged (and the exporter
-# keeps shipping VERT_SPLAT for WebGL, which has no compute).
+# SH colour, alpha, fog distance — arrives as 2 bit-packed RGBA32F texels
+# per splat (the P2c packed 32 B row), so the per-vertex work is one sentinel test, two
+# texelFetches, their unpack and a corner offset. Same varyings, so FRAG_SPLAT
+# is shared unchanged (and the exporter keeps shipping VERT_SPLAT for WebGL,
+# which has no compute).
 # P1.5: the same program draws the GLOBAL ATLAS (slot-indexed attr texture),
 # where in_ord is an atlas slot — so the per-slot u_fade_ranges weight table
 # lives here too (identical lookup to VERT_SPLAT, same #define).
 VERT_SPLAT_ATTR = """
-#version 330
+#version 430
 in vec2 in_corner;                    // quad template, per-vertex (-1..1)
-in int in_ord;                        // per-instance sorted splat index
-uniform sampler2D u_tex_attr;         // RGBA32F, 4 texels/splat (splatattr.py)
+in int in_ord;                        // per-instance sorted attr row
+uniform sampler2D u_tex_attr;         // RGBA32F, 2 packed texels/splat
 uniform int u_w_attr;
-uniform vec2 u_viewport;              // px (clip -> ndc -> px corner offset)
+uniform vec2 u_viewport;              // px (ndc -> px corner offset)
 #define FADE_MAX 64
 uniform int u_n_ranges;               // per-slot cross-fade table (atlas draws)
 uniform vec4 u_fade_ranges[FADE_MAX];
 out vec2 v_xy;                        // fragment offset from center, px
 out vec3 v_conic;                     // inverse 2D cov (a, b, c)
-out vec3 v_col;                       // DC + SH sum (unclamped)
+out vec3 v_col;                       // DC + SH sum (P2c 10-bit packed)
 out float v_alpha, v_fogd;
 out float v_fade;                     // per-slot weight (atlas), else 1.0
 
 vec4 fetch1(sampler2D t, int lin, int w) {
     return texelFetch(t, ivec2(lin % w, lin / w), 0);
+}
+
+vec2 ph(float pw) {                   // unpackHalf2x16 of a bit-cast word
+    return unpackHalf2x16(uint(floatBitsToInt(pw)));
+}
+
+vec3 unpack_col(float pw) {           // 10+10+10 mantissas | 2-bit shared scale
+    uint cw = uint(floatBitsToInt(pw));
+    float sc = float(1u << ((cw >> 30u) & 3u));
+    return vec3(float(cw & 0x3FFu), float((cw >> 10u) & 0x3FFu),
+                float((cw >> 20u) & 0x3FFu)) * (sc / 1023.0);
 }
 
 float slot_weight(int si) {           // binary search: range containing slot si
@@ -275,18 +287,19 @@ void main() {
     // culled slots never reach a sort's head, so their attr rows are stale —
     // reject before any fetch, exactly like VERT_SPLAT does.
     if (si < 0) { gl_Position = vec4(2.0, 2.0, 0.0, 1.0); return; }
-    int b = si * 4;
-    vec4 a0 = fetch1(u_tex_attr, b + 0, u_w_attr);   // clip pos
-    vec4 a1 = fetch1(u_tex_attr, b + 1, u_w_attr);   // conic + alpha
-    vec4 a2 = fetch1(u_tex_attr, b + 2, u_w_attr);   // e1*u1 | e2*u2
-    vec4 a3 = fetch1(u_tex_attr, b + 3, u_w_attr);   // color + fog
-    vec2 off = in_corner.x * a2.xy + in_corner.y * a2.zw;
+    int b = si * 2;
+    vec4 a0 = fetch1(u_tex_attr, b, u_w_attr);       // ndc.xy | z,fog | col
+    vec4 a1 = fetch1(u_tex_attr, b + 1, u_w_attr);   // conic | basis halves
+    vec2 zf = ph(a0.z);                              // (z_ndc, fogd)
+    vec4 ab = vec4(ph(a1.x), ph(a1.y));               // a, b, c, alpha
+    vec4 bs = vec4(ph(a1.z), ph(a1.w));               // e1u1 | e2u2
+    vec2 off = in_corner.x * bs.xy + in_corner.y * bs.zw;
     v_xy = off;
-    v_conic = a1.xyz;
-    v_alpha = a1.w;
-    v_col = a3.rgb;
-    v_fogd = a3.w;
-    vec2 ndc = a0.xy / a0.w + off * 2.0 / u_viewport;
-    gl_Position = vec4(ndc, a0.z / a0.w, 1.0);
+    v_conic = ab.xyz;
+    v_alpha = ab.w;
+    v_col = unpack_col(a0.w);
+    v_fogd = zf.y;
+    vec2 ndc = a0.xy + off * 2.0 / u_viewport;
+    gl_Position = vec4(ndc, zf.x, 1.0);
 }
 """

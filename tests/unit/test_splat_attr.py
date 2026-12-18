@@ -19,6 +19,7 @@ pytestmark = pytest.mark.gpu
 pytest.importorskip("moderngl")
 
 from mindmap.render.matrix import look_at, perspective, trs
+from mindmap.render.splatattr import TEX_ATTR
 from mindmap.render.splatsort import CULL_SLOT, visible_mask
 
 EYE = np.array([0.0, 2.0, 9.0])
@@ -94,8 +95,9 @@ def sorted_attr():
                  rec.buf_order, params)
     ctx.finish()
     raw = np.frombuffer(rec.tex_attr.read(), "f4")
-    attrs = raw.reshape(rec.rows_attr, rec.w_attr, 4).reshape(-1, 4)[:
-        pl["n"] * 4].reshape(pl["n"], 4, 4)
+    from mindmap.render.splatattr import unpack_rows
+    texels = raw.reshape(rec.rows_attr, rec.w_attr, 4).reshape(-1, 4)
+    attrs = unpack_rows(texels[:pl["n"] * TEX_ATTR].reshape(pl["n"], 2, 4))
     order = np.frombuffer(rec.buf_order.read(), "u4", count=pl["n"])
     yield ctx, rec, gs, params, attrs, order, pl
     rec.release()
@@ -135,12 +137,15 @@ def test_attr_texture_matches_the_numpy_oracle(sorted_attr):
 
 
 def test_kept_slots_and_sentinels_agree_with_the_pack(sorted_attr):
-    """Texel slot 1 carries (conic a,b,c | alpha): alpha must equal the core
-    texture's alpha channel — the one attr field with an independent source."""
+    """Word t1.y carries (conic c | alpha) as an f16 pair: alpha must equal
+    the core texture's alpha channel quantized to half — the one attr field
+    with an independent source."""
     ctx, rec, gs, params, attrs, order, pl = sorted_attr
+    from mindmap.render.splatattr import _h16
     head = order[order != CULL_SLOT]
     alpha_gpu = attrs[head, 1, 3]
-    assert np.allclose(alpha_gpu, pl["alpha"][head], rtol=0, atol=1e-5)
+    assert np.allclose(alpha_gpu, _h16(pl["alpha"][head].astype("f4")),
+                       rtol=0, atol=0), "alpha must land on its GPU f16 quantum"
 
 
 def test_attr_render_matches_the_fat_vertex_program(sorted_attr):

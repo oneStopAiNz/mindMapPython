@@ -28,7 +28,7 @@ __all__ = ["SplatAtlasGpu", "AtlasDraw", "ATTR_W", "bytes_per_splat",
            "live_words", "texel_runs"]
 
 #: P1.5 dense attribute texture width (texels). Fixed so growing rows never
-#: changes u_w_attr; 8192 keeps every row's 4 texels inside one texture tile.
+#: changes u_w_attr; 8192 keeps every row's 2 texels inside one texture tile.
 ATTR_W = 8192
 
 
@@ -130,7 +130,8 @@ class SplatAtlasGpu:
         self._seen = {}                              # key -> frame last placed
         self.gpu_bytes = sum(w * h * b for w, h, b in
                              zip(self.w, self._h, self._bpt))
-        # P1.5: slot-indexed attribute texture (4 RGBA32F per splat, the F3
+        # P1.5: slot-indexed attribute texture (the P2c 32 B packed row:
+        # 2 packed RGBA32F texels per splat, the F3
         # layout) written by the global sort's prep dispatch, read by the
         # slim draw program. Allocated lazily; a GL allocation failure keeps
         # the fat path (ensure_attr returns None once).
@@ -165,12 +166,12 @@ class SplatAtlasGpu:
         return self.atlas.range_of(key) is not None and self.ready(key)
 
     def ensure_attr(self, rows: int = 4_000_000):
-        """P1.5 DENSE attribute texture (4 RGBA32F texels per SURVIVOR row —
-        the F3 layout, indexed by the rank the prep claims, not by slot):
-        allocated/grown on demand; None once allocation failed hard (the draw
-        then keeps the fat vertex program). Growing re-allocates (rows only
-        ever increase); the caller forces a re-sort after growth, which
-        re-bakes every row anyway."""
+        """P1.5 DENSE attribute texture (2 packed RGBA32F texels per SURVIVOR row —
+        the P2c packed 32 B F3 layout, indexed by the rank the prep claims,
+        not by slot): allocated/grown on demand; None once allocation failed
+        hard (the draw then keeps the fat vertex program). Growing
+        re-allocates (rows only ever increase); the caller forces a re-sort
+        after growth, which re-bakes every row anyway."""
         rows = max(1, int(rows))
         if self._attr_off and self.tex_attr is None:
             return None
@@ -328,8 +329,9 @@ class AtlasDraw:
     indirect command's instanceCount is the survivor count. Two programs: the
     fat splat vertex program (fetches core/shape/SH by slot), or — P1.5, the
     default once the sort's prep dispatch has baked the slot-space attribute
-    texture — the SLIM VERT_SPLAT_ATTR (four fetches), the same pre-bake that
-    makes the per-record path cheap. Per-slot cross-fade weights ride the
+    texture — the SLIM VERT_SPLAT_ATTR (two packed fetches), the same
+    pre-bake that makes the per-record path cheap. Per-slot cross-fade
+    weights ride the
     ``u_fade_ranges`` uniform table either way."""
 
     def __init__(self, ctx: moderngl.Context, prog, capacity: int, prog_attr=None):

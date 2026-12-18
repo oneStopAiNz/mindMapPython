@@ -172,7 +172,8 @@ class GpuDenseSorter(GpuSplatSorter):
                    cull, indirect, live, attr_tex, w_attr: int,
                    rows: int, base: int = 0) -> None:
         """Dense variant of sort_into: bakes attributes for the survivors of
-        the cull into attr_tex (rows x w_attr RGBA32F, 4 texels per survivor)
+        the cull into attr_tex (rows x w_attr packed RGBA32F — 2 texels, the P2c
+        32 B row — per survivor)
         and writes the survivor rows, far-first, into dst. `indirect` receives
         the survivor count as its instanceCount. Returns nothing; read
         indirect word 1 (async) to size `rows` growth.

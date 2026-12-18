@@ -25,10 +25,11 @@ render/splatpack.py, shared verbatim with the HTML exporter:
                  (CPU now, SSBO copy in M4). Bound explicitly with divisor=1
                  — moderngl 5.13 silently ignores a "/v" content token.
 
-    F3 adds tex_attr    RGBA32F, 4 texels/splat (render/splatattr.py) — the
-                 per-splat draw attributes written by the compute pre-pass;
-                 when filled (vao_attr + _attr_valid) the record draws with
-                 the slim VERT_SPLAT_ATTR program instead of the fat one.
+    F3 adds tex_attr    2 packed RGBA32F texels/splat (render/splatattr.py) — the
+                 packed 32 B per-splat draw attributes written by the compute
+                 pre-pass; when filled (vao_attr + _attr_valid) the record
+                 draws with the slim VERT_SPLAT_ATTR program instead of the
+                 fat one.
     F1/step-1 adds buf_cmd: a DrawArraysIndirect record whose instanceCount
                  is the survivor count (sorted head; tail is CULL_SLOT anyway),
                  written by the GPU sort or set_draw_count, drawn with
@@ -124,9 +125,10 @@ class SplatGpu:
         self._sizes = ((self.w_core, self._rows[0], "f4"),
                        (self.w_shape, self._rows[1], "f2"),
                        (self.w_sh, self._rows[2], "f2"))
-        # F3 attribute texture (render/splatattr.py): 4 RGBA32F texels/splat,
-        # allocated only by the GPU-sort path (ensure_attr), but always budgeted
-        # so cache accounting matches the worst case.
+        # F3 attribute texture (render/splatattr.py): 2 packed RGBA32F texels/splat
+        # (the P2c 32 B row), allocated only by the GPU-sort path
+        # (ensure_attr), but always budgeted so cache accounting matches the
+        # worst case.
         self.w_attr = _tile_width(max(self.n * TEX_ATTR, TEX_ATTR))
         self.rows_attr = (self.n * TEX_ATTR + self.w_attr - 1) // self.w_attr
         # Allocated by the first slice that needs them: three big glTexImage2D
@@ -175,7 +177,8 @@ class SplatGpu:
         return tex
 
     def ensure_attr(self):
-        """F3 attribute texture (4 RGBA32F texels/splat), allocated on the
+        """F3 attribute texture (2 packed RGBA32F texels/splat — the P2c
+        32 B row, words bit-cast via intBitsToFloat), allocated on the
         first attribute sort; the caller sets _attr_valid once the compute
         pre-pass has actually filled it."""
         if self.tex_attr is None and self.n:
