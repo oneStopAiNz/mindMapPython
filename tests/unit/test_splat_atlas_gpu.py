@@ -176,3 +176,23 @@ def test_lru_evicts_an_unused_record_when_the_atlas_is_full():
     pl = _payload(rng, 50)
     atlas.upload("c", pl, 10**9)
     assert atlas.ready("c") and atlas.check("c", pl)
+
+
+def test_capacity_and_attr_rows_clamp_to_free_vram(monkeypatch):
+    """TDR guard (render/glinfo.py, 2026-12-19): an oversized
+    splat.lod_budget must never demand more eager VRAM than the driver
+    reports free; unknown VRAM keeps the config number untouched. (Attr
+    rows are deliberately NOT clamped — a near-zero clamp would silently
+    drop every survivor; a failed attr allocation instead trips the
+    existing _attr_off degradation to the fat draw program.)"""
+    import mindmap.render.splatatlas_gpu as sag
+
+    monkeypatch.setattr(sag, "vram_slots", lambda bps, **kw: 64)
+    atlas = SplatAtlasGpu(FakeCtx(), capacity=1000, sh_degree=1)
+    assert atlas.capacity == 64                        # the 1000 was refused
+    atlas.ensure_attr(12_000)                          # rows follow the ask
+    assert atlas.attr_rows == 12_000
+
+    monkeypatch.setattr(sag, "vram_slots", lambda bps, **kw: None)
+    atlas = SplatAtlasGpu(FakeCtx(), capacity=1000, sh_degree=1)
+    assert atlas.capacity == 1000                      # unknown -> config wins

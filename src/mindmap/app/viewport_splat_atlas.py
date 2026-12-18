@@ -271,6 +271,7 @@ class SplatAtlasMixin:
         streaming = any(not atlas.ready(k) for k in order)
         st_stats["atlas_used"] = atlas.atlas.used()
         st_stats["atlas_capacity"] = atlas.capacity
+        st_stats["atlas_vram_clamped"] = getattr(atlas, "vram_clamped", 0)
         st_stats["atlas_full"] = full
         st_stats["atlas_resident"] = len(payload_of)
         st_stats["atlas_inflight"] = len(started) + min(len(fresh),
@@ -362,15 +363,15 @@ class SplatAtlasMixin:
         live = tuple(ranges)
         span_end = max(s + n for s, n in ranges)
         # P2a: dispatch prep + INIT over the 1024-aligned live-range window
-        # instead of the address space 0..span_end (the radix is m-bounded)
+        # (clamped to capacity — the radix is m-bounded; see atlas_prep_*)
         base = ranges[0][0] & ~1023
-        count = ((span_end + 1023) & ~1023) - base
+        count = min(((span_end + 1023) & ~1023), atlas.capacity) - base
         if getattr(self, "_atlas_draw_obj", None) is None:
             self._atlas_draw_obj = AtlasDraw(self.ctx, self.p_splat,
                                              atlas.capacity,
                                              getattr(self, "p_splat_attr", None))
         if getattr(self, "_splat_gpu_timer", None) is None:
-            self._splat_gpu_timer = GpuTimer(self.ctx)
+            self._splat_gpu_timer = GpuTimer(self.ctx)   # MINDMAP_SPLAT_TIMER=0 -> inert
         draw = self._atlas_draw_obj
         # per-slot cross-fade weights (level-switch fades + spatial blends);
         # a weight change never invalidates the sort — only the live set does
@@ -487,8 +488,8 @@ class SplatAtlasMixin:
                           slim=bool((self._atlas_sorted or {}).get("dense")))
         st["atlas_draw_ms"] = round(_ema(st.get("atlas_draw_ms"),
                                          (_time.perf_counter() - t1) * 1000.0), 2)
-        # honest GPU-side stage times (P2d): query pairs drained one paint
-        # behind the dispatches they bracket (poll never blocks)
+        # honest GPU stage times (P2d): pairs drain one paint behind their
+        # dispatches, never blocking (off with MINDMAP_SPLAT_TIMER=0)
         for k, ms in self._splat_gpu_timer.poll():
             st[k] = round(_ema(st.get(k), ms), 2)
         st["atlas_live"] = len(members)

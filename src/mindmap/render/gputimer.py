@@ -23,6 +23,7 @@ blocks. u32 GL_QUERY_RESULT saturates at ~4.3 s (NVIDIA), far above any frame.
 from __future__ import annotations
 
 import ctypes
+import os
 from collections import deque
 
 GL_TIME_ELAPSED = 0x88BF
@@ -87,7 +88,8 @@ class GpuTimer:
 
     def __init__(self, ctx, depth: int = 4):
         self.ctx = ctx
-        self._f = _load()
+        self._f = None if os.environ.get("MINDMAP_SPLAT_TIMER", "1") == "0" \
+            else _load()
         self._free = deque()
         self._pending = deque()          # (key, id) in command-stream order
         self._open = None

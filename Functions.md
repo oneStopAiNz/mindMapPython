@@ -35,7 +35,15 @@ bands are uploaded to the GPU for Gaussian splats: 3 = full detail (unchanged),
 splat texture and skip the higher bands in the shaders. An invalid value stops
 startup with a clear error. `splat.gpu_cache_gb` (0.5–64, default 4) is the VRAM budget
 for resident Gaussian splat records (LRU eviction past it); the GLB asset cache keeps its
-own fixed 4 GB. `splat.lod_budget` (100000–20000000, default 6000000) is the drawn-splat
+own fixed 4 GB. Every one of these budgets is a *wish*: all eager allocations (the two
+caches at GL init, the global atlas at first paint — §7.1a) are clamped to the video
+memory the driver actually reports free (`render/glinfo.py`, NVX counters; the atlas
+keeps a wider 768 MiB margin than the caches because it is the biggest single block).
+An oversized pair — e.g. budget 16 M + cache 10 GB on a 6 GB card — therefore shrinks
+the resident pool and degrades detail instead of paging the GPU into a driver-reset
+crash mid-navigation (the 2026-12-19 TDR incident; the refused capacity is visible as
+the perf stat `atlas_vram_clamped`, 0 = no clamp). `splat.lod_budget` (100000–20000000,
+default 6000000) is the drawn-splat
 budget for LOD bundles (§7.1a); it is read at startup and takes effect once LOD selection
 lands. `splat.lod_density` (0.05–16, default 1.0) was the target splats per projected screen
 pixel for the old density-based LOD choice; neither the ring ramp nor its replacement
@@ -66,7 +74,10 @@ every pixel again — the default leaves a 1px bottom row free so the driver's
 geometric fullscreen detection never fires), `MINDMAP_FS_MPO=0` (skip the
 per-window `DWMWA_MPO_PREFERENCE=NEVER` attribute — see §2, the Windows
 HDR/colour-flip fix), `MINDMAP_SPLAT_ATLAS=off|check|draw` (overrides the
-`splat.atlas` config for one run; legacy value `1` means `check` — §7.1a).
+`splat.atlas` config for one run; legacy value `1` means `check` — §7.1a),
+`MINDMAP_SPLAT_TIMER=0` (skip the GL_TIME_ELAPSED stage-timer queries — the
+`splat_sort_gpu_ms`/`splat_draw_gpu_ms` stats go stale; bisect switch for
+the P2d timers, §7.1a).
 
 Local-AI environment variables (video distill, §6.14): `MINDMAP_OLLAMA_URL`
 (chat/distill server, default `http://127.0.0.1:11434`), `MINDMAP_OLLAMA_TIMEOUT`
@@ -1344,7 +1355,10 @@ viewport); plan: `.opencode/plan/splatLODimplmentation.md`)
   query pairs (`render/gputimer.py`, non-blocking, collected one paint
   behind) bracketing the sort chain and the draw; the submission-side
   `atlas_sort_ms`/`atlas_draw_ms` EMAs understate the true GPU sort cost
-  several-fold. Measured (heavy bundle,
+  several-fold; `MINDMAP_SPLAT_TIMER=0` disables the queries. The atlas
+  never allocates past the VRAM the driver reports free either: capacity
+  is clamped at creation (`atlas_vram_clamped` = the refused number, 0 =
+  unclamped; §1). Measured (heavy bundle,
   RTX 2060, bench 160f warm50 + converge 240 gate, P2a): conv-static
   **19.3 ms** vs 41.9 per-record, orbit p50 **94.2** / p95 **160.8** vs
   186.8/263.6, DRAINED in 6.4 s, walk spin probes hole-free, per-record
@@ -1552,6 +1566,32 @@ drop-in survives a re-import.
   your work survives only in saved files.
 - The **boot scene** itself (4 topics "Topic 1/2/3" + "SubTopic 1", 2 links,
   3×500 fillers) is deterministic data in `app/bootscene.py`.
+
+### 10.1 `sessions/` — agent reasoning exports (project skill, 2026-12-19)
+
+The `.opencode/skills/session-mindmap` skill lets any OpenCode agent turn its
+inner chain of thought into a scene set under `sessions/<session-title>/`:
+a hand-written `spec.json` (goal / lanes / decisions / findings / risks /
+open questions, `references/thought-spec.md`) is expanded by
+`scripts/build_thoughtmap.py` into the main scene plus **nested sub-scenes**
+(one JSON per `scene:true` node) using the exact `o`-key folder convention —
+`sessions/<slug>/<slug>.json` + `sessions/<slug>/<slug>/<Node>.json` with
+portal `subscene` paths — so Back / Home / Forward scene navigation (§6.11)
+works on generated maps unchanged. Topics are colour-coded by reasoning role,
+lanes fan radially, links are parent→child with auto-centred arrows, and
+`fillers: []` heals into the skyline on load. All bytes go through the real
+codec (`io/scene_json.py:encode_scene`), and `scripts/audit_scenes.py`
+verifies the frozen key order, link integrity and a decode→encode round-trip.
+Re-running the builder regenerates the `<slug>/<slug>/` tree from the spec
+(spec.json and any `viewer.html` survive; app-side hand-edits saved over
+generated scenes are lost — the skill documents this). The skill bundles the
+one-file app: `bin/MindMapApp.exe` (refresh with
+`scripts/sync_exe.ps1`; resolution `MINDMAP_EXE` → `bin/` → repo root →
+`dist/` → `.venv`), so exported maps open with
+`MindMapApp.exe sessions\<slug>\<slug>.json` or the builder's `--open`.
+The `sessions/` folder itself is **git-ignored** output of agent sessions
+(local visual reasoning record), not application state; nothing in the app
+reads it.
 
 ---
 
@@ -1910,6 +1950,7 @@ viewport keys even when the gallery is open beside the 3D view.
 | GLB pipeline | `src/mindmap/app/viewport_assets.py`, `src/mindmap/assets/` |
 | Gaussian splats: decode / sort / GPU draw / scene pass / HTML export | `src/mindmap/assets/splat.py` (streaming decoder, `file_fraction` for the load bar), `src/mindmap/assets/splat_math.py` (quaternion/sigmoid helpers, robust stats `_bbox_and_percentiles`), `src/mindmap/render/splatsort.py` (CPU oracle + `visible_mask`/`CULL_SLOT`/`kept_count`), `src/mindmap/render/splatpack.py` (shared texel packers), `src/mindmap/render/splatsort_gpu.py` (GL 4.3 compute sort + M6 cull + barriers + indirect draw count, F1), `src/mindmap/render/splatsort_passes.py` (deterministic GPU sort passes: group histogram, column scan, in-group bitonic scatter), `src/mindmap/render/splatattr.py` (F3 prep-dispatch attribute chunks + `attr_cpu` oracle), `src/mindmap/render/splatgpu.py` (textures incl. attr, streamed upload, slim/fat indirect draw), `src/mindmap/render/splatshaders.py` (`VERT_SPLAT`/`FRAG_SPLAT`/`VERT_SPLAT_ATTR`), `src/mindmap/app/viewport_splats.py` (pump, cull params, draw pass), `src/mindmap/app/viewport_splat_lod.py` (View ▸ Splat detail F2/F4 + adaptive LOD controller, View ▸ Max Splat LOD cap `set_splat_lod_cap`); viewer twin `src/mindmap/htmlexport/static/mm-splat.js` + the GLSL in `mm-shaders.js`; spike `scripts/diag_splat_standalone.py`, bench `scripts/bench_splat_sort.py`, scene FPS `scripts/bench_splat_fps.py`, e2e smoke `scripts/smoke_export_splat.py`; tests `tests/unit/test_splat_cull.py`, `test_splat_sort_gpu.py`, `test_splat_render.py`, `test_splat_attr.py` (F1/F3 GPU gates), `test_splat_integration.py` (detail modes/menu/adaptive, LOD cap/menu) |
 | Scene codec (`scene.json`) | `src/mindmap/io/scene_json.py` |
+| **Session thinking maps (`sessions/`, §10.1)** | project skill `.opencode/skills/session-mindmap/` — `SKILL.md`, `scripts/build_thoughtmap.py` (spec→scenes via the real codec), `scripts/audit_scenes.py` (contract audit), `scripts/sync_exe.ps1`, `references/`, bundled `bin/MindMapApp.exe` (git-ignored) |
 | Staged loading + progress wheel | `src/mindmap/app/loading.py` |
 | SOG LOD bundles (`lod-meta.json`): tree index, chunk decode, viewport chunk nodes, ramp LOD | `src/mindmap/assets/sog_lod_tree.py`, `src/mindmap/assets/sog_lod.py` (chunk decode + `sample_positions` level-0 placement sample), `src/mindmap/app/viewport_splat_bundle.py`, `src/mindmap/app/viewport_splat_refine.py` (`_bundle_refine` + `block_cull_boxes` padded culling + staleness-gated `_bundle_prune_gpu`), `src/mindmap/app/viewport_splat_upload.py` (`SplatUploadMixin`: `_bundle_warm_drawn` first-exposure warm uploads + `_splat_priority_uploads`) + `src/mindmap/assets/sog_lod_rings.py` (level ramp + blend + the View ▸ Max Splat LOD window, `window_finest`), `src/mindmap/app/viewport_lod_rings.py` (overlay) (Qt-free decoders; draw path in `viewport_splats.py`) |
 | Camera, tweens, gizmo, SAO, text geometry | `src/mindmap/render/` |

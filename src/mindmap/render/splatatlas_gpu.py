@@ -16,6 +16,7 @@ import numpy as np
 import moderngl
 
 from mindmap.assets.splat_atlas import SlotAtlas
+from mindmap.render.glinfo import vram_slots
 from mindmap.render.matrix import mb
 from mindmap.render.splatattr import TEX_ATTR
 from mindmap.render.splatgpu import _depth_mask, _set
@@ -110,9 +111,22 @@ class SplatAtlasGpu:
 
     def __init__(self, ctx: moderngl.Context, capacity: int, sh_degree: int = 3):
         self.ctx = ctx
-        self.capacity = max(1, int(capacity))
         self.sh_degree = int(sh_degree)
         self.stride = sh_stride(self.sh_degree)
+        # VRAM reality check: an oversized splat.lod_budget must not demand
+        # more physical memory than the driver reports free (TDR guard —
+        # render/glinfo.py). The atlas is the biggest eager allocation in
+        # the app, so it keeps an extra-wide 768 MiB margin for the attr
+        # texture growth, per-record uploads and the compositor. A clamped
+        # capacity is business-as-usual for the mirror: the pressure
+        # throttle + age_out simply run tighter.
+        slots = vram_slots(bytes_per_splat(self.sh_degree), floor=1_000_000,
+                           margin_kib=768 * 1024)
+        self.vram_clamped = 0
+        if slots is not None and slots < int(capacity):
+            self.vram_clamped = int(capacity)      # surfaced as a perf stat
+            capacity = slots
+        self.capacity = max(1, int(capacity))
         self.atlas = SlotAtlas(self.capacity)
         self._k = (1, TEX_SHAPE, self.stride)        # texels per splat per stream
         self._bpt = (16, 8, 8)                       # bytes per texel

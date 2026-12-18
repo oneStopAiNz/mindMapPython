@@ -255,6 +255,13 @@ class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
         self._gpu_sorter = None
         self.p_splat_attr = None
         self._splat_init_gl()          # GL 4.3 probe for the compute sorter
+        # TDR guard (render/glinfo): the config caches can sum past physical
+        # VRAM (budget 16 M + caches 10 GB on a 6 GB card paged the whole
+        # scene during navigation and reset the driver, 2026-12-19) — cap
+        # both budgets by what the driver reports free, context-live here.
+        from mindmap.render.glinfo import clamp_cache_bytes
+        clamp_cache_bytes(self._asset_gpu)
+        clamp_cache_bytes(self._splat_gpu)
         # F3: the slim attribute program only where the compute pre-pass can
         # fill its texture; compile failure degrades to the fat program.
         if self._gpu_sorter is not None:
