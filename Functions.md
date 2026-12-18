@@ -1151,7 +1151,12 @@ viewport); plan: `.opencode/plan/splatLODimplmentation.md`)
   so the boundary sweeps past as a gradient between the 7 LODs instead of popping a chunk
   a full level at a time. The partner record is requested on the pool like any other (it is
   the cheaper, coarser one). `q` only re-fits when it moves by more than 0.15, so a still
-  camera keeps its levels. Perf stats: `lod_ramp_q` (the fitted offset), `lod_blending`
+  camera keeps its levels. The whole ramp **freezes while the camera moves**
+  (P1.5b): levels re-select only after a 30° turn, a 25 % distance change, the view
+  settling, or a cap/budget/pose change — mid-drag re-selection was interactive
+  flicker (upstream `lodUpdateAngle` behaviour; blocks entering view meanwhile keep
+  drawing their warmed records, so the freeze costs no holes). Perf stats:
+  `lod_ramp_q` (the fitted offset), `lod_blending`
   (blocks drawing both records right now), `lod_ring_width` (radius of the outermost level
   boundary for a median block), `lod_hist`/`lod_drawn_hist` (level histograms wanted/drawn).
   `splat.lod_density` plays no part (the ramp self-calibrates per block). The projection uses
@@ -1312,9 +1317,11 @@ viewport); plan: `.opencode/plan/splatLODimplmentation.md`)
   change never re-sorts. Uploaded records stranded by a switch — partial
   or complete — free their slots after 12 unplaced paints (`age_out`, the
   atlas LRU teeth; a re-visible block re-places and re-uploads), and a
-  pressure throttle (intake stops above 80 % capacity, resumes below 72 %,
-  secondary records — blend partners, fade-olds, prefetches — refused
-  first, in-flight window 8) keeps the drawn set from being evicted.
+  pressure throttle (intake stops above 92 % capacity, resumes below 80 %,
+  secondary records — blend partners, fade-olds, prefetches, off-screen warm —
+  refused first; upload budget goes to finishing started records first, then a
+  window of 12 fresh ones; ≤48 blend/fade placements per paint) keeps the
+  drawn set from being evicted.
   The atlas draw still runs after the per-record pass, so a bundle is not
   interleaved with other splat assets in the same scene (documented limit).
   Perf stats: `atlas_used`/`atlas_capacity`/`atlas_full` (slots),

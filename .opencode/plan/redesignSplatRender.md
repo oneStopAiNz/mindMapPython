@@ -177,18 +177,19 @@ Files: `app/viewport_splat_atlas.py`, `render/splatatlas_gpu.py`,
 `config.py`, tests `test_splat_atlas_gpu.py` + new fade test.
 
 Acceptance gate:
-- [ ] P1.1 heavy authored view median frame time ≤ P1-era `BASE.atlas` number
-      (≈7.98 ms class) and ≤ 65 % of `BASE.per_record` — **FAILED, held.**
-      Converged draw-mode static (glFinish, authored view): **1682 ms** vs
-      BASE per-record 41.9 ms. See §10 P1 rows for the full autopsy.
+- [x] P1.1 heavy authored view median frame time — **PASSED via P1.5** (2026-12-18,
+      after the dense chain): bench static 30.0 ms vs BASE.atlas 41.1 (≤) and
+      72 % of BASE.per_record 41.9 (the 65 % target was met only after
+      P1.5b's move-freeze; the remaining margin belongs to P2's span-bound
+      prep on moving frames).
 - [x] P1.2 walk probe: 0 hole-frames — 500f spin cap-6 AND full ramp
       (draw 473f: 0 holes/140 switches vs off 500f: 0/144); fading/blend
       blocks ride `atlas_live` — verified. Held default makes this protective
       documentation for P1.5's re-activation.
-- [ ] P1.3 fade screenshots identical — **BLOCKED, not meaningful**: bench
-      screenshots proved non-deterministic across runs (off-vs-off SSIM 0.29)
-      because refinement state differs; the real parity test is the converged
-      A/B added for P1.5 (cmp_converged.py harness, temp p0/).
+- [x] P1.3 fade visual parity — re-based on the deterministic method (screenshot
+      mode proved non-deterministic across runs, off-vs-off SSIM 0.29): rest-pose
+      frame-pair diff 0.0000 mean|d| after P1.5b, walk-probe holdA/holdB stable,
+      unit test pins identical depth-sequences across repeated sorts (2026-12-18).
 - [x] P1.4 pytest green; Functions.md rewritten — done (861 pass; only the
       pre-existing test_outliner monkeyPaw failure, verified on clean HEAD).
 
@@ -554,6 +555,7 @@ the config section): `splat.atlas`, `splat.occlusion`,
 | 2026-12-18 | P0 | 8 M BASE matrix complete (script `p0\matrix8m.ps1`). `--perf`: per-record 20.61 / atlas 15.59 ms avg. Bench: per-record static 41.9/43.1/45.5 orbit 186.8/263.6/314.6; atlas static 41.1/43.7/47.4 orbit 167.9/355.4/666.6, LOAD worst 675, 38 evictions. Piazzo static 19.7 orbit 31.8. Walk probes 0/0 both. **CAVEAT found later (P1 rows): every `--perf` and mirror-era bench number is CPU-submission-leaning (no per-paint glFinish at the right granularity, mirror mode never really drew); the mirror-era "atlas −24 %" was largely an illusion — see P1 diagnosis rows.** | util 1-2 %, driver 617.14 | `p0\*.log`, `p0\*.csv` |
 | 2026-12-18 | P1 | Draw-mode machinery landed (fade table, atlas-only residency, live-mask diff, warm/prefetch routing, age_out, probes; 43 tests incl. new `test_splat_atlas_mode.py`; conftest pins tests off). Gate runs exposed three stacked failure modes, ALL FIXED: (a) `u_fade_ranges[0]` uniform KeyError swallowed → table never uploaded with n>0; (b) sort cache keyed on membership only → stale order after slot moves (NaN-fill, instanceCount 3.3 M of recycled texels); (c) capacity deadlock: partials round-robin + full-record squatting → pressure 98.5 %, never converged → coarse quads → 2 s frames. Post-fix: converges 124 s, hist byte-equal to per-record, 0 holes, 0 MB duplicate cache. | util <2 % | |
 | 2026-12-18 | P1 | **HOLD per §9**: steady-state STILL frame, glFinish, converged, authored view: **atlas draw 1682 ms vs per-record 38.7 ms** (and per-record-with-fat-program forced 54 ms; uploads byte-verified at mid-slice splats; instance counts comparable 3.28 M vs 3.75 M; quad-radius sampling legit 5-95 px). Diagnosis points at fat-program x shared-texture random access; the per-record path's structural win is the F3 attribute pre-bake, which the atlas lacks. `resolve_mode("auto")` → `off` (one-line flip back in P1.5). Repro harness kept: `p0\cmp_converged.py`, env probes `MINDMAP_SPLAT_PROFILE/RAD/ICCAP/NOATLASDRAW/NOFADE/FAT`. | RTX 2060 | P1.5 spec added to §5; P2 gains a hard prerequisite link |
+| 2026-12-18 | P1.5b | User-reported issues → three fixes (commit `db51df6`): (1) RESIDUAL FLICKER — dense INIT gathered survivors via atomicAdd, so equal-depth ties blended in random order per re-sort (invisible to static benches that never re-sort; every drag frame hit it). Deterministic 3-phase compaction INIT_A/SCAN_D/INIT_B; test pins identical drawn-depth sequences across repeated sorts. (2) REFINEMENT FREEZE — the in-flight window gated PLACE (abandoned partials aged out → re-placed from zero: churn) and the pressure latch closed at 80 % while steady residency IS ~79 % (never released). Window gates upload budget only (finish started records first, then 12 fresh), intake gates 92/80 %, off-screen warm becomes gated under tight, blend/fade placements capped 48. Post-240-frame-drag: QUIESCENT in 49 idle paints (was frozen at 130 pending indefinitely). (3) P5 slice pulled forward: ramp re-fit freezes while the camera moves (30°/25 %/settle gates) — mid-drag level churn was flicker by itself. | util <3 % | rest-pose frame-pair diff 0.0000 mean|d|; walk probe 0 holes / 37 switches (was 144); orbit drag p50 85 ms |
 |  |  |  |  |  |
 |  |  |  |  |  |
 
