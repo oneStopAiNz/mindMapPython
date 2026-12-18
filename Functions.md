@@ -1339,8 +1339,16 @@ viewport); plan: `.opencode/plan/splatLODimplmentation.md`)
   rule of the per-record F3 path); at rest it is fully cached, and a weight
   change never re-sorts. Uploaded records stranded by a switch — partial
   or complete — free their slots after 12 unplaced paints (`age_out`, the
-  atlas LRU teeth; a re-visible block re-places and re-uploads), and a
-  pressure throttle (intake stops above 92 % capacity, resumes below 80 %,
+  atlas LRU teeth; a re-visible block re-places and re-uploads). The
+  attribute texture doubles when survivors approach its cap; since the
+  2026-12-19 crash fix a doubling allocates the new (zero-filled, so a
+  never-baked row is invisible) texture before releasing the old, and the
+  frame that grows re-bakes in the same paint — a stale order buffer can
+  no longer render uninitialized memory into screen-filling quads (that
+  was the GPU-hang/TDR crash class); the slim vertex program additionally
+  rejects non-finite or > 4096 px unpacked quads outright, and a failed
+  growth falls back to the fat program (`atlas_attr_err` reports it).
+  A pressure throttle (intake stops above 92 % capacity, resumes below 80 %,
   secondary records — blend partners, fade-olds, prefetches, off-screen warm —
   refused first; upload budget goes to finishing started records first, then a
   window of 12 fresh ones; ≤48 blend/fade placements per paint) keeps the

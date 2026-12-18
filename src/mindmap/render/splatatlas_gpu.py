@@ -183,30 +183,52 @@ class SplatAtlasGpu:
         """P1.5 DENSE attribute texture (2 packed RGBA32F texels per SURVIVOR row —
         the P2c packed 32 B F3 layout, indexed by the rank the prep claims,
         not by slot): allocated/grown on demand; None once allocation failed
-        hard (the draw then keeps the fat vertex program). Growing
-        re-allocates (rows only ever increase); the caller forces a re-sort
-        after growth, which re-bakes every row anyway."""
+        hard (the draw then keeps the fat vertex program).
+
+        TDR guard (2026-12-19): ctx.texture() memory is UNINITIALIZED, and a
+        stale order buffer reading garbage rows decodes to absurd quad sizes
+        -> fill-rate GPU hang -> driver reset (the crash class of that
+        incident). Two rules here: allocate BEFORE releasing (a failed
+        growth keeps the old texture usable), and zero-fill new textures (a
+        zero row decodes to e1=e2=0/alpha=0 — an invisible degenerate quad,
+        never garbage). The caller re-sorts on the same paint after growth,
+        so every drawn row is freshly baked regardless."""
         rows = max(1, int(rows))
         if self._attr_off and self.tex_attr is None:
             return None
         if self.tex_attr is not None and self.attr_rows >= rows:
             return self.tex_attr
         try:
-            if self.tex_attr is not None:
-                self.tex_attr.release()
-                self.gpu_bytes -= self.w_attr * self.rows_attr * 16
             w = ATTR_W
             h = -(-(rows * TEX_ATTR) // w)
             tex = self.ctx.texture((w, h), 4, dtype="f4")
+            # moderngl does NOT raise when glTexImage2D fails (it leaves a
+            # GL error and an invalid texture object) — check explicitly, or
+            # a silently broken attr texture is used by the next draws.
+            err = getattr(self.ctx, "error", "GL_NO_ERROR")
+            if err != "GL_NO_ERROR":
+                raise RuntimeError(f"attr texture alloc rejected: {err}")
             tex.filter = (moderngl.NEAREST, moderngl.NEAREST)
             tex.repeat_x = tex.repeat_y = False
+            try:                    # GL-side zero-fill (FakeCtx has no fbo)
+                self.ctx.framebuffer(color_attachments=[tex]).clear()
+            except Exception:                       # noqa: BLE001 — doubles
+                pass
+            old, old_w, old_h = self.tex_attr, self.w_attr, self.rows_attr
             self.tex_attr = tex
             self.w_attr, self.rows_attr, self.attr_rows = w, h, rows
             self.gpu_bytes += w * h * 16
+            if old is not None:
+                old.release()
+                self.gpu_bytes -= old_w * old_h * 16
             self.attr_err = ""
         except Exception as ex:               # noqa: BLE001 — VRAM fit
-            self.tex_attr = None
-            self._attr_off = True
+            try:
+                tex.release()                 # the rejected object, if made
+            except Exception:                 # noqa: BLE001
+                pass
+            if self.tex_attr is None:         # first alloc failed: go fat
+                self._attr_off = True
             self.attr_err = f"{type(ex).__name__}: {ex}"
         return self.tex_attr
 

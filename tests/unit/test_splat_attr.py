@@ -235,6 +235,72 @@ void main() { fragC = vec4(1.0, 1.0, 1.0, 1.0); }""")
         "(packed z_ndc must stay f32 — see splatattr PREP_ATTR_BODY)")
 
 
+def test_garbage_attr_rows_never_rasterize(sorted_attr):
+    """TDR safety net (2026-12-19): an attr row holding garbage bits — what
+    uninitialized or stale texture memory yields, e.g. half-pair (inf,inf)
+    for the quad radii — must draw NOTHING, not a screen-filling quad.
+    A single such quad cascading across survivors is the fill-rate hang
+    that produced the driver resets; this test pins the vertex reject."""
+    import moderngl
+    from mindmap.render.splatsort import draw_command
+    ctx, rec, gs, params, attrs, order, pl = sorted_attr
+    data = np.frombuffer(rec.tex_attr.read(), "f4").reshape(-1, 4).copy()
+    inf = np.inf
+    for i in range(64):                       # t1 words: (a,b,c,alpha) halves
+        data[i * 2 + 1] = [inf, inf, inf, 0.0]  # -> inf radii / garbage unpack
+    rec.tex_attr.write(np.ascontiguousarray(data).tobytes())
+    rec.buf_order.write(np.arange(64, dtype="u4").tobytes())
+    rec.buf_cmd.write(draw_command(64))
+    rec._attr_valid = True
+    col = ctx.texture((640, 480), 4)
+    dep = ctx.depth_texture((640, 480))
+    fbo = ctx.framebuffer(color_attachments=[col], depth_attachment=dep)
+    fbo.use()
+    ctx.clear(0.0, 0.0, 0.0, 0.0)
+    ctx.enable(moderngl.DEPTH_TEST)
+    rec.draw(VIEW, MVP, MODEL, (640, 480), (300.0, 300.0), EYE,
+             max_radius=MAXR, attr=True)
+    arr = np.frombuffer(col.read(), np.uint8).reshape(480, 640, 4)
+    fbo.release()
+    col.release()
+    dep.release()
+    assert ctx.error == "GL_NO_ERROR"
+    assert int(arr.max()) == 0, (
+        f"garbage attr rows rasterized (max byte {arr.max()}) — the vertex-"
+        " shader non-finite/huge-extent guard must reject them")
+
+
+def test_ensure_attr_zero_fills_and_survives_failed_growth():
+    """ensure_attr (2026-12-19 TDR guard): (a) a fresh/grown attr texture is
+    zero-filled, so a stale row index reads (0,0,0,0) -> invisible degenerate
+    quad, never uninitialized garbage; (b) a growth whose allocation FAILS
+    keeps the previous texture usable (allocate-before-release)."""
+    moderngl = pytest.importorskip("moderngl")
+    try:
+        ctx = moderngl.create_standalone_context(require=430)
+    except Exception:
+        pytest.skip("no GL 4.3 compute context available")
+    from mindmap.render.splatatlas_gpu import SplatAtlasGpu
+    atlas = SplatAtlasGpu(ctx, capacity=4096, sh_degree=1)
+    tex = atlas.ensure_attr(600)
+    assert tex is not None and atlas.attr_rows == 600
+    raw = np.frombuffer(ctx.framebuffer(
+        color_attachments=[atlas.tex_attr]).read(components=4, dtype="f4"),
+        "f4")
+    assert not raw.any(), "fresh attr texture not zero-filled"
+    old = atlas.tex_attr
+    big = atlas.ensure_attr(1_500_000_000)   # 48 GB: allocation must fail
+    assert big is old, "failed growth must keep the previous texture"
+    assert atlas.attr_rows == 600 and atlas.attr_err
+    grew = atlas.ensure_attr(100_000)
+    assert grew is not None and grew is not old and atlas.attr_rows == 100_000
+    raw2 = np.frombuffer(ctx.framebuffer(
+        color_attachments=[grew]).read(components=4, dtype="f4"), "f4")
+    assert not raw2.any(), "grown attr texture not zero-filled"
+    atlas.release()
+    ctx.release()
+
+
 def test_indirect_count_is_the_sort_survivor_count(sorted_attr):
     """Step 1 contract: the scan pass writes the survivor count into the draw
     command's instanceCount (GPU-side, no readback), and a static camera

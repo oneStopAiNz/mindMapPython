@@ -293,6 +293,14 @@ void main() {
     vec4 ab = vec4(ph(a1.x), ph(a1.y));               // a, b, c, alpha
     vec2 ef = ph(a1.z);                              // e1, e2
     vec2 tf = ph(a1.w);                              // theta, fogd
+    // TDR safety net (2026-12-19): a stale/garbage attr row must never
+    // rasterize. Non-finite coords or > 4096 px extents are rejected like
+    // a culled slot -- an uninitialized texel cannot hang the fill rate.
+    if (!(a0.x == a0.x) || !(a0.y == a0.y) || !(a0.z == a0.z)
+            || !(ef.x >= 0.0) || !(ef.y >= 0.0)
+            || ef.x > 4096.0 || ef.y > 4096.0) {
+        gl_Position = vec4(2.0, 2.0, 0.0, 1.0); return;
+    }
     float cs = cos(tf.x), sn = sin(tf.x);
     // e1*u1 = e1*(cs,sn); e2*u2 = e2*(-sn,cs) — u2 = perp(u1) exactly
     vec2 off = in_corner.x * ef.x * vec2(cs, sn)

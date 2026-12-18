@@ -402,6 +402,25 @@ class SplatAtlasMixin:
         if cache is None or cache["mk"] != key or cache["live"] != live:
             self.asset_stats["atlas_live_bytes"] = draw.set_live(ranges)
         st = self.asset_stats
+        # attribute-row capacity tracking. 2026-12-19: MOVED before the sort —
+        # growing after the draw decision let THIS paint render a stale order
+        # buffer over the fresh (uninitialized) texture: giant garbage quads,
+        # GPU fill stall -> TDR. Growth re-bakes same-paint (stale=True).
+        tick = int(getattr(self, "_atlas_grow_tick", 0)) + 1
+        self._atlas_grow_tick = tick
+        if attr is not None and tick % (300 if atlas.attr_err else 30) == 0:
+            try:
+                m = int(np.frombuffer(draw.buf_cmd.read(size=4, offset=4),
+                                      "u4")[0])
+                st["atlas_m"] = m
+                if m >= atlas.attr_rows - (atlas.attr_rows >> 3):
+                    new = min(max(atlas.attr_rows * 2, m + 65536),
+                              ATLAS_ATTR_MAX_ROWS)
+                    if new > atlas.attr_rows and atlas.ensure_attr(new):
+                        attr, stale = atlas.tex_attr, True  # re-bake, rebound
+                        self._atlas_sorted = None
+            except Exception:           # noqa: BLE001 — probe only
+                pass
         t0 = _time.perf_counter()
         if stale:
             rec = SimpleNamespace(tex_shape=atlas.tex[1], w_shape=atlas.w[1],
@@ -439,25 +458,7 @@ class SplatAtlasMixin:
             st["atlas_prep_n"] = count
             st["atlas_baked"] = int(attr is not None)
             st["atlas_rows"] = atlas.attr_rows
-        if getattr(atlas, "attr_err", ""):
-            st["atlas_attr_err"] = atlas.attr_err
-        # attribute-row capacity tracking: an occasional 4-byte readback
-        # (30-paint cadence — a stall of microseconds, not milliseconds)
-        # doubles the texture before survivors start being dropped.
-        tick = int(getattr(self, "_atlas_grow_tick", 0)) + 1
-        self._atlas_grow_tick = tick
-        if attr is not None and tick % 30 == 0:
-            try:
-                m = int(np.frombuffer(draw.buf_cmd.read(size=4, offset=4),
-                                      "u4")[0])
-                st["atlas_m"] = m
-                if m >= atlas.attr_rows - (atlas.attr_rows >> 3):
-                    new = min(max(atlas.attr_rows * 2, m + 65536),
-                              ATLAS_ATTR_MAX_ROWS)
-                    if new > atlas.attr_rows and atlas.ensure_attr(new):
-                        self._atlas_sorted = None   # force the re-bake
-            except Exception:           # noqa: BLE001 — probe only
-                pass
+        if getattr(atlas, "attr_err", ""): st["atlas_attr_err"] = atlas.attr_err
         st["atlas_sort_ms"] = round(_ema(st.get("atlas_sort_ms"),
                                          (_time.perf_counter() - t0) * 1000.0), 2)
         if os.environ.get("MINDMAP_SPLAT_PROFILE") == "1" and stale:
@@ -488,8 +489,7 @@ class SplatAtlasMixin:
                           slim=bool((self._atlas_sorted or {}).get("dense")))
         st["atlas_draw_ms"] = round(_ema(st.get("atlas_draw_ms"),
                                          (_time.perf_counter() - t1) * 1000.0), 2)
-        # honest GPU stage times (P2d): pairs drain one paint behind their
-        # dispatches, never blocking (off with MINDMAP_SPLAT_TIMER=0)
+        # honest GPU stage times (P2d; opt-in MINDMAP_SPLAT_TIMER=1)
         for k, ms in self._splat_gpu_timer.poll():
             st[k] = round(_ema(st.get(k), ms), 2)
         st["atlas_live"] = len(members)
