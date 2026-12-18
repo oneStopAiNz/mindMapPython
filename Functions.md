@@ -1217,7 +1217,7 @@ viewport); plan: `.opencode/plan/splatLODimplmentation.md`)
   mode (§7.1a) fading and blending blocks ride the same single atlas draw at
   their per-slot weight — the old per-block fallback for `_fading` nodes is gone.
   Perf stat `lod_fading` = blocks mid-fade.
-- **Refinement without stalls**: a block switches to its wanted level only once
+- **Refinement without stalls**: every paint that leaves decode, upload, promotion or fade work outstanding schedules the next one (the keep-alive at the end of `_bundle_refine`) — without it a ready record could sit awaiting a promotion that no frame would ever come to make, freezing the scene mid-refinement (the 2026-12-18 “a handful upgrade, then nothing loads or unloads” report; verified self-driven: drains in <8 s of last input). A block switches to its wanted level only once
   that GPU record is uploaded; until then the level already on screen stays. Wanted
   records are decoded on a 4-thread pool in VIEW-PRIORITY order (per paint at most 6
   in flight, 4 new): the block that fills the centre of the frame is requested first,
