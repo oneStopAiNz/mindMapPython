@@ -149,6 +149,8 @@ def install_menus(window) -> dict:
         lambda: window.act_rearrange(True), shortcut="Ctrl+R")
     add(m, "Re-Arrange Map\t scene order",
         lambda: window.act_rearrange(False), shortcut="Ctrl+Shift+R")
+    # spring-layout knob popup for the two items above (app/relayout_tuning.py)
+    add(m, "Re-Arrange Map &Tuning…", window.act_relayout_tuning)
     # live frustum near/far sliders for the render camera (app/clipping.py)
     add(m, "Camera &Clipping Planes…", window.act_clipping)
     m.addSeparator()

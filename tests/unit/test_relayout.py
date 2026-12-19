@@ -6,11 +6,13 @@ Covers the contract in render/relayout.py:
   * siblings and the PageDown tour (link order) follow video timestamps,
   * unstamped scenes keep their creation order,
   * hostile structures (forests, cycles, coincident nodes) survive,
+  * non-tree links (chords) cluster their endpoints in the spring seed,
   * inputs are never mutated and Y is preserved,
 and the viewport action: one undo step restoring positions + link order.
 """
 
 import copy
+import math
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -150,6 +152,26 @@ def test_scene_order_mode_dense_still_no_overlap():
     audit(res, st["topics"], st["assets"])
 
 
+def test_cross_links_cluster_topics():
+    # networkx spring seed reads EVERY link, not just the spanning tree: a
+    # chord between two sibling branches must pull its endpoints closer than
+    # an equal-rung pair with no chord.
+    topics = [topic("root", 0, 70, 0, "Root")]
+    for name, x in (("a1", -300), ("a2", -100), ("b1", 100), ("b2", 300)):
+        topics.append(topic(name, x, 60, 0, name))
+    links = [{"a": "root", "b": n} for n in ("a1", "a2", "b1", "b2")]
+    links.append({"a": "a2", "b": "b1", "kind": "chord"})   # non-tree edge
+    res = relayout.plan(topics, links)
+    audit(res, topics)
+
+    def dist(p, q):
+        return math.hypot(res["pos"][p][0] - res["pos"][q][0],
+                          res["pos"][p][2] - res["pos"][q][2])
+
+    assert dist("a2", "b1") < dist("a1", "b2")          # chorded pair is nearer
+    assert res["roots"] == ["root"]                      # chord never re-parents
+
+
 def test_forest_cycle_and_coincident_inputs_survive():
     topics = [topic("r1"), topic("r2", 5, 0, 5),          # two roots
               topic("c1", 0, 0, 0), topic("c2", 0, 0, 0),  # cycle c1<->c2
@@ -235,6 +257,19 @@ def test_rearrange_empty_scene_noop(vp):
     assert not vp.can_undo()          # fingerprint unchanged -> no history entry
 
 
+def test_rearrange_recentres_arrow_anchors(vp):
+    # saved scenes materialise a concrete helperPosition per link, so stale
+    # pinned anchors used to strand arrows after a re-placement (2026-12-20)
+    _load_video_scene(vp)
+    vp.links[0]["helper"] = [1234.0, 56.0, -789.0]
+    vp.rearrange_map()
+    assert all(l.get("helper") is None for l in vp.links)
+    assert vp.undo()
+    assert vp.links[0]["helper"] == [1234.0, 56.0, -789.0]   # one step back
+    assert vp.redo()
+    assert all(l.get("helper") is None for l in vp.links)
+
+
 def test_rearrange_scene_order_keeps_tour(vp):
     st = _load_video_scene(vp)
     links_before = [(l["a"], l["b"]) for l in vp.links]
@@ -250,6 +285,24 @@ def test_rearrange_scene_order_keeps_tour(vp):
     assert vp.undo()                  # one step back to the original map too
 
 
+def test_act_rearrange_does_not_move_camera(qapp):
+    from mindmap.app.window import MainWindow
+    from mindmap.entities import TopicEntity
+    st = video_state(sections=2, subs=2, points=2)
+    win = MainWindow(boot_scene=False)
+    try:
+        win.viewport.topics = [TopicEntity(t) for t in st["topics"]]
+        win.viewport.links = [{"a": l["a"], "b": l["b"], "helper": l.get("helper")}
+                              for l in st["links"]]
+        win.viewport.asset_nodes = st["assets"]
+        calls = []
+        win.viewport.cam_to_home = lambda: calls.append(1)
+        win.act_rearrange(True)
+        assert calls == []          # the view stays where the user left it
+    finally:
+        win.close()
+
+
 def test_edit_menu_has_rearrange_with_ctrl_r(qapp):
     from mindmap.app.window import MainWindow
     win = MainWindow(boot_scene=False)
@@ -259,9 +312,11 @@ def test_edit_menu_has_rearrange_with_ctrl_r(qapp):
             if ma.menu() and ma.menu().title() == "&Edit":
                 acts = ma.menu().actions()
         hits = [a for a in acts if "Re-Arrange" in a.text()]
+        assert len(hits) == 3                     # two runs + the tuning popup
         assert (hits[0].shortcut().toString(), hits[1].shortcut().toString()) \
             == ("Ctrl+R", "Ctrl+Shift+R")
         assert "video time" in hits[0].text() and "scene order" in hits[1].text()
+        assert "Tuning" in hits[2].text() and hits[2].shortcut().isEmpty()
         assert all(a.isEnabled() for a in hits)
     finally:
         win.close()

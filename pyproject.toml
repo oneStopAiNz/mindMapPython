@@ -11,6 +11,7 @@ dependencies = [
     "PySide6>=6.6",
     "moderngl>=5.10",
     "numpy>=1.26",
+    "networkx>=3.2",
     "trimesh>=4.0",
     "pygltflib>=1.16",
     "mapbox-earcut>=1.0",

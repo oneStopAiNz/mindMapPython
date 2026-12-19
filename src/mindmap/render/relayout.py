@@ -1,19 +1,27 @@
-"""Re-Arrange Map — timestamp-ordered, non-overlapping layout (2026-12-14).
+"""Re-Arrange Map — networkx-sprung, timestamp-ordered, non-overlapping
+layout (2026-12-14; networkx rewrite 2026-12-19).
 
 Pure, Qt-free and deterministic seed + relax algorithm behind Edit ▸
 *Re-Arrange Map* (``app/viewport_relayout.py``). Video-distill maps fan out on
 fixed rings (ai/tree2scene.py) whose spacing ignores box AND label extents, so
 dense maps render as an overlapping blob. This module re-places every topic:
 
-  * siblings (and the child-tour order through ``links``) are sorted by the
-    topic's effective video time — own ``time`` when present, else the earliest
-    time in its subtree, else None (stamped nodes sort first, stable) — so
-    walking around a parent follows the order the topics were introduced.
-    ``use_time=False`` skips the sorting entirely: the scene keeps its own
-    sibling/tour order and only the de-overlap below runs;
-  * a radial wedge seed allocates each subtree an angular slice proportional
-    to its leaf count and a ring radius that fits the children's bounding
-    boxes along the arc;
+  * the scene's ``links`` are handed straight to networkx: a ``DiGraph``
+    spanning forest gives roots / children / visit ranks and the subtree-min
+    timestamp roll-up runs over networkx post-order. Siblings (and the
+    child-tour order through ``links``) are sorted by the topic's effective
+    video time — own ``time`` when present, else the earliest time in its
+    subtree, else None (stamped nodes sort first, stable) — so walking around
+    a parent follows the order the topics were introduced. ``use_time=False``
+    skips the sorting entirely: the scene keeps its own sibling/tour order and
+    only the de-overlap below runs;
+  * the seed is ``networkx.spring_layout`` (Fruchterman–Reingold) per
+    connected component of the FULL link graph — every existing link, not just
+    the spanning tree, so relation connectors and user chords pull related
+    topics together (the old radial wedges could only see the tree). Runs are
+    deterministic: the components start from a fixed spiral in visit order,
+    scale to their footprint size, and the main root keeps its spot. All five
+    layout knobs are UI-tunable through ``spring_settings()``;
   * an iterative AABB push-apart (earlier topics have priority to stay put)
     plus a converging uniform scale-out guarantee **no two bounding boxes ever
     overlap** — the footprint covers the box AND the estimated 3D label width;
@@ -31,17 +39,21 @@ from __future__ import annotations
 import colorsys
 import math
 
+import networkx as nx
+
+from mindmap.render.spring_tuning import (DEFAULT_GAP, DEFAULT_SPRING,
+                                          SPRING_BOUNDS, spring_settings)
+
 # --- tuning ------------------------------------------------------------------
-DEFAULT_GAP = 46.0     # extra world units kept between footprints
+# the five UI-tunable spring/gap knobs + spring_settings() live in
+# render/spring_tuning.py (re-imported above); these are fixed internals:
 LABEL_CAP = 900.0      # widest footprint a wall-of-text note may claim
 CHAR_EM = 0.62         # helvetiker_bold-ish average advance per char (em)
 TEXT_UNIT = 10.0       # font SIZE 100 x TOPIC.text_scale 0.1
-MIN_RING = 150.0       # never nest children closer than this
-SEED_RING_CAP = 2200.0  # seed generosity ceiling — compaction owns the fit
 RELAX_PASSES = 90
 COMPACT_ROUNDS = 14    # shrink/re-relax rounds (see _compact)
 COMPACT_FACTOR = 0.93
-COMPACT_PASSES = 16
+COMPACT_PASSES = 16    # per-round push-apart passes
 SCALE_OUT_STEP = 1.18
 SCALE_OUT_MAX = 40
 
@@ -99,60 +111,77 @@ def footprint(topic, width_fn, pad=0.0) -> tuple:
     return rx + pad, rz + pad
 
 
-# --- tree + timestamps ---------------------------------------------------------
+# --- graph + timestamps ------------------------------------------------------
 
 def build_tree(topics, links):
-    """(by_uid, children, roots) with FIRST-PARENT link acceptance, so
-    cyclic / cross links (relation connectors' second edge, user chords) can
-    never strand a node or loop the traversal."""
+    """(by_uid, children, roots) as a networkx ``DiGraph`` spanning forest,
+    with FIRST-PARENT link acceptance (a child keeps the first link that
+    adopts it), so cyclic / cross links (relation connectors' second edge,
+    user chords) can never strand a node or loop the traversal. Every edge —
+    tree or not — survives separately in link_graph()."""
     by = {t["uid"]: t for t in topics or [] if isinstance(t, dict) and t.get("uid")}
-    children = {u: [] for u in by}
-    parent = {}
+    tree = nx.DiGraph()
+    tree.add_nodes_from(by)                  # topic order, preserved by networkx
+    parent = set()
     for l in links or []:
         a, b = l.get("a"), l.get("b")
         if a in by and b in by and a != b and b not in parent:
-            parent[b] = a
-            children[a].append(b)
-    roots = [u for u in by if u not in parent]
+            parent.add(b)
+            tree.add_edge(a, b)
+    roots = [u for u in by if tree.in_degree(u) == 0]
     if not roots and by:                     # every node linked into a cycle
         roots = [next(iter(by))]
+    children = {u: list(tree.successors(u)) for u in by}
     return by, children, roots
 
 
-def _walk(children, roots, by):
-    """Iterative post-order over the (cycle-broken) forest: every reachable
-    uid is yielded once, children strictly before their parent; disconnected
-    leftovers follow in topic order."""
-    visited, stack = set(), []
-    for r in reversed(roots):
-        if r not in visited:
-            stack.append((r, False))
-    while stack:
-        n, done = stack.pop()
-        if done:
-            yield n
-            continue
-        if n in visited:
-            continue
-        visited.add(n)
-        stack.append((n, True))
-        for c in children[n]:
-            if c not in visited:
-                stack.append((c, False))
-    for u in by:                             # disconnected leftovers
-        if u not in visited:
-            visited.add(u)
+def link_graph(by, links):
+    """Undirected networkx view of EVERY link between known topics — the
+    layout graph. Non-tree edges (relation connectors, user chords) count
+    here even though build_tree() only adopted one parent per child, so the
+    spring seed clusters cross-linked topics."""
+    graph = nx.Graph()
+    graph.add_nodes_from(by)
+    for l in links or []:
+        a, b = l.get("a"), l.get("b")
+        if a in by and b in by and a != b:
+            graph.add_edge(a, b)
+    return graph
+
+
+def _forest(children):
+    """The children map as a networkx DiGraph: node insertion keeps topic
+    order, edges each parent's (possibly time-sorted) child order, so networkx
+    DFS reproduces the narration sequence without a hand-rolled walk."""
+    forest = nx.DiGraph()
+    forest.add_nodes_from(children)
+    for u, kids in children.items():
+        forest.add_edges_from((u, c) for c in kids)
+    return forest
+
+
+def _postorder(forest, roots):
+    """Children strictly before their parent, tree by tree (roots in order);
+    unreachable leftovers follow in topic order. Feeds the subtree-min pass."""
+    seen = set()
+    for r in roots:
+        for u in nx.dfs_postorder_nodes(forest, r):
+            if u not in seen:
+                seen.add(u)
+                yield u
+    for u in forest:
+        if u not in seen:
+            seen.add(u)
             yield u
 
 
 def effective_times(by, children, roots):
     """uid -> seconds: min(own time, subtree times); None when the whole
     subtree is unstamped — the ordering key that reproduces the video flow."""
-    eff, own = {}, {}
-    for u in by:
-        own[u] = _num(by[u].get("time"))
-    for u in _walk(children, roots, by):
-        vals = [v for v in (eff.get(c) for c in children[u]) if v is not None]
+    own = {u: _num(by[u].get("time")) for u in by}
+    eff = {}
+    for u in _postorder(_forest(children), roots):
+        vals = [eff[c] for c in children[u] if eff.get(c) is not None]
         if own[u] is not None:
             vals.append(own[u])
         eff[u] = min(vals) if vals else None
@@ -172,56 +201,83 @@ def order_children(children, eff):
 
 # --- seed placement -------------------------------------------------------------
 
-def seed_layout(by, children, roots, fp, gap):
-    """Radial wedges around the main root; a child ring's radius must fit the
-    children's bounding boxes along their arc. Returns (uid -> (x, z),
-    uid -> visit rank, visit order). The order is a timestamp-pre-order DFS,
-    so a lower rank means "introduced earlier — keep it where it is"."""
-    leaves = {}
-    for u in _walk(children, roots, by):
-        leaves[u] = max(sum(leaves.get(c, 1) for c in children[u]), 1)
-
-    pos, order = {}, []
-    rx0, _, rz0 = _xyz(by[roots[0]].get("pos"))
-    stack = [(roots[0], rx0, rz0, 0.0, 2.0 * math.pi)]
-    while stack:
-        u, px, pz, a0, a1 = stack.pop()
-        pos[u] = (px, pz)
-        order.append(u)
-        kids = [c for c in children[u] if c not in pos]
-        if not kids:
-            continue
-        tot = sum(max(leaves.get(c, 1), 1) for c in kids)
-        wedges, acc = [], 0.0
-        for c in kids:
-            w = max(leaves.get(c, 1), 1)
-            wedges.append((a0 + (a1 - a0) * acc / tot,
-                           a0 + (a1 - a0) * (acc + w) / tot))
-            acc += w
-        mids = [(w0 + w1) / 2.0 - math.pi / 2.0 for w0, w1 in wedges]
-        r = MIN_RING
-        for i in range(len(kids) - 1):        # arc must fit adjacent boxes
-            arc = max(mids[i + 1] - mids[i], 0.08)
-            r = max(r, (fp[kids[i]][0] + fp[kids[i + 1]][0] + gap) / arc)
-        for c in kids:                        # radial clearance from the parent
-            r = max(r, fp[u][0] + fp[c][0] + gap * 0.5)
-        r = min(r, SEED_RING_CAP)             # relax/compact handle the rest
-        # push reversed: the LIFO pop then visits earliest-first, keeping
-        # `order` (and every rank derived from it) in narration sequence.
-        for c, (w0, w1), th in reversed(list(zip(kids, wedges, mids))):
-            stack.append((c, px + r * math.cos(th), pz + r * math.sin(th),
-                          w0 - math.pi / 2.0, w1 - math.pi / 2.0))
-    for u in by:                              # cycle leftovers circle outside
-        if u in pos:
-            continue
-        reach = max((math.hypot(x - rx0, z - rz0) for x, z in pos.values()),
-                    default=400.0) + 200.0
-        th = len(pos) * 2.0 * math.pi / max(len(by), 1)
-        pos[u] = (rx0 + (reach + 400.0) * math.cos(th),
-                  rz0 + (reach + 400.0) * math.sin(th))
-        order.append(u)
+def spring_seed(by, graph, children, roots, fp, gap, sp=None):
+    """networkx spring seed. Every connected component of the FULL link graph
+    gets a ``nx.spring_layout`` (Fruchterman-Reingold) started from a fixed
+    spiral in visit order — deterministic, and narration-adjacent topics start
+    side by side. The component scales so its average edge spans one footprint
+    plus the gap; extra components fan around the main root's spot. ``sp`` is
+    the clamped tuning dict (seed / iters / edge_pad / compass_pad; see
+    spring_settings) — defaults keep the historical layout. Returns
+    (uid -> (x, z), uid -> visit rank, visit order). The order is a
+    timestamp-pre-order DFS, so a lower rank means "introduced earlier — keep
+    it where it is"."""
+    sp = spring_settings(sp)
+    forest = _forest(children)
+    order, seen = [], set()
+    for r in roots:
+        for u in nx.dfs_preorder_nodes(forest, r):
+            if u not in seen:
+                seen.add(u)
+                order.append(u)
+    for u in by:                       # defensive: unreachable leftovers
+        if u not in seen:
+            seen.add(u)
+            order.append(u)
     rank = {u: i for i, u in enumerate(order)}
-    return pos, rank, order
+
+    rx0, _, rz0 = _xyz(by[roots[0]].get("pos"))
+    tid = {u: i for i, u in enumerate(by)}             # topic-order tie-breaks
+    comps = sorted((sorted(c, key=lambda u: tid[u])
+                    for c in nx.connected_components(graph)),
+                   key=lambda c: tid[c[0]])
+    main = next(i for i, c in enumerate(comps) if roots[0] in c)
+    comps[0], comps[main] = comps[main], comps[0]
+
+    xy, reach0 = {}, 0.0
+    for ci, c in enumerate(comps):
+        sub = graph.subgraph(c)
+        n = len(c)
+        if n == 1:
+            base = {c[0]: (0.0, 0.0)}
+        else:
+            # spring_layout ignores its RNG once a pos-guess is given, so the
+            # seed knob perturbs the spiral itself: entry topic + start angle
+            # (seed 1 = the original deterministic arrangement).
+            seq = sorted(c, key=lambda v: rank[v])
+            start = ((sp["seed"] - 1) * 7919) % n
+            seq = seq[start:] + seq[:start]
+            th0 = -math.pi / 2.0 + 2.0 * math.pi * ((sp["seed"] - 1) % 97) / 97.0
+            spiral = {}
+            for i, u in enumerate(seq):
+                th = th0 + 2.0 * math.pi * i / n
+                rr = 0.10 + 0.90 * i / (n - 1)
+                spiral[u] = (rr * math.cos(th), rr * math.sin(th))
+            base = nx.spring_layout(sub, pos=spiral, dim=2,
+                                    iterations=sp["iters"])
+        mean_r = sum(max(fp[u]) for u in c) / n
+        edges = list(sub.edges())
+        avg = (sum(math.hypot(base[a][0] - base[b][0],
+                              base[a][1] - base[b][1])
+                   for a, b in edges) / len(edges)) if edges else 0.0
+        target = 2.0 * mean_r + sp["edge_pad"] * gap
+        k = target / avg if avg > 1e-6 else target
+        reach = max(math.hypot(px, pz) for px, pz in base.values()) * k + mean_r
+        if ci == 0:
+            # the main root keeps its own spot; everything else fans around it
+            ox, oz = rx0 - base[roots[0]][0] * k, rz0 - base[roots[0]][1] * k
+            reach0 = reach
+        else:
+            ccx = sum(px for px, _ in base.values()) * k / n
+            ccz = sum(pz for _, pz in base.values()) * k / n
+            th = -math.pi / 2.0 + (ci - 1) * 2.0 * math.pi / max(len(comps) - 1, 3)
+            rad = reach0 + reach + sp["compass_pad"] + 2.0 * gap * ci
+            ox = rx0 + rad * math.cos(th) - ccx
+            oz = rz0 + rad * math.sin(th) - ccz
+        for u in c:
+            px, pz = base[u]
+            xy[u] = (ox + px * k, oz + pz * k)
+    return xy, rank, order
 
 
 # --- collision resolution ---------------------------------------------------------
@@ -342,13 +398,17 @@ def _asset_extent(node):
 # --- public api ---------------------------------------------------------------------
 
 def plan(topics, links, width_fn=None, assets=None, gap=DEFAULT_GAP,
-         use_time=True):
+         use_time=True, spring=None):
     """Return {"pos": {uid: (x, y, z)}, "links": [same dicts, tour order],
     "assets": {uid: (x, y, z)}, "order": [...], "roots": [...], "moved": n}.
     Y is kept per topic; asset Y keeps its seated transform.position[1].
     ``use_time=False`` keeps every sibling (and the whole link list) in its
-    existing creation order — pure de-overlap, no timestamp re-ordering."""
+    existing creation order — pure de-overlap, no timestamp re-ordering.
+    ``spring`` is the UI tuning dict (spring_settings); its ``gap`` overrides
+    the parameter when given, so one dict drives the whole arrangement."""
     width_fn = width_fn or default_label_width
+    sp = spring_settings(spring)
+    gap = sp["gap"] if spring is not None else gap
     by, children, roots = build_tree(topics, links)
     if not by:
         return {"pos": {}, "links": list(links or []), "assets": {},
@@ -357,7 +417,8 @@ def plan(topics, links, width_fn=None, assets=None, gap=DEFAULT_GAP,
         eff = effective_times(by, children, roots)
         children = order_children(children, eff)
     fp = {u: footprint(by[u], width_fn) for u in by}
-    xy, rank, order = seed_layout(by, children, roots, fp, gap)
+    xy, rank, order = spring_seed(by, link_graph(by, links), children, roots,
+                                 fp, gap, sp)
     cx, cz = xy[roots[0]]
 
     # rows carry their own key: _pack sorts the list in place.

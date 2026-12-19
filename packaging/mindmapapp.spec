@@ -28,6 +28,7 @@ datas = [
 hiddenimports = []
 hiddenimports += collect_submodules("glcontext")    # dynamic wgl/opengl backends
 hiddenimports += collect_submodules("trimesh")      # lazy exchange/export plugins
+hiddenimports += collect_submodules("networkx")     # relayout spring_layout imports lazily
 
 excludes = [
     # Qt modules the app never touches (installed in the venv, huge otherwise)

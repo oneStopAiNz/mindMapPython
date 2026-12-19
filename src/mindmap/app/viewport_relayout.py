@@ -2,10 +2,10 @@
 
 Split out of viewport_actions.py (already at the module limit) and composed
 into Viewport. One user gesture = one undo step: the whole re-placement
-(topic positions, label anchors, asset transforms, link/tour order) restores
-uniformly through the snapshot stack (app/history.py). GL churn follows the
-usual dirty-flag path (D24) — the paint pass re-derives arrow curves from the
-new positions, so nothing here touches a GL object.
+(topic positions, label anchors, asset transforms, link/tour order, arrow
+anchors) restores uniformly through the snapshot stack (app/history.py). GL
+churn follows the usual dirty-flag path (D24) — the paint pass re-derives
+arrow curves from the new positions, so nothing here touches a GL object.
 """
 
 from __future__ import annotations
@@ -17,19 +17,34 @@ from mindmap.render import relayout
 class RelayoutMixin:
     """Viewport.rearrange_map(); needs self.topics/links/asset_nodes/face."""
 
+    def set_relayout_tuning(self, **kwargs) -> dict:
+        """Merge spring/gap tuning knobs (Edit ▸ Re-Arrange Map Tuning…,
+        app/relayout_tuning.py) into the viewport's tuning dict and return the
+        clamped effective copy. Tuning is a render-side setting like the
+        clipping planes: never an undo step, never stored in scene.json;
+        each launch starts from relayout.DEFAULT_SPRING."""
+        merged = dict(relayout.DEFAULT_SPRING)
+        merged.update(getattr(self, "relayout_tuning", None) or {})
+        merged.update(kwargs)
+        self.relayout_tuning = relayout.spring_settings(merged)
+        return dict(self.relayout_tuning)
+
     @record_edit
     def rearrange_map(self, use_time: bool = True) -> dict:
         """Spread the map so no two topic/prop bounding boxes overlap. With
         ``use_time`` the siblings (and the child tour) are ordered by
         source-video timestamp; without it the scene keeps its own sibling /
-        tour order and only the de-overlap runs. Returns {"topics": n_moved,
+        tour order and only the de-overlap runs. Honors the spring tuning
+        dict (set_relayout_tuning). Every arrow anchor releases to the auto
+        chord midpoint (restored by undo). Returns {"topics": n_moved,
         "assets": n_moved, "roots": [...], "use_time": bool}. Empty scenes are
         a recorded no-op (fingerprint guard in history.py)."""
         res = relayout.plan(
             self.topics, self.links,
             width_fn=relayout.face_label_width(getattr(self, "face", None))
             or relayout.default_label_width,
-            assets=self.asset_nodes, use_time=use_time)
+            assets=self.asset_nodes, use_time=use_time,
+            spring=getattr(self, "relayout_tuning", None))
         moved_assets = 0
         for t in self.topics:
             new = res["pos"].get(t["uid"])
@@ -58,6 +73,14 @@ class RelayoutMixin:
             self.asset_manifest = self.nodes_to_manifest()
         if res["links"] is not self.links:
             self.links[:] = res["links"]       # PageDown tour walks video order
+        # 2026-12-20: every arrow re-centres with its nodes. Saved scenes carry
+        # a CONCRETE helperPosition per link (the codec materialises the auto
+        # midpoint at encode), so every loaded link looks "pinned" and the old
+        # keep-the-spot rule left arrows stranded where the curve control used
+        # to be — bizarre after a full re-placement. Re-Arrange now releases
+        # all anchors to the auto chord midpoint; one undo restores them.
+        for lk in self.links:
+            lk["helper"] = None
         self._links_dirty = True
         self.update()
         return {"topics": res["moved"], "assets": moved_assets,
@@ -82,4 +105,5 @@ class RelayoutUIMixin:
         self.set_status("re-arranged " + " + ".join(parts) + " — no overlaps · "
                         + ("video-time order" if res["use_time"]
                            else "scene order kept") + " (Ctrl+Z reverts)")
-        self.viewport.cam_to_home()
+        # 2026-12-20: the camera STAYS PUT — no cam_to_home() tween anymore;
+        # flying the view away right after a re-arrange was reported jarring.

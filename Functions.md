@@ -140,7 +140,7 @@ next to the exe).
   | OUTLINER | Toggles the Scene Outliner window (§2, "Scene Outliner") |
 - **Native menu bar** (replaces the web app's blue floating-button rail, D25):
   - **File**: Save Scene… `Ctrl+S` · Load Scene… `Ctrl+O` · Go Back `Alt+Left` / Scene Home `Alt+Home` / Go Forward `Alt+Right` (§6.11) · Add 3D Assets… `Ctrl+I` (GLB + splats, §7) · **Import Video → Mind Map…** `Ctrl+Shift+V` (§6.14) · **Export HTML Viewer…** `Ctrl+Shift+H` (§6.13) · Exit `Ctrl+Q`
-  - **Edit**: Undo `Ctrl+Z` · Redo `Ctrl+Shift+Z` · Add Topic… `Ctrl+T` · Duplicate `Ctrl+D` · Delete · Focus Selection `Ctrl+F` · **Re-Arrange Map** `Ctrl+R` (by video time) / **scene order** `Ctrl+Shift+R` (§6.15) · **Camera Clipping Planes…** (§6.16) · Edit Text · Topic Color · **Attach Images…** `Ctrl+Shift+I` (`i`) (§6.12) · **Sub-Scene (open/create)** `Ctrl+Shift+O` (§6.10) · **Jump to Video Point** `Ctrl+Shift+B` (`v`) (§6.14)
+  - **Edit**: Undo `Ctrl+Z` · Redo `Ctrl+Shift+Z` · Add Topic… `Ctrl+T` · Duplicate `Ctrl+D` · Delete · Focus Selection `Ctrl+F` · **Re-Arrange Map** `Ctrl+R` (by video time) / **scene order** `Ctrl+Shift+R` (§6.15) · **Re-Arrange Map Tuning…** (spring-knob popup, §6.15) · **Camera Clipping Planes…** (§6.16) · Edit Text · Topic Color · **Attach Images…** `Ctrl+Shift+I` (`i`) (§6.12) · **Sub-Scene (open/create)** `Ctrl+Shift+O` (§6.10) · **Jump to Video Point** `Ctrl+Shift+B` (`v`) (§6.14)
   - **Transform**: Translate/Rotate/Scale gizmo · **Pure Select (hide gizmo)** `q` (checkable, 2026-12-19) · Local/World space toggle `Ctrl+Shift+Q` · Gizmo Bigger `Ctrl++` · Gizmo Smaller `Ctrl+-` · Gizmo Size Reset `Ctrl+0`
   - **View** (checkable, kept in sync with keyboard state): Camera Home `Ctrl+H` · **Fullscreen Viewport** `F12` (§2) · Show Link Helpers `Ctrl+L` · Select/Edit Mode `Ctrl+E` · Screen-Space Panning `Ctrl+Shift+S` · **Free Zoom** (§8) · Shadow Toggle (SAO) `Ctrl+A` · **Black Fog** `Ctrl+B` (§9) · **Splat Detail ▸ Full / Balanced / Fast / Adaptive 60 / Adaptive 120** radio (§7.1) · **Max Splat LOD ▸ No cap / L1…L6** radio — finest level loaded (§7.1a) · **Image Gallery…** `Ctrl+Shift+G` (§6.12) · **Scene Outliner** `Ctrl+G` (the checkmark mirrors the window state — closing it from its own title bar unticks it too)
   - **Help**: Mouse && Shortcuts… — a controls sheet **generated live from the keymap**, so it can never drift from actual bindings.
@@ -829,8 +829,8 @@ Works on any scene, not just video maps.
   otherwise their transform scale.
 * **Time order = narration order:** siblings around every parent are sorted by
   their **effective time** — own `time` when stamped, else the earliest time in
-  the subtree, else unstamped (sorted last, in creation order). The wedge
-  layout fans them out in that order, and the **link list is re-sorted to
+  the subtree, else unstamped (sorted last, in creation order). The seed lays
+  topics out along that order, and the **link list is re-sorted to
   match**, so the `PageDown`/`PageUp` child tour walks the map in the order
   topics were introduced in the video. Unstamped scenes (boot map, hand-made
   trees) keep their existing order — the sort is stable.
@@ -840,9 +840,19 @@ Works on any scene, not just video maps.
   scene stored them (only positions change) — for when the map's own ordering
   is intentional and it just needs breathing room.
 * **The algorithm** (deterministic: the same scene always re-lays-out
-  identically): a **radial-wedge seed** allocates each subtree an angular
-  slice by leaf count and a ring radius wide enough to fit the children's
-  boxes along the arc; then **iterative AABB push-apart** — earlier-introduced
+  identically; since 2026-12-19 the graph work rides on **networkx**, now a
+  declared app dependency): the scene's existing `links` become a networkx
+  graph — a `DiGraph` spanning forest (first-parent adoption, so chords and
+  cycles can strand nothing) yields roots, sibling order and visit ranks, and
+  timestamps roll up over networkx post-order. The seed is a
+  **`spring_layout` force-directed arrangement** (Fruchterman–Reingold, fixed
+  RNG seed) run per connected component of the **full** link graph, started
+  from a fixed spiral in visit order: unlike the old hand-rolled radial
+  wedges, **relation connectors and user chords now pull linked topics
+  together**, since they are edges the layout actually sees. Each component is
+  scaled so an average link spans one footprint plus the gap, extra
+  components fan around the main root, and the root itself keeps its spot;
+  then **iterative AABB push-apart** — earlier-introduced
   topics hold their ground, later ones get pushed, the root is pinned;
   **compaction rounds** pull the spread back toward the root (as tight as the
   no-overlap rule allows, keeping the map within practical touring range)
@@ -860,14 +870,38 @@ Works on any scene, not just video maps.
   schema are untouched; a topic's stored `text_position` (if any) travels with
   its box so saved/HTML-exported labels stay seated. Moved assets get their
   culling/pick AABB recomputed and the manifest folded, and all arrows rebuild
-  from the new positions (auto-midpoint ones; a dragged anchor keeps its spot,
-  exactly like after a gizmo move).
-* **One undo step:** positions, link order and asset transforms restore as a
-  single `Ctrl+Z`; an empty scene is a recorded no-op. The camera tweens
-  home afterwards and the status bar reports how much moved.
+  from the new positions — and **since 2026-12-20 Re-Arrange *releases* every
+  arrow anchor** to the auto chord midpoint between parent and child: saved
+  scenes pin a concrete `helperPosition` on every link (the codec
+  materialises it at save), so the old keep-dragged-anchors rule left arrows
+  stranded at stale control points — bizarre after a full re-placement. One
+  `Ctrl+Z` restores the pinned spots.
+* **One undo step:** positions, link order, asset transforms and arrow anchors
+  restore as a single `Ctrl+Z`; an empty scene is a recorded no-op. The
+  camera **stays put** (since 2026-12-20: no tween-home after re-arranging —
+  it was jarring; Camera Home `Ctrl+H` still flies there on request) and the
+  status bar reports how much moved.
 * **Menu + shortcut:** Edit ▸ *Re-Arrange Map* `Ctrl+R` (by video time) and
   *Re-Arrange Map — scene order* `Ctrl+Shift+R` (menu-bar Ctrl-chords per D25
   — bare `r` still arms the scale gizmo).
+* **Tuning popup (Edit ▸ Re-Arrange Map Tuning…, added 2026-12-20):** a
+  modeless five-slider dialog (`app/relayout_tuning.py`, knobs defined once
+  in `render/spring_tuning.py`) —
+  *Seed* re-rolls the force-directed embedding (`Shuffle` button; 1 = the
+  code default), *Iterations* sets the Fruchterman–Reingold pass count
+  (10–200, more untangles tighter), *Link slack* scales how far linked
+  topics start apart, *Cluster fan* spaces disconnected sub-maps from the
+  main root, and *Clearance* is the world-unit padding kept between every
+  pair of bounding boxes. Slider ticks only update the tuning dict;
+  **releasing** a slider re-runs the whole Re-Arrange Map with the shown
+  values — so each gesture visibly reshapes the map and stays one `Ctrl+Z`
+  step (an "auto-arrange on release" checkbox skips the re-run for very
+  large maps; Ctrl+R/Ctrl+Shift+R then apply the values instead). A *by
+  video time / scene order* combo picks the tour mode for in-dialog runs.
+  Tuning is a render-side setting like the clipping planes (§6.16): never
+  an undo step by itself, never stored in `scene.json`; each launch starts
+  from the code defaults, and `Reset` returns to them. The zero-overlap and
+  narration guarantees hold at every knob position.
 
 ### 6.16 Camera clipping planes (Edit ▸ Camera Clipping Planes…)
 
@@ -1897,6 +1931,13 @@ viewport keys even when the gallery is open beside the 3D view.
   **pure selection** (transform gizmo hidden, selection/editing stay live).
   The space flip survives as the `Ctrl+Shift+Q` menu chord; no other binding
   moved.
+- **Re-Arrange Map side-effects retired (2026-12-20, §6.15)**: a run used to
+  fly the camera home afterwards (jarring — the view now stays put; `Ctrl+H`
+  still homes on request) and to leave dragged arrow anchors at their stale
+  spots (bizarre after a full re-placement — saved scenes pin every link's
+  `helperPosition`, and the codec materialises it at save). Re-Arrange now
+  releases **all** anchors to the auto midpoint between parent and child; one
+  `Ctrl+Z` restores the pinned spots. Arrow gizmo-dragging itself still pins.
 - **Splat quirks & gaps (§7.1)**: splats never write depth, so splat-vs-splat
   ordering across DIFFERENT captures follows node centroids (one instanced
   pass each) — deeply interpenetrating clouds can sort imperfectly; splats
@@ -1998,7 +2039,7 @@ viewport keys even when the gallery is open beside the 3D view.
 | Link curves + draggable arrow anchors | `src/mindmap/render/procedural.py` (`link_anchor`), `src/mindmap/render/sceneops.py` (`LinkHelperAdapter`), `viewport_paint.py` (`_rebuild_dynamic`) |
 | Edits: add/delete/duplicate, **links**, tours, camera api | `src/mindmap/app/viewport_actions.py` |
 | **Transform gizmo api + pure selection (`q`, §6.5)** | viewport mixin `src/mindmap/app/viewport_gizmo.py` (`GizmoMixin`: `toggle_pure_select`, `gizmo_set_mode`, space + size), handle geometry/drag `src/mindmap/render/gizmo.py`, bare-key rows `app/keymap.py`, menu/status actions `app/menubar.py`/`app/window_transform.py`, visibility gates in `viewport.py`/`viewport_actions.py`/`viewport_pick.py`, tests `tests/unit/test_pure_select.py` |
-| **Re-Arrange Map (§6.15)**: timestamp order + no-overlap layout | pure algorithm `src/mindmap/render/relayout.py` (seed wedges → AABB relax → compact → scale-out), viewport action + window helper `src/mindmap/app/viewport_relayout.py`, tests `tests/unit/test_relayout.py` |
+| **Re-Arrange Map (§6.15)**: timestamp order + no-overlap layout | pure algorithm `src/mindmap/render/relayout.py` (networkx forest + `spring_layout` seed → AABB relax → compact → scale-out; deps `networkx`+`numpy`), tuning knobs + clamp `src/mindmap/render/spring_tuning.py`, sliders popup `src/mindmap/app/relayout_tuning.py`, viewport action + window helper `src/mindmap/app/viewport_relayout.py`, tests `tests/unit/test_relayout.py` + `tests/unit/test_relayout_tuning.py` |
 | **Camera Clipping Planes (§6.16)**: live near/far sliders | state + clamps `src/mindmap/render/camera.py` (`set_clipping`), viewport action `app/viewport_actions.py`, modeless dialog `src/mindmap/app/clipping.py`, consumers `viewport_paint.py`/`viewport_pick.py`/`viewport_postfx.py`, tests `tests/unit/test_clipping.py` |
 | **Free Zoom (View)**: dolly clamp 100–800 → 5–20000 | state + rails `src/mindmap/render/camera.py` (`free_zoom`, `set_free_zoom`, `FREE_MIN/MAX_DISTANCE`), viewport action `app/viewport_actions.py` (`toggle_free_zoom`), menu toggle `app/menubar.py`, action `app/window.py`, tests `tests/unit/test_free_zoom.py` |
 | **Walk mode (`/`, §8)**: first-person WASD + right-drag look, editing stays live | controller + movement-key filter `src/mindmap/app/walk.py` (`WalkController`), binding `app/keymap.py` (`toggle_walk`), viewport hooks `app/viewport.py` (RMB-look branch in move, selection/gizmo still live, dblclick arrow-release, wheel→speed), handler `app/window.py`, tests `tests/unit/test_walk_mode.py` + `tests/unit/test_keymap_contract.py` |

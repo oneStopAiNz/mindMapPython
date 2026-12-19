@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from mindmap.app.clipping import ClippingDialog
+from mindmap.app.relayout_tuning import RelayoutTuningDialog
 from mindmap.app.color_popup import ColorPopupMixin
 from mindmap.app.dialogs import (AddTopicDialog, AssetImportDialog, ColorPanel,
                                  TextPanel)
@@ -44,6 +45,7 @@ from mindmap.app.viewport import Viewport
 from mindmap.app.viewport_relayout import RelayoutUIMixin
 from mindmap.app.window_transform import TransformActionsMixin
 from mindmap import images
+from mindmap.render import relayout
 
 HEADER_QSS = """
 QMainWindow, #root { background: #121212; }
@@ -130,6 +132,7 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
         self._popup_open = False
         self._edit_open = False              # viewport undo scope held by a popup
         self._clip_dlg = None                # Edit ▸ Clipping Planes… dialog (modeless)
+        self._spring_dlg = None              # Edit ▸ Re-Arrange Map Tuning… (modeless)
         self._color_backup = None            # (base colour, overrides) for Cancel
         self._text_backup = None             # absolute label transform for Esc-revert
         self._slider = PanelSlider()
@@ -464,6 +467,19 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
         self._clip_dlg.activateWindow()
         c = self.viewport.camera
         self.set_status(f"clipping: near {c.near:g} · far {c.far:g}")
+
+    def act_relayout_tuning(self):
+        """Edit ▸ Re-Arrange Map Tuning…: modeless networkx spring-knob
+        sliders (app/relayout_tuning.py); one instance, resynced on reopen."""
+        if self._spring_dlg is None:
+            self._spring_dlg = RelayoutTuningDialog(self.viewport, self)
+        self._spring_dlg.sync()
+        self._spring_dlg.show()
+        self._spring_dlg.raise_()
+        self._spring_dlg.activateWindow()
+        t = getattr(self.viewport, "relayout_tuning", relayout.DEFAULT_SPRING)
+        self.set_status(f"tuning: seed {int(t['seed'])} · iters {int(t['iters'])}"
+                        f" · slack {t['edge_pad']:g}")
 
     def act_light_or_link(self):
         self.set_status(self.viewport.light_or_link())
