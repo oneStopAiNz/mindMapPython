@@ -112,6 +112,8 @@ def install_menus(window) -> dict:
     # ---- File: scene persistence (same actions as the header strip) ----------
     m = bar.addMenu("&File")
     add(m, "&Save Scene…", window.act_save, shortcut="Ctrl+S")
+    # save over the current file, archiving the old copy in .versions/ (app/scenefile.py)
+    add(m, "&Update Scene\t Ctrl+U", window.act_update_scene, shortcut="Ctrl+U")
     add(m, "&Load Scene…", window.act_load, shortcut="Ctrl+O")
     m.addSeparator()
     # scene-file back/home/forward over the link history (app/scenenav.py) —

@@ -1,6 +1,8 @@
 # Build MindMapApp.exe (onefile) + portable zip.
 #   .\scripts\build_exe.ps1                 -> dist\MindMapApp-<ver>-win64.zip
 #   .\scripts\build_exe.ps1 -SkipAssets     -> zip without the 292 MB demo GLBs
+# Always excluded from the zip: assets\splats (multi-GB capture corpus, the
+# only copy lives in the repo) and assets\tmp (scratch). Never duplicated.
 # Requires PyInstaller in the venv (pip install pyinstaller).
 param(
     [switch]$SkipAssets
@@ -27,8 +29,17 @@ $stage = "dist\MindMapApp-$version-win64"
 New-Item -ItemType Directory -Force -Path "$stage\assets" | Out-Null
 Copy-Item $exe "$stage\MindMapApp.exe" -Force
 if (-not $SkipAssets) {
-    Write-Host "[build] copying assets/ (GLBs + image library) ..."
-    Copy-Item assets\* "$stage\assets" -Recurse -Force
+    # Ship the demo GLBs + image library only; splats/ and tmp/ are working
+    # data and must never be duplicated into the staging folder or the zip.
+    Write-Host "[build] copying assets/ (GLBs + image library; splats/tmp excluded) ..."
+    $exclude = @('splats', 'tmp')
+    Get-ChildItem assets -Force | Where-Object { $_.Name -notin $exclude } | ForEach-Object {
+        Copy-Item $_.FullName "$stage\assets\$($_.Name)" -Recurse -Force
+    }
+    if (Test-Path "$stage\assets\splats") {
+        Remove-Item "$stage\assets\splats" -Recurse -Force
+        throw "staging leaked assets\splats - aborted (only the repo copy may exist)"
+    }
 }
 Set-Content "$stage\README-DISTRIBUTION.txt" @"
 MindMapApp v$version

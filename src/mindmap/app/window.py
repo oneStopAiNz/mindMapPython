@@ -14,7 +14,6 @@ Ctrl-chords fall through to Qt so the menu shortcuts work.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
@@ -32,6 +31,7 @@ from mindmap.app.dialogs import (AddTopicDialog, AssetImportDialog, ColorPanel,
 from mindmap.app.export_html import ExportHtmlMixin
 from mindmap.app.fullscreen import FullscreenMixin
 from mindmap.app.images_ui import ImageUIMixin
+from mindmap.app.scenefile import SceneFileMixin
 from mindmap.app.keymap import Keymap
 from mindmap.app.loading import ProgressOverlay, SceneOpenMixin
 from mindmap.app.menubar import install_menus, show_controls_dialog
@@ -62,7 +62,8 @@ QStatusBar { background: #1e1e1e; color: #9ab; }
 """
 
 
-class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
+class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
+                 TextPopupMixin,
                  ColorPopupMixin, SubSceneMixin, ImageUIMixin, ExportHtmlMixin,
                  VideoImportMixin, RelayoutUIMixin, FullscreenMixin,
                  TransformActionsMixin):
@@ -386,30 +387,6 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
             rgb = (color.redF(), color.greenF(), color.blueF())
             t = self.viewport.add_topic(vals[0]["value"], rgb, vals[2]["value"])
             self.set_status(f"topic added: {t['uid']} (intensity slider unused — spec §3.3 quirk)")
-
-    def act_save(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Save scene", "scene.json", "JSON (*.json)")
-        if not path:
-            return
-        Path(path).write_text(json.dumps(self.viewport.save_state(), indent=4), encoding="utf-8")
-        self.scene_path = path        # 'o' sub-scenes are filed under this name
-        self._nav.set_home(path)      # first save anchors the ⌂ home scene
-        self.set_status(f"saved preview scene -> {path}")
-
-    def act_load(self):
-        # dev convenience: boot the dialog in the parity-corpus folder when the
-        # repo checkout is there (a frozen exe has none — fall back to home).
-        corpus = Path(__file__).resolve().parents[3] / "tests" / "compat" / "corpus"
-        start = str(corpus) if corpus.is_dir() else str(Path.home())
-        path, _ = QFileDialog.getOpenFileName(self, "Load scene", start, "JSON (*.json)")
-        if not path:
-            return
-        # a load rewrites the whole scene: any open popup edit loses its
-        # meaning, so drop its undo scope (and the panels) before restoring.
-        self._close_edit(False)
-        if self._popup_open:
-            self._close_popups()      # slides panels out + clears keymap state
-        self.open_scene(path)
 
     def act_link_helpers(self):
         on = self.viewport.toggle_link_helpers()

@@ -103,7 +103,10 @@ failed load falls back to the default map.
 PyInstaller **onefile** (`console=False`, versioned metadata, `packaging\version.txt`),
 copies the `assets/` demo GLBs **next to the exe** (plain data, replaceable
 without rebuilding), adds a short `README-DISTRIBUTION.txt` and zips everything
-to `dist\MindMapApp-<version>-win64.zip`. Unused Qt modules (WebEngine, Pdf,
+to `dist\MindMapApp-<version>-win64.zip`. `assets\splats` (multi-GB capture
+corpus) and `assets\tmp` (scratch) are **never** staged or zipped — the repo
+folder is the only copy — and a guard aborts the build if a splats copy ever
+leaks into staging. Unused Qt modules (WebEngine, Pdf,
 QML/Quick, Network…) are excluded so the exe stays lean. `-SkipAssets` builds
 without the demo models.
 
@@ -123,7 +126,7 @@ next to the exe).
 
 ## 2. Window & UI surfaces
 
-(`src/mindmap/app/window.py`, `menubar.py`, `dialogs.py`, `slides.py`, `loading.py`, `scenenav.py`)
+(`src/mindmap/app/window.py`, `menubar.py`, `dialogs.py`, `slides.py`, `loading.py`, `scenenav.py`, `scenefile.py`)
 
 - **Title bar**: "MindMap Example", default size 1280×760, dark theme (QSS).
 - **Header quick-action strip** (top of window):
@@ -139,7 +142,7 @@ next to the exe).
   | LOAD | Load scene → file dialog (opens to the web corpus folder) |
   | OUTLINER | Toggles the Scene Outliner window (§2, "Scene Outliner") |
 - **Native menu bar** (replaces the web app's blue floating-button rail, D25):
-  - **File**: Save Scene… `Ctrl+S` · Load Scene… `Ctrl+O` · Go Back `Alt+Left` / Scene Home `Alt+Home` / Go Forward `Alt+Right` (§6.11) · Add 3D Assets… `Ctrl+I` (GLB + splats, §7) · **Import Video → Mind Map…** `Ctrl+Shift+V` (§6.14) · **Export HTML Viewer…** `Ctrl+Shift+H` (§6.13) · Exit `Ctrl+Q`
+  - **File**: Save Scene… `Ctrl+S` · **Update Scene** `Ctrl+U` (overwrite the current file, archiving the old copy in `.versions/`, §10) · Load Scene… `Ctrl+O` · Go Back `Alt+Left` / Scene Home `Alt+Home` / Go Forward `Alt+Right` (§6.11) · Add 3D Assets… `Ctrl+I` (GLB + splats, §7) · **Import Video → Mind Map…** `Ctrl+Shift+V` (§6.14) · **Export HTML Viewer…** `Ctrl+Shift+H` (§6.13) · Exit `Ctrl+Q`
   - **Edit**: Undo `Ctrl+Z` · Redo `Ctrl+Shift+Z` · Add Topic… `Ctrl+T` · Duplicate `Ctrl+D` · Delete · Focus Selection `Ctrl+F` · **Re-Arrange Map** `Ctrl+R` (by video time) / **scene order** `Ctrl+Shift+R` (§6.15) · **Re-Arrange Map Tuning…** (spring-knob popup, §6.15) · **Camera Clipping Planes…** (§6.16) · Edit Text · Topic Color · **Attach Images…** `Ctrl+Shift+I` (`i`) (§6.12) · **Sub-Scene (open/create)** `Ctrl+Shift+O` (§6.10) · **Jump to Video Point** `Ctrl+Shift+B` (`v`) (§6.14)
   - **Transform**: Translate/Rotate/Scale gizmo · **Pure Select (hide gizmo)** `q` (checkable, 2026-12-19) · Local/World space toggle `Ctrl+Shift+Q` · Gizmo Bigger `Ctrl++` · Gizmo Smaller `Ctrl+-` · Gizmo Size Reset `Ctrl+0`
   - **View** (checkable, kept in sync with keyboard state): Camera Home `Ctrl+H` · **Fullscreen Viewport** `F12` (§2) · Show Link Helpers `Ctrl+L` · Select/Edit Mode `Ctrl+E` · Screen-Space Panning `Ctrl+Shift+S` · **Free Zoom** (§8) · Shadow Toggle (SAO) `Ctrl+A` · **Black Fog** `Ctrl+B` (§9) · **Splat Detail ▸ Full / Balanced / Fast / Adaptive 60 / Adaptive 120** radio (§7.1) · **Max Splat LOD ▸ No cap / L1…L6** radio — finest level loaded (§7.1a) · **Image Gallery…** `Ctrl+Shift+G` (§6.12) · **Scene Outliner** `Ctrl+G` (the checkmark mirrors the window state — closing it from its own title bar unticks it too)
@@ -1593,7 +1596,7 @@ drop-in survives a re-import.
 
 ## 10. Persistence — `scene.json`
 
-(`io/scene_json.py`, `app/loading.py`, `viewport_actions.py`)
+(`io/scene_json.py`, `app/loading.py`, `app/scenefile.py`, `viewport_actions.py`)
 
 - **SAVE** writes 4-space-indented JSON with camera position/rotation, orbit
   target, topics (uid, posList/colorList/scaleList, message, addLight, mesh
@@ -1605,6 +1608,18 @@ drop-in survives a re-import.
   still ignores the whole list): `"splat"` entries are Gaussian captures (§7.1).
   Splat entries also carry an additive `"auto_fitted"` flag (import auto-fit
   scale already applied; §7.1) so reloads never refit an authored transform.
+- **UPDATE** (File ▸ Update Scene, `Ctrl+U`; `app/scenefile.py`, 2026-12-20):
+  one keystroke that saves the live viewport state **over the current scene
+  file** — no dialog — after archiving the previous on-disk copy to a hidden
+  `.versions` folder next to it, numbered per stem: `monkeyPaw.json` →
+  `.versions/monkeyPaw_v001.json`, then `_v002`, `_v003`… (the live file is
+  never deleted; old versions are plain scene JSON, LOAD-able like any other).
+  The floating progress wheel (same card as LOAD) narrates the run:
+  *Archiving previous version → Writing scene file → Scene updated*, and the
+  status bar names the archive. On a **never-saved** scene Update first
+  prompts a normal SAVE (there is nothing to version yet) and says so; a
+  failure at either stage reports in the wheel/status bar without touching
+  your in-memory work.
 - **LOAD** (File menu, LOAD button, CLI argument): staged, timer-driven
   rebuild with the floating progress wheel; detach gizmo → decode → topics →
   links → fillers → asset queue → selection re-arm → GL-safe rebuild
@@ -1705,6 +1720,7 @@ the tree forwards every press to the keymap/menu chain first (§2).
 | `F12` | Toggle **fullscreen viewport mode** — whole display, chrome hidden (§2) |
 | `Esc` | (inside text popup) close + revert un-applied preview · exit fullscreen mode (§2) · exit walk mode first (§8) |
 | `Ctrl+S` / `Ctrl+O` | Save / Load scene |
+| `Ctrl+U` | **Update Scene** — save over the current scene file, first archiving the old copy to `.versions/<stem>_vNNN.json` (§10) |
 | `Ctrl+I` | Add 3D assets (GLB models + Gaussian splat captures) |
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / Redo |
 | `Ctrl+T` / `Ctrl+D` / `Ctrl+F` | Add Topic / Duplicate / Focus |
@@ -2056,6 +2072,7 @@ viewport keys even when the gallery is open beside the 3D view.
 | Scene codec (`scene.json`) | `src/mindmap/io/scene_json.py` |
 | **Session thinking maps (`sessions/`, §10.1)** | project skill `.opencode/skills/session-mindmap/` — `SKILL.md`, `scripts/build_thoughtmap.py` (spec→scenes via the real codec), `scripts/audit_scenes.py` (contract audit), `scripts/sync_exe.ps1`, `references/`, bundled `bin/MindMapApp.exe` (git-ignored) |
 | Staged loading + progress wheel | `src/mindmap/app/loading.py` |
+| **Update Scene (`Ctrl+U`)**: overwrite + `.versions/<stem>_vNNN.json` archive + progress narration; SAVE/LOAD actions live here too (split from `window.py`) | `src/mindmap/app/scenefile.py`, tests `tests/unit/test_scene_update.py` |
 | SOG LOD bundles (`lod-meta.json`): tree index, chunk decode, viewport chunk nodes, ramp LOD | `src/mindmap/assets/sog_lod_tree.py`, `src/mindmap/assets/sog_lod.py` (chunk decode + `sample_positions` level-0 placement sample), `src/mindmap/app/viewport_splat_bundle.py`, `src/mindmap/app/viewport_splat_refine.py` (`_bundle_refine` + `block_cull_boxes` padded culling + staleness-gated `_bundle_prune_gpu`), `src/mindmap/app/viewport_splat_upload.py` (`SplatUploadMixin`: `_bundle_warm_drawn` first-exposure warm uploads + `_splat_priority_uploads`) + `src/mindmap/assets/sog_lod_rings.py` (level ramp + blend + the View ▸ Max Splat LOD window, `window_finest`), `src/mindmap/app/viewport_lod_rings.py` (overlay) (Qt-free decoders; draw path in `viewport_splats.py`) |
 | Camera, tweens, gizmo, SAO, text geometry | `src/mindmap/render/` |
 | **Black Fog toggle (§9, View ▸ `Ctrl+B`)** | state `fog_enabled` in `app/viewport.py`, `set_fog`/`_apply_fog_uniform` in `app/viewport_paint.py`, `u_fog_off` gate in the six fog programs of `app/shaders.py`, menu + action `app/menubar.py`/`app/window.py` |
