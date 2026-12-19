@@ -7,6 +7,13 @@ the layout, and it stays resizable there through the splitter. Nothing about
 the 3D view changes until you click a row.
 
 Tree model
+    Columns   [tree | Icon | Label | Type | Time]. Column 0 is the native
+              branch column (arrows only); the Icon column paints the family
+              glyph via _GlyphDelegate: blue dot = topic, teal ring = owns a
+              sub-scene portal, wire cube = GLB, purple diamond = splat, bars
+              = skyline cluster, small square = one cube. Rows that have
+              children ride a shaded band; the Time column carries the orange
+              "▶ mm:ss" seek stamp (§6.14). All sections are user-resizable.
     TOPICS      nested by link direction (parent -> children), so a topic with
                 linked children breaks down exactly like a mind-map outline.
     3D ASSETS   one row per imported model (GLB or Gaussian splat);
@@ -28,82 +35,23 @@ having to notify anyone.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QKeyCombination, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QKeySequence
+from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
-    QApplication, QDockWidget, QHeaderView, QHBoxLayout, QTreeWidget,
+    QApplication, QDockWidget, QHBoxLayout, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget, QLabel,
 )
 
-# Presentation data + pure helpers live in outline_data.py (re-exported here so
-# every existing `from mindmap.app.outliner import ...` keeps working).
+# Presentation data + pure helpers live in outline_data.py, the tree widget
+# classes in outline_view.py (names re-exported here so every existing
+# `from mindmap.app.outliner import ...` keeps working).
 from mindmap.app.outline_data import (
-    OUTLINER_QSS, SEEK_BADGE_COLOR, TYPE_COLORS, R_DESC, R_POP, _KIND_LABEL,
-    _dot_icon, count_label as _count, display_name, one_line, scene_signature,
-    topic_badge,
+    OUTLINER_QSS, PARENT_BG, SEEK_BADGE_COLOR, TYPE_COLORS, R_DESC, R_POP,
+    R_ICON, _KIND_LABEL, _bold, _dot_icon, count_label as _count,
+    display_name, one_line, row_visual, scene_signature, shade_parent,
+    style_tree_columns, topic_badge,
 )
-
-
-def _trigger_menu_chord(mw, e) -> bool:
-    """Match a pressed Ctrl-combo against the main window's menu QActions and
-    trigger the winner. While the outliner FLOATS it is a second window, and
-    Qt only delivers WindowShortcut menu actions inside their own window's
-    focus scope - so app chords (Ctrl+Z, Ctrl+D, Ctrl+G, ...) are matched
-    here against the menu bar, its single source of truth. Docked, the
-    shortcut system already consumed the key before this code sees it; a
-    NoMatch falls through to the tree untouched."""
-    combo = QKeyCombination(e.modifiers(), Qt.Key(int(e.key())))
-    for top in mw.menuBar().actions():
-        menu = top.menu()
-        if menu is None:
-            continue
-        stack = [menu]
-        while stack:
-            m = stack.pop()
-            for act in m.actions():
-                sub = act.menu()
-                if sub is not None:
-                    stack.append(sub)
-                    continue
-                sc = act.shortcut()
-                if sc.isEmpty() or not act.isEnabled():
-                    continue
-                if sc.matches(combo) == QKeySequence.SequenceMatch.ExactMatch:
-                    act.trigger()
-                    return True
-    return False
-
-
-class _OutlineTree(QTreeWidget):
-    """Tree that keeps the viewport's shortcuts alive while it holds focus.
-
-    QAbstractItemView eats single-letter keys for item type-ahead and arrows
-    for navigation - exactly the keys the app keymap owns (`w/e/r/s/f/...`).
-    Docked, the tree sits inside the main window's focus chain, so a key the
-    tree accepts never reaches MainWindow.keyPressEvent. Hand every press to
-    the main window FIRST: accepted (a global shortcut fired) means the tree
-    stays out of it; ignored means the key is genuinely the tree's own
-    navigation (Up/Down/Left/Right/Enter/Esc). Ctrl-chords go through the
-    menu-bar matcher (see _trigger_menu_chord) instead.
-    """
-
-    def __init__(self, panel: "OutlinePanel"):
-        super().__init__(panel)
-        self._panel = panel
-
-    def keyPressEvent(self, e):
-        mw = self._panel.viewport.window()
-        if not hasattr(mw, "keymap"):
-            return super().keyPressEvent(e)
-        if e.modifiers() & Qt.ControlModifier:
-            if _trigger_menu_chord(mw, e):
-                e.accept()
-                return
-        else:
-            mw.keyPressEvent(e)
-            if e.isAccepted():
-                return
-        super().keyPressEvent(e)
+from mindmap.app.outline_view import _GlyphDelegate, _OutlineTree
 
 
 class OutlinePanel(QWidget):
@@ -120,17 +68,13 @@ class OutlinePanel(QWidget):
 
         self.tree = _OutlineTree(self)
         self.tree.setObjectName("outlineTree")
-        self.tree.setHeaderHidden(True)
-        # column 0 = name (+ tree indentation/bullet); column 1 = the orange
-        # seek badge for video-distill topics (§6.14). Header hidden but sized.
-        self.tree.setColumnCount(2)
+        style_tree_columns(self.tree)      # [tree | Icon | Label | Type | Time]
+        self.tree.setItemDelegateForColumn(1, _GlyphDelegate(self.tree))
         self.tree.setIndentation(14)
+        self.tree.setAlternatingRowColors(True)
         self.tree.setSelectionBehavior(QTreeWidget.SelectRows)
         self.tree.setUniformRowHeights(True)
         self.tree.setAnimated(True)
-        hdr = self.tree.header()
-        hdr.setSectionResizeMode(0, QHeaderView.Stretch)
-        hdr.setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.tree.currentItemChanged.connect(self._on_current_changed)
         self.tree.itemActivated.connect(self._on_item_activated)
         self.tree.itemExpanded.connect(self._on_expanded)
@@ -140,7 +84,7 @@ class OutlinePanel(QWidget):
         row.setContentsMargins(0, 0, 0, 0)
         self.count_label = QLabel("", self)
         self.count_label.setObjectName("outlineFoot")
-        hint = QLabel("click = select · dbl-click = fly · ▶ = seek video", self)
+        hint = QLabel("click = select · dbl-click = fly · ▶ seeks video", self)
         hint.setObjectName("outlineFoot")
         row.addWidget(self.count_label)
         row.addStretch(1)
@@ -178,42 +122,43 @@ class OutlinePanel(QWidget):
 
     # ------------------------------------------------------------------- build
     def _group_row(self, parent, title: str, count: int, kind: str) -> QTreeWidgetItem:
-        it = QTreeWidgetItem(parent, [f"{title.upper()}  ·  {count}"])
-        f = QFont(it.font(0))
+        it = QTreeWidgetItem(parent, ["", "", f"{title.upper()}  ·  {count}", "", ""])
+        f = QFont(it.font(2))
         f.setBold(True)
         f.setLetterSpacing(QFont.AbsoluteSpacing, 0.6)
-        it.setFont(0, f)
-        it.setForeground(0, QColor("#7f8b99"))
+        it.setFont(2, f)
+        it.setForeground(2, QColor("#7f8b99"))
         it.setFlags(it.flags() & ~Qt.ItemIsSelectable)
         it.setData(0, R_DESC, ("group", kind))
+        shade_parent(it)
         it.setExpanded(True)
         self._index[("group", kind)] = it
         return it
 
-    def _row(self, parent, text: str, desc: tuple, kind: str, *,
-             tip: str = "", muted: bool = False, badge: str = "") -> QTreeWidgetItem:
-        it = QTreeWidgetItem(parent, [text])
-        icon = TYPE_COLORS.get(kind)
-        if icon:
-            it.setIcon(0, _dot_icon(icon))
+    def _row(self, parent, text: str, desc: tuple, kind: str, node=None, *,
+             tip: str = "", muted: bool = False,
+             shaded: bool = False) -> QTreeWidgetItem:
+        """Columns straight from row_visual(kind, node)."""
+        icon, type_text, time_text = row_visual(kind, node)
+        it = QTreeWidgetItem(parent, ["", "", text, type_text, time_text])
         it.setData(0, R_DESC, desc)
+        it.setData(1, R_ICON, icon)      # painted by _GlyphDelegate, col 1
+        if shaded:
+            shade_parent(it)                       # row has children
         if tip:
-            it.setToolTip(0, tip)
-        if muted:
-            f = QFont(it.font(0))
-            f.setItalic(True)
-            it.setFont(0, f)
-            it.setForeground(0, QColor("#6b7480"))
-        if badge:
-            # §6.14: the seek badge lives in column 1, painted orange so a
-            # seekable topic stands out; selecting the row still spans both.
-            it.setText(1, badge)
-            it.setForeground(1, QColor(SEEK_BADGE_COLOR))
-            fb = QFont(it.font(1))
-            fb.setBold(True)
-            it.setFont(1, fb)
+            it.setToolTip(2, tip)
+        if time_text:
+            # §6.14: the seek stamp rides the Time column, painted orange.
+            it.setForeground(4, QColor(SEEK_BADGE_COLOR))
+            it.setFont(4, _bold(it.font(4)))
             if tip:
-                it.setToolTip(1, tip)
+                it.setToolTip(4, tip)
+        if muted:
+            for col in (2, 3):
+                f = QFont(it.font(col))
+                f.setItalic(True)
+                it.setFont(col, f)
+                it.setForeground(col, QColor("#6b7480"))
         self._index[desc] = it
         return it
 
@@ -249,12 +194,15 @@ class OutlinePanel(QWidget):
             seen.add(uid)
             pos = t.get("pos", ())
             badge = topic_badge(t)
+            portal = t.get("subscene")
             tip = (f"uid  {uid}\nmessage  {one_line(t.get('message')) or '(none)'}"
                    f"\npos  {' '.join(f'{float(v):.0f}' for v in pos) if pos else '-'}"
+                   + (f"\nsub-scene  {portal}" if portal else "")
                    + (f"\nvideo  double-click / v to seek  {badge}" if badge else ""))
             row = self._row(parent_item,
                             display_name(t.get("message"), "topic", i + 1),
-                            ("topic", uid), "topic", tip=tip, badge=badge)
+                            ("topic", uid), "topic", node=t, tip=tip,
+                            shaded=bool(kids.get(uid)))
             for cu in kids.get(uid, ()):
                 ct = by_uid.get(cu)
                 if ct is not None:
@@ -277,10 +225,11 @@ class OutlinePanel(QWidget):
                       else " · loading" if state == "pending" else " · failed")
             if not n.get("visible", True):
                 suffix += " · hidden"
-            tip = (f"{n.get('file', '')}\nstate  {state}"
-                   f"\nmessage  {one_line(n.get('message')) or '(none)'}")
+            tip = (f"{n.get('file', '')}\nstate  {state}  kind  {n.get('kind', 'glb')}"
+                   f"\nmessage  {one_line(n.get('message')) or '(none)'}"
+                   + (f"\nsub-scene  {n['subscene']}" if n.get("subscene") else ""))
             self._row(g, display_name(n.get("message"), "asset", i + 1) + suffix,
-                      ("asset", n.get("uid")), "asset",
+                      ("asset", n.get("uid")), "asset", node=n,
                       tip=tip, muted=state != "ready" or not n.get("visible", True))
 
         # ---- Skyline fillers (lazy cube rows) --------------------------------
@@ -289,7 +238,8 @@ class OutlinePanel(QWidget):
             n = len(cl.get("cubes") or ())
             row = self._row(g, f"Skyline {ci + 1}  ({n} cubes)",
                             ("cluster", ci), "cluster",
-                            tip=f"filler cluster {ci}\n{n} cubes")
+                            tip=f"filler cluster {ci}\n{n} cubes",
+                            shaded=n > 0)
             row.setChildIndicatorPolicy(QTreeWidgetItem.ShowIndicator)
             row.setData(0, R_POP, False)
             if ci in self._expanded_clusters:
@@ -372,7 +322,7 @@ class OutlinePanel(QWidget):
             return
         fn = getattr(self.viewport, "focus_selection", None)
         if fn is not None and fn() is not None:
-            self.viewport.on_status(f"outliner fly-to {cur.text(0)}")
+            self.viewport.on_status(f"outliner fly-to {cur.text(2)}")
 
     def _on_expanded(self, item):
         desc = item.data(0, R_DESC) if item else None

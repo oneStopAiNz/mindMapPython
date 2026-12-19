@@ -77,6 +77,13 @@ MAX_LINES = 7               # wall-of-text guard
 PAD_X = 14.0                # backdrop margin around the text block
 PAD_Y = 16.0
 SCALE_PAD = 0.02            # extra 2% breathing room on every box dimension
+V_PAD = 0.05                # FURTHER vertical-only padding for the backdrop
+
+# The viewport paints a fixed 24-entry point-light uniform array and grants
+# slots first-come-first-served in scene order (app/viewport_paint.py
+# _paint_topic_lights; htmlexport mirrors the cap). Topics beyond the 24th lit
+# entity silently run on ambient only — so the generator budgets them.
+LIGHT_BUDGET = 24
 
 TOPIC_H = {"goal": 100.0, "lane": 85.0}   # box height by kind (rest: 65)
 BOX_D = 50.0
@@ -182,7 +189,7 @@ def box_scale(message: str, kind: str, depth: int) -> list:
     w = min(430.0, max(55.0, longest * CHAR_W + PAD_X * 2)) * (1.0 + SCALE_PAD)
     h_text = (len(lines) - 1) * LINE_H + CAP_H + PAD_Y * 2
     h = max(h_text, TOPIC_H.get(kind, 65.0 if depth > 1 else 75.0))
-    return [w, min(h * (1.0 + SCALE_PAD), 260.0), BOX_D * (1.0 + SCALE_PAD)]
+    return [w, min(h * (1.0 + SCALE_PAD + V_PAD), 260.0), BOX_D * (1.0 + SCALE_PAD)]
 
 
 # -------------------------------------------------------------------- spec read
@@ -303,6 +310,8 @@ class Builder:
                  "scene:true on dense subtrees to split the view")
 
         used: set[str] = set()
+        depths: list[int] = []
+        wants: list[bool] = []
 
         def make_uid(node: dict) -> str:
             stem = slugify(str(node.get("label")), 18) or "t"
@@ -339,6 +348,8 @@ class Builder:
             if node.get("scene"):
                 t["subscene"] = self.enqueue_child(node, scene_path)
             topics.append(t)
+            depths.append(depth)
+            wants.append(not light_off)
             if parent_uid is not None:
                 links.append({"parent": parent_uid, "child": uid,
                               "helper": None})
@@ -359,6 +370,29 @@ class Builder:
                          "must be ids of nodes expanded IN THIS scene")
                     continue
                 links.append({"parent": src, "child": dst, "helper": None})
+
+        # The viewport pool holds 24 lights, granted to the FIRST lit topics
+        # in file order. Budget by importance (shallowest first, then spec
+        # order), force the losers dark, and reorder the file breadth-first so
+        # the winners are also first in line for the app's filter.
+        lit = [i for i, w in enumerate(wants) if w]
+        if len(lit) > LIGHT_BUDGET:
+            winners = sorted(lit, key=lambda i: (depths[i], i))
+            keep = set(winners[:LIGHT_BUDGET])
+            for i in lit:
+                if i not in keep:
+                    topics[i]["light_off"] = True
+            order = sorted(range(len(topics)),
+                           key=lambda i: (depths[i], i))
+            topics[:] = [topics[i] for i in order]
+            warn(f"{scene_path.name}: {len(lit)} topics want lights but the "
+                 f"viewport pool holds {LIGHT_BUDGET} — lit the outermost "
+                 f"rings, {len(lit) - LIGHT_BUDGET} run on ambient only "
+                 "(use scene:true to split dense lanes into their own scenes)")
+        elif lit:
+            order = sorted(range(len(topics)),
+                           key=lambda i: (depths[i], i))
+            topics[:] = [topics[i] for i in order]
 
         rmax = max((math.hypot(p[0], p[2]) for p in placed.values()),
                    default=0.0)

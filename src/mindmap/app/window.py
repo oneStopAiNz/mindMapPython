@@ -42,6 +42,7 @@ from mindmap.app.text_popup import TextPopupMixin
 from mindmap.app.videoimport import VideoImportMixin, is_video_path
 from mindmap.app.viewport import Viewport
 from mindmap.app.viewport_relayout import RelayoutUIMixin
+from mindmap.app.window_transform import TransformActionsMixin
 from mindmap import images
 
 HEADER_QSS = """
@@ -61,7 +62,8 @@ QStatusBar { background: #1e1e1e; color: #9ab; }
 
 class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
                  ColorPopupMixin, SubSceneMixin, ImageUIMixin, ExportHtmlMixin,
-                 VideoImportMixin, RelayoutUIMixin, FullscreenMixin):
+                 VideoImportMixin, RelayoutUIMixin, FullscreenMixin,
+                 TransformActionsMixin):
     def __init__(self, boot_scene=True):
         """boot_scene=False: start empty (CLI scene-file mode, main.py) — the
         default map is never built, and open_scene() streams into the
@@ -243,7 +245,7 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
             "gizmo_translate": lambda: self._gizmo("translate"),
             "gizmo_rotate": lambda: self._gizmo("rotate"),
             "gizmo_scale": lambda: self._gizmo("scale"),
-            "gizmo_toggle_space": self.act_gizmo_space,
+            "toggle_pure_select": self.act_pure_select,
             "gizmo_grow": lambda: self.act_gizmo_size(True),
             "gizmo_shrink": lambda: self.act_gizmo_size(False),
             "duplicate_selected": self.act_duplicate,
@@ -286,27 +288,9 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, TextPopupMixin,
         uid = self.viewport.tour(direction)
         self.set_status(f"tour {direction} -> {uid}" if uid else "selected topic has no links")
 
-    def _gizmo(self, mode: str):
-        self.viewport.gizmo_set_mode(mode)
-        self.keymap.state["gizmo_enabled"] = True
-        self._sync_menu("select_mode", self.viewport.select_mode)
-        self.set_status(f"gizmo mode: {mode} ({self.viewport.gizmo.space} space, "
-                        f"size x{self.viewport.gizmo.size_factor:.2f})")
-
-    def act_gizmo_space(self):
-        space = self.viewport.gizmo_toggle_space()
-        self.keymap.state["gizmo_enabled"] = True
-        self.set_status(f"transform space: {space}")
-
-    def act_gizmo_size(self, up: bool):
-        """Shortcut +/- (or View->Transform menu): scale the transform gizmo."""
-        f = self.viewport.gizmo_bump_size(up)
-        self.keymap.state["gizmo_enabled"] = True
-        self.set_status(f"gizmo size: x{f:.2f} (+/- to scale, Ctrl+0 resets)")
-
-    def act_gizmo_size_reset(self):
-        f = self.viewport.gizmo_reset_size()
-        self.set_status(f"gizmo size: reset to x{f:.2f} (default = smallest)")
+    # The Transform-menu handlers (_gizmo, act_pure_select, act_gizmo_space,
+    # act_gizmo_size / act_gizmo_size_reset) moved to TransformActionsMixin
+    # (app/window_transform.py) on 2026-12-19 when q became pure selection.
 
     def act_home(self):
         self.viewport.cam_to_home()

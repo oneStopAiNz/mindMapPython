@@ -43,7 +43,8 @@ def _action_labels() -> dict:
         "gizmo_translate": "transform gizmo: translate mode",
         "gizmo_rotate": "transform gizmo: rotate mode",
         "gizmo_scale": "transform gizmo: scale mode",
-        "gizmo_toggle_space": "transform space local/world",
+        "toggle_pure_select": "pure selection: hide/show the transform gizmo "
+                              "(local/world toggle moved to Ctrl+Shift+Q)",
         "gizmo_grow": "scale transform gizmo UP",
         "gizmo_shrink": "scale transform gizmo DOWN",
         "duplicate_selected": "duplicate selected topic/cube/asset",
@@ -166,7 +167,13 @@ def install_menus(window) -> dict:
     add(m, "&Translate Gizmo\t w", lambda: window._gizmo("translate"))
     add(m, "&Rotate Gizmo\t e", lambda: window._gizmo("rotate"))
     add(m, "&Scale Gizmo Mode\t r", lambda: window._gizmo("scale"))
-    add(m, "Toggle Local/World Space\t q", window.act_gizmo_space)
+    # Bare q became "pure selection" (2026-12-19); the web app's local/world
+    # toggle rides on as a Ctrl chord (bare keys stay with app/keymap.py).
+    toggles["pure_select"] = add(m, "Pure &Select (hide gizmo)\t q",
+                                 window.act_pure_select, checkable=True,
+                                 checked=vp.pure_select)
+    add(m, "Toggle Local/World Space\t Ctrl+Shift+Q", window.act_gizmo_space,
+        shortcut="Ctrl+Shift+Q")
     m.addSeparator()
     add(m, "Gizmo &Bigger\t +", lambda: window.act_gizmo_size(True),
         shortcut="Ctrl++")

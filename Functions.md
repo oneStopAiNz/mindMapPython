@@ -141,7 +141,7 @@ next to the exe).
 - **Native menu bar** (replaces the web app's blue floating-button rail, D25):
   - **File**: Save Scene… `Ctrl+S` · Load Scene… `Ctrl+O` · Go Back `Alt+Left` / Scene Home `Alt+Home` / Go Forward `Alt+Right` (§6.11) · Add 3D Assets… `Ctrl+I` (GLB + splats, §7) · **Import Video → Mind Map…** `Ctrl+Shift+V` (§6.14) · **Export HTML Viewer…** `Ctrl+Shift+H` (§6.13) · Exit `Ctrl+Q`
   - **Edit**: Undo `Ctrl+Z` · Redo `Ctrl+Shift+Z` · Add Topic… `Ctrl+T` · Duplicate `Ctrl+D` · Delete · Focus Selection `Ctrl+F` · **Re-Arrange Map** `Ctrl+R` (by video time) / **scene order** `Ctrl+Shift+R` (§6.15) · **Camera Clipping Planes…** (§6.16) · Edit Text · Topic Color · **Attach Images…** `Ctrl+Shift+I` (`i`) (§6.12) · **Sub-Scene (open/create)** `Ctrl+Shift+O` (§6.10) · **Jump to Video Point** `Ctrl+Shift+B` (`v`) (§6.14)
-  - **Transform**: Translate/Rotate/Scale gizmo · Local/World space toggle · Gizmo Bigger `Ctrl++` · Gizmo Smaller `Ctrl+-` · Gizmo Size Reset `Ctrl+0`
+  - **Transform**: Translate/Rotate/Scale gizmo · **Pure Select (hide gizmo)** `q` (checkable, 2026-12-19) · Local/World space toggle `Ctrl+Shift+Q` · Gizmo Bigger `Ctrl++` · Gizmo Smaller `Ctrl+-` · Gizmo Size Reset `Ctrl+0`
   - **View** (checkable, kept in sync with keyboard state): Camera Home `Ctrl+H` · **Fullscreen Viewport** `F12` (§2) · Show Link Helpers `Ctrl+L` · Select/Edit Mode `Ctrl+E` · Screen-Space Panning `Ctrl+Shift+S` · **Free Zoom** (§8) · Shadow Toggle (SAO) `Ctrl+A` · **Black Fog** `Ctrl+B` (§9) · **Splat Detail ▸ Full / Balanced / Fast / Adaptive 60 / Adaptive 120** radio (§7.1) · **Max Splat LOD ▸ No cap / L1…L6** radio — finest level loaded (§7.1a) · **Image Gallery…** `Ctrl+Shift+G` (§6.12) · **Scene Outliner** `Ctrl+G` (the checkmark mirrors the window state — closing it from its own title bar unticks it too)
   - **Help**: Mouse && Shortcuts… — a controls sheet **generated live from the keymap**, so it can never drift from actual bindings.
 - **Status bar**: every action reports there (selections, edits, imports, undo state).
@@ -211,10 +211,24 @@ next to the exe).
     right side (resizable via the splitter); drag it out again to re-float.
     While floating the frame carries minimize + maximize buttons, so the
     outliner can be **maximized into a dedicated outline screen**.
+  - **Five columns — `[tree] | Icon | Label | Type | Time`** (visible header,
+    alternating rows, every section user-resizable; drag any header edge and
+    the last column absorbs leftover width). Column 0 is the native tree
+    branch column (expand arrows, indentation). The **Icon column** paints a
+    fixed-width glyph line — perfectly aligned at any nesting depth — via an
+    item delegate (`outline_view.py`) that draws the 16px pixmap directly:
+    **blue dot** = topic, **teal ring** = owns a sub-scene portal (`o`, §6.10),
+    **green wire cube** = GLB asset, **purple diamond** = Gaussian splat,
+    **grey bars** = skyline cluster, **small square** = one skyline cube. The
+    Type column spells the same out (`Topic` / `Sub-scene` / `GLB` / `Splat` /
+    `Skyline` / `Cube`); the Time column carries a seekable video-distill
+    topic's orange `▶ mm:ss` (§6.14).
+  - **Rows that have children ride a shaded background band** — group headers,
+    topics with linked children, and populated skyline clusters read as
+    containers even while collapsed.
   - Groups: **TOPICS** — nested along the link direction (parent → children),
-    so linked topics break down like the mind map actually is; a video-distill
-    topic that is seekable (§6.14) carries a trailing **orange** `▶ mm:ss` badge in
-    its own tree column;
+    so linked topics break down as child rows under their parent's root item,
+    exactly like the mind map actually is;
     **3D ASSETS** — one row per model (GLB or splat capture), with `· loading` / `· failed` /
     `· hidden` state suffixes; **SKYLINE** — the three filler clusters, and a
     cluster lists its cubes lazily when expanded (a 1500-cube skyline costs
@@ -226,7 +240,8 @@ next to the exe).
     (gizmo + outline attach identically), **double-click / Enter** flies the
     camera to it, and any viewport selection highlights the row (a collapsed
     cluster highlights the cluster instead). The tree tracks renames, adds,
-    deletes, imports, loads and undo/redo through a 300 ms scene-signature
+    deletes, imports, loads, sub-scene portals, splat/GLB kind changes and
+    undo/redo through a 300 ms scene-signature
     poll that only runs while the window is visible.
   - **Keyboard-safe focus:** clicking a row leaves focus in the tree, but the
     tree hands every keypress to the app first — the viewport shortcuts
@@ -411,7 +426,18 @@ restores the exact pre-open state. Works for both topics and GLB assets.
 ### 6.5 Transform gizmo (keys `w` `e` `r` `q`)
 
 - `w` translate, `e` rotate, `r` scale — enables + shows the gizmo on the
-  selection; `q` flips local⇄world space.
+  selection (and leaves pure selection mode, `q`).
+- **`q` — pure selection** (Maya-style select tool, 2026-12-19): hides the
+  transform gizmo entirely — no draw, hover or drag affordance — while
+  selection, the selection stroke and every other edit key stay live. `q`
+  again, or pressing `w`/`e`/`r`, brings the gizmo back. The flag is
+  `pure_select` (`app/viewport_gizmo.py::GizmoMixin.toggle_pure_select`);
+  every gizmo-visibility recompute (initial setup, `s` select-mode toggle,
+  re-picking in `viewport_pick.py`, scene loads) obeys it, and entering the
+  mode mid-drag cancels that drag instead of leaving an invisible handle
+  attached to the mouse.
+- The web app's bare-`q` role (local⇄world space flip) lives on the menu bar
+  now: **Transform ▸ Toggle Local/World Space**, `Ctrl+Shift+Q`.
 - Constant screen-size arrows/cones/plane quads, rotation rings, scale cubes;
   hover highlight; analytic ray picking of handles; constrained drag.
 - Dragging a topic live-rebuilds its link curves and arrow cones; orbit is
@@ -500,6 +526,9 @@ refused with a status message) and press `o` (or Edit ▸ Sub-Scene):
   `uid` (absent when unlinked, so the frozen web key order holds) and asset
   manifest entries carry `"subscene"`; the web app ignores both. The attribute
   is part of the undo fingerprint.
+- **Outliner (§2):** a topic or asset that owns a sub-scene link shows the
+  **teal ring icon** and Type `Sub-scene`; linking/removing a portal rebuilds
+  the row through the scene-signature poll.
 
 ### 6.11 Scene back / home / forward (header pills, `Alt+Left` / `Alt+Home` / `Alt+Right`)
 
@@ -739,7 +768,7 @@ the server, defaulting to auto-detect) and the output folders.
   the camera. The seek uses the first available CLI-seekable player
   (`MINDMAP_PLAYER` → mpv → vlc → ffplay, discovered on PATH and in common
   install dirs); with none found it opens the file with the OS default handler
-  and reports the `mm:ss` to seek by hand. **Discoverability:** a seekable topic gets an **orange** `▶ mm:ss` badge in its own **Scene Outliner** column (tooltip notes the seek) and a `seekable video topic [mm:ss] — double-click to play` status hint on hover. Unstamped topics (and the root) behave
+  and reports the `mm:ss` to seek by hand. **Discoverability:** a seekable topic gets an **orange** `▶ mm:ss` stamp in the **Time column** of its **Scene Outliner** row (§2) and a `seekable video topic [mm:ss] — double-click to play` status hint on hover. Unstamped topics (and the root) behave
   exactly as before — pure fly-to.
 * **Asset stubs + prompts (§7):** each section prop also writes a placeholder
   GLB and a `<slug>.prompt.txt` **right beside it** in `analysis/assets/`, so
@@ -1475,7 +1504,7 @@ drop-in survives a re-import.
   jerk the view and releases coast to a stop. **Walking never blocks editing**:
   left-click selects, the transform gizmo drags, and every edit shortcut keeps
   working; only the five letters the walker consumes itself (`w`/`e`/`q`/`s`/
-  `d` → translate/rotate/space/select/duplicate hotkeys) are shadowed — reach
+  `d` → translate/rotate/pure-select/select/duplicate hotkeys) are shadowed — reach
   those through the Transform/View/Edit menus, or release the keys by exiting.
   Double-click releases a dragged link arrow but skips the fly-to (a camera
   tween would fight the walker). `Esc` or `/` exits and **leaves the camera
@@ -1619,8 +1648,8 @@ the tree forwards every press to the keymap/menu chain first (§2).
 
 | Key | Action |
 |---|---|
-| `w` / `e` / `r` | Gizmo translate / rotate / scale (enables gizmo) |
-| `q` | Toggle gizmo local ⇄ world space |
+| `w` / `e` / `r` | Gizmo translate / rotate / scale (enables gizmo, leaves pure selection) |
+| `q` | **Pure selection** — hide/show the transform gizmo (no gizmo, selection stays live; §6.5. The old local ⇄ world space flip moved to `Ctrl+Shift+Q` on the Transform menu) |
 | `+` `=` / `-` `_` | Scale transform gizmo up / down (×1.25, clamp 0.4–3.0) |
 | `d` | Duplicate selected topic / filler cube / asset |
 | `Delete` | Delete selected topic (+ its links) / asset / filler cube |
@@ -1663,6 +1692,7 @@ the tree forwards every press to the keymap/menu chain first (§2).
 | `Ctrl+B` | Toggle black depth fog on/off (render setting, §9) |
 | `Ctrl+G` | Toggle the Scene Outliner window (§2) |
 | `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Gizmo bigger / smaller / reset |
+| `Ctrl+Shift+Q` | Transform: flip gizmo local ⇄ world space (the web app's old bare-`q` role, §6.5) |
 
 Gallery-window-local keys (`i`/`←`/`→`/`Space`/`P`/`F`/`Esc`/`Del`/`+`/`-`/`0`/`1`)
 live on the Image Gallery widget itself and are **not** part of the viewport
@@ -1707,6 +1737,19 @@ viewport keys even when the gallery is open beside the 3D view.
   apply to the HTML export (it always bakes degree 3). The splat cache budget
   (`GpuCache`) counts the 64 B/splat attribute texture even on the CPU-sort path
   that never allocates it, so the reported bytes overstate real VRAM use.
+
+- **Outliner stylesheet/pixmap landmines (fixed)**: three stacked paint bugs
+  made the Icon column misbehave. (1) A `QTreeWidget#outlineTree::branch
+  { background: transparent; }` rule caused the stylesheet engine to fill every
+  expand-arrow cell with a solid white box — the rule is deliberately absent
+  (guarded by `test_branch_cells_stay_dark`). (2) Wrapping a painted 16×16
+  `QPixmap` directly as `QIcon(pix)` — at exactly the style icon size — made
+  the view paint the uninitialized buffer white; glyphs are now wrapped via
+  `pix.copy()`. (3) The **windowsvista style silently drops DecorationRole
+  icons under a QSS'd tree** (docked *and* floating), so the glyphs ride a
+  custom `R_ICON` role and an item delegate (`outline_view._GlyphDelegate`)
+  paints them — verified live at DPR 1.25 (guarded by
+  `test_glyph_delegate_paints_the_icon_column`).
 
 - **Splat edge spikes (fixed)**: the perspective Jacobian in `VERT_SPLAT`,
   `VERT_SPLAT_ATTR`/`splatattr.py` and the browser port `mm-shaders.js` had the
@@ -1849,6 +1892,11 @@ viewport keys even when the gallery is open beside the 3D view.
   `mindmap.render.widget` for a future UI. The header's "MindMap Example"
   title label was replaced (2026-12-06) by the scene navigation pills
   (§6.11); the native window title is unchanged.
+- **`q` rebound (2026-12-19, §6.5)**: the web-inherited bare-`q` gizmo
+  local⇄world space toggle is retired from the keymap — `q` now toggles
+  **pure selection** (transform gizmo hidden, selection/editing stay live).
+  The space flip survives as the `Ctrl+Shift+Q` menu chord; no other binding
+  moved.
 - **Splat quirks & gaps (§7.1)**: splats never write depth, so splat-vs-splat
   ordering across DIFFERENT captures follows node centroids (one instanced
   pass each) — deeply interpenetrating clouds can sort imperfectly; splats
@@ -1940,14 +1988,16 @@ viewport keys even when the gallery is open beside the 3D view.
 |---|---|
 | App entry / CLI | `src/mindmap/app/main.py` |
 | Exe packaging: spec, launcher, icon, build script | `packaging/` (`mindmapapp.spec`, `launcher.py`, `version.txt`), `scripts/build_exe.ps1`, `scripts/make_icon.py` |
-| Window shell, popups, actions | `src/mindmap/app/window.py` (+ popup glue `color_popup.py`, `text_popup.py`, fullscreen mode `fullscreen.py`) |
+| Window shell, popups, actions | `src/mindmap/app/window.py` (+ popup glue `color_popup.py`, `text_popup.py`, fullscreen mode `fullscreen.py`, Transform-menu actions `window_transform.py`) |
 | Scene Outliner dock (element tree, float/dock/maximize) | `src/mindmap/app/outliner.py` |
+| Outliner tree classes (branch-safe tree, Icon-column delegate) | `src/mindmap/app/outline_view.py` |
 | Menu bar + controls sheet | `src/mindmap/app/menubar.py` |
 | Keyboard registry | `src/mindmap/app/keymap.py` |
 | Mouse, picking, selection | `src/mindmap/app/viewport.py`, `viewport_pick.py` |
 | Selection stroke (silhouette mask + post edge) | `src/mindmap/app/viewport_outline.py`, `app/shaders.py` (`FRAG_SEL_OUTLINE`), `viewport_postfx.py` |
 | Link curves + draggable arrow anchors | `src/mindmap/render/procedural.py` (`link_anchor`), `src/mindmap/render/sceneops.py` (`LinkHelperAdapter`), `viewport_paint.py` (`_rebuild_dynamic`) |
 | Edits: add/delete/duplicate, **links**, tours, camera api | `src/mindmap/app/viewport_actions.py` |
+| **Transform gizmo api + pure selection (`q`, §6.5)** | viewport mixin `src/mindmap/app/viewport_gizmo.py` (`GizmoMixin`: `toggle_pure_select`, `gizmo_set_mode`, space + size), handle geometry/drag `src/mindmap/render/gizmo.py`, bare-key rows `app/keymap.py`, menu/status actions `app/menubar.py`/`app/window_transform.py`, visibility gates in `viewport.py`/`viewport_actions.py`/`viewport_pick.py`, tests `tests/unit/test_pure_select.py` |
 | **Re-Arrange Map (§6.15)**: timestamp order + no-overlap layout | pure algorithm `src/mindmap/render/relayout.py` (seed wedges → AABB relax → compact → scale-out), viewport action + window helper `src/mindmap/app/viewport_relayout.py`, tests `tests/unit/test_relayout.py` |
 | **Camera Clipping Planes (§6.16)**: live near/far sliders | state + clamps `src/mindmap/render/camera.py` (`set_clipping`), viewport action `app/viewport_actions.py`, modeless dialog `src/mindmap/app/clipping.py`, consumers `viewport_paint.py`/`viewport_pick.py`/`viewport_postfx.py`, tests `tests/unit/test_clipping.py` |
 | **Free Zoom (View)**: dolly clamp 100–800 → 5–20000 | state + rails `src/mindmap/render/camera.py` (`free_zoom`, `set_free_zoom`, `FREE_MIN/MAX_DISTANCE`), viewport action `app/viewport_actions.py` (`toggle_free_zoom`), menu toggle `app/menubar.py`, action `app/window.py`, tests `tests/unit/test_free_zoom.py` |
@@ -1956,7 +2006,7 @@ viewport keys even when the gallery is open beside the 3D view.
 | HTML viewer export: scenes/assets/textures packing, payload, viewer | `src/mindmap/htmlexport/` (`collect.py`, `build.py`, `bake.py`, `pack.py`, `style.py` + `static/*.js`), GUI glue `src/mindmap/app/export_html.py`, CLI `--export-html` / `MINDMAP_EXPORT` |
 | Image attachments: uid store, sidecar tags, search | `src/mindmap/images.py` (Qt-free), `src/mindmap/app/images_ui.py` |
 | Image Gallery window: filter, thumbnails, tag chips | `src/mindmap/app/gallery.py`, `src/mindmap/app/gallery_tags.py` |
-| **Video → Mind Map (§6.14)**: full flow + models | `src/mindmap/ai/` (`ollama.py` client, `audio.py` ffmpeg+chunking, `asr.py` pluggable transcribers, `distill.py` map/reduce+salvage, `tree2scene.py` plan→scene, `timecode.py` transcript→topic timestamps, `stubglb.py` stub GLB+prompt sidecar, `videojump.py` player seek, `pipeline.py` orchestration), GUI glue `src/mindmap/app/videoimport.py` (dialog + QThread), viewport double-click/hover seek in `src/mindmap/app/viewport.py` (`seek_source_video`, `hover_hint`), outliner `▶ mm:ss` badge (orange, column 1) in `src/mindmap/app/outliner.py` + pure helpers `src/mindmap/app/outline_data.py`, CLI/env `MINDMAP_VIDEO_IMPORT` |
+| **Video → Mind Map (§6.14)**: full flow + models | `src/mindmap/ai/` (`ollama.py` client, `audio.py` ffmpeg+chunking, `asr.py` pluggable transcribers, `distill.py` map/reduce+salvage, `tree2scene.py` plan→scene, `timecode.py` transcript→topic timestamps, `stubglb.py` stub GLB+prompt sidecar, `videojump.py` player seek, `pipeline.py` orchestration), GUI glue `src/mindmap/app/videoimport.py` (dialog + QThread), viewport double-click/hover seek in `src/mindmap/app/viewport.py` (`seek_source_video`, `hover_hint`), outliner **`[tree] | Icon | Label | Type | Time`** columns — orange `▶ mm:ss` Time stamp, per-family glyphs (dot / portal ring / GLB cube / splat diamond / skyline / cube) painted by the Icon-column delegate — in `src/mindmap/app/outliner.py` + `src/mindmap/app/outline_view.py` (`_GlyphDelegate`) + pure helpers `src/mindmap/app/outline_data.py` (`row_visual`, `_icon`), CLI/env `MINDMAP_VIDEO_IMPORT` |
 | Gallery zoom/pan canvas, attach tag dialog | `src/mindmap/app/image_canvas.py`, `app/dialogs.py` (`AttachImagesDialog`) |
 | Scene back/home/forward history + header pills (§6.11) | `src/mindmap/app/scenenav.py` |
 | Undo/redo snapshots | `src/mindmap/app/history.py` |

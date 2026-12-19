@@ -9,11 +9,15 @@ tests keep importing from ``mindmap.app.outliner`` unchanged.
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import (
+    QColor, QFont, QIcon, QPainter, QPen, QPixmap, QPolygonF,
+)
 
 # The dock paints itself dark-on-dark to match the shell; the tree rows carry
-# per-kind colour as their 8px bullet.
+# per-kind glyphs in the Icon column. NB: deliberately NO `::branch` rule —
+# once the stylesheet engine sees one, it paints every expand-arrow cell as a
+# solid white box; unstyled, the native arrows sit on the dark base fine.
 OUTLINER_QSS = """
 QDockWidget#outlinerDock { color: #9db3c8; font-weight: 600; }
 QDockWidget#outlinerDock::title {
@@ -30,7 +34,12 @@ QTreeWidget#outlineTree {
 QTreeWidget#outlineTree::item:hover { background: #1d2530; border-radius: 4px; }
 QTreeWidget#outlineTree::item:selected { background: #24405f; color: #eaf2ff;
                                          border-radius: 4px; }
-QTreeWidget#outlineTree::branch { background: transparent; }
+QTreeWidget#outlineTree QHeaderView { background: #14161a; border: none; }
+QTreeWidget#outlineTree QHeaderView::section {
+    background: #1b1e23; color: #7f8b99; font-size: 11px; font-weight: 600;
+    padding: 3px 6px; border: none; border-bottom: 1px solid #26292f;
+}
+QTreeWidget#outlineTree::item:alternate { background: #171a1f; }
 QScrollBar:vertical { background: #14161a; width: 8px; }
 QScrollBar::handle:vertical { background: #2a3038; border-radius: 4px; min-height: 24px; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
@@ -40,13 +49,48 @@ QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
 TYPE_COLORS = {"topic": "#5d9cec", "asset": "#58c97b", "filler": "#8b939c",
                "cluster": "#6b7480", "group": None}
 
+# Column-0 glyphs differentiate the item families: sub-scene portals ride a
+# teal ring, Gaussian splats a purple diamond, GLBs an outlined cube and the
+# skyline clusters their own silhouette.
+SPLAT_COLOR = "#b57cee"
+PORTAL_COLOR = "#2fd4c4"
+
+# Rows that carry children (group headers, nested topics, populated skyline
+# clusters) get a distinct background band so branches read as containers.
+PARENT_BG = "#1d2733"
+
+
+def shade_parent(item: "QTreeWidgetItem", cols: int = 5) -> None:
+    for c in range(cols):
+        item.setBackground(c, QColor(PARENT_BG))
+
+
+def style_tree_columns(tree) -> None:
+    """Outliner columns: [tree | Icon | Label | Type | Time]. Column 0 is the
+    QTreeView branch/indent column (arrows only, no decorations). Every other
+    section is user-resizable and the last one absorbs leftover width. The
+    Icon column is pixel-fixed so the glyph line stays perfectly aligned at
+    any nesting depth."""
+    from PySide6.QtWidgets import QHeaderView
+    tree.setColumnCount(5)
+    tree.setHeaderLabels(["", "Icon", "Label", "Type", "Time"])
+    hdr = tree.header()
+    hdr.setSectionResizeMode(QHeaderView.Interactive)
+    hdr.setStretchLastSection(True)
+    hdr.setMinimumSectionSize(24)
+    for col, w in enumerate((30, 26, 220, 84, 72)):
+        tree.setColumnWidth(col, w)
+
 # §6.14: the seek badge is drawn in orange so a seekable topic pops.
 SEEK_BADGE_COLOR = "#ff8c1a"
 
 # Tree item payloads: R_DESC carries the selection descriptor tuple,
-# R_POP marks an expanded-out (filled) skyline cluster.
+# R_POP marks an expanded-out (filled) skyline cluster, R_ICON the family
+# glyph painted by outline_view._GlyphDelegate (kept OUT of DecorationRole:
+# windowsvista drops style-drawn icons under a QSS'd tree).
 R_DESC = Qt.UserRole
 R_POP = Qt.UserRole + 1
+R_ICON = Qt.UserRole + 2
 
 _KIND_LABEL = {"topic": "Topic", "asset": "Asset", "filler": "Cube",
                "cluster": "Skyline"}
@@ -65,9 +109,94 @@ def _dot_icon(hexcolor: str) -> QIcon:
         p.setBrush(QColor(hexcolor))
         p.drawEllipse(2, 2, 8, 8)
         p.end()
-        icon = QIcon(pix)
+        icon = QIcon(pix.copy())
         _DOT_CACHE[hexcolor] = icon
     return icon
+
+
+def _bold(font) -> QFont:
+    f = QFont(font)
+    f.setBold(True)
+    return f
+
+
+_ICON_CACHE: dict[str, QIcon] = {}
+
+
+def _icon(name: str, color: str) -> QIcon:
+    """One 16px row glyph (dot | portal | cube | splat | skyline | square),
+    cached per (shape, colour) — the Icon column's whole alphabet."""
+    key = f"{name}:{color}"
+    icon = _ICON_CACHE.get(key)
+    if icon is not None:
+        return icon
+    pix = QPixmap(16, 16)
+    pix.fill(Qt.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.Antialiasing)
+    c = QColor(color)
+    if name == "dot":                        # plain topic
+        p.setPen(Qt.NoPen)
+        p.setBrush(c)
+        p.drawEllipse(4, 4, 8, 8)
+    elif name == "portal":                   # topic/asset owning a subscene
+        p.setPen(Qt.NoPen)
+        p.setBrush(c)
+        p.drawEllipse(6, 6, 4, 4)
+        p.setPen(QPen(QColor(PORTAL_COLOR), 1.6))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(2, 2, 12, 12)
+    elif name == "cube":                     # GLB model (wire box)
+        p.setPen(QPen(c, 1.4))
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(3, 5, 7, 7)
+        for x1, y1, x2, y2 in ((3, 5, 6, 2), (10, 5, 13, 2), (10, 12, 13, 9),
+                               (6, 2, 13, 2), (13, 2, 13, 9)):
+            p.drawLine(int(x1), int(y1), int(x2), int(y2))
+    elif name == "splat":                    # Gaussian splat capture
+        p.setPen(Qt.NoPen)
+        p.setBrush(c)
+        p.drawPolygon(QPolygonF([QPointF(8, 1.5), QPointF(14.5, 8),
+                                 QPointF(8, 14.5), QPointF(1.5, 8)]))
+        p.setBrush(QColor("#14161a"))
+        p.drawEllipse(7, 7, 3, 3)
+    elif name == "skyline":                  # filler cluster
+        p.setPen(Qt.NoPen)
+        p.setBrush(c)
+        p.drawRect(2, 8, 3, 6)
+        p.drawRect(6, 4, 3, 10)
+        p.drawRect(10, 6, 3, 8)
+    else:                                    # "square" — one skyline cube
+        p.setPen(Qt.NoPen)
+        p.setBrush(c)
+        p.drawRect(5, 5, 6, 6)
+    p.end()
+    # .copy() is load-bearing: QIcon(pix) whose pixmap is EXACTLY the style
+    # icon size (16px) renders the raw uninitialized buffer as a white box;
+    # copying forces a clean ARGB snapshot through the icon engine.
+    icon = QIcon(pix.copy())
+    _ICON_CACHE[key] = icon
+    return icon
+
+
+def row_visual(kind: str, node=None) -> tuple:
+    """(icon, Type text, Time text) for an entity row. Assets split GLB/Splat
+    on their manifest kind; a topic/asset carrying a "subscene" portal gets
+    the ringed glyph and a Sub-scene type; stamped topics report their
+    '▶ mm:ss' in the Time column (§6.14)."""
+    n = node or {}
+    if kind == "topic":
+        if n.get("subscene"):
+            return (_icon("portal", TYPE_COLORS["topic"]), "Sub-scene",
+                    topic_badge(n))
+        return _icon("dot", TYPE_COLORS["topic"]), "Topic", topic_badge(n)
+    if kind == "asset":
+        if n.get("kind") == "splat":
+            return _icon("splat", SPLAT_COLOR), "Splat", ""
+        return _icon("cube", TYPE_COLORS["asset"]), "GLB", ""
+    if kind == "cluster":
+        return _icon("skyline", TYPE_COLORS["cluster"]), "Skyline", ""
+    return _icon("square", TYPE_COLORS["filler"]), "Cube", ""
 
 
 def one_line(value) -> str:
@@ -102,12 +231,14 @@ def scene_signature(vp) -> tuple:
     """Cheap identity of everything the tree displays — the poll compares
     this and rebuilds only when something actually changed (including a topic
     gaining/losing its seek timestamp)."""
-    topics = tuple((t.get("uid"), one_line(t.get("message")), t.get("time"))
+    topics = tuple((t.get("uid"), one_line(t.get("message")), t.get("time"),
+                    bool(t.get("subscene")))
                    for t in getattr(vp, "topics", ()))
     links = tuple(sorted((str(l.get("a")), str(l.get("b")))
                          for l in getattr(vp, "links", ())))
     assets = tuple((n.get("uid"), n.get("name"), one_line(n.get("message")),
-                    n.get("state"), bool(n.get("visible", True)))
+                    n.get("state"), bool(n.get("visible", True)),
+                    n.get("kind"), bool(n.get("subscene")))
                    for n in getattr(vp, "asset_nodes", ()))
     fillers = tuple(len(c.get("cubes") or ()) for c in getattr(vp, "fillers", ()))
     return (topics, links, assets, fillers)

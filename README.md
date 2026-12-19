@@ -51,7 +51,7 @@ additive `assets` key the old web ignores harmlessly.
   curves + arrow cones, axis marker, selection wireframe — and now **extruded beveled
   3D text labels** on every topic (helvetiker JSON → contours → earcut caps → bevelled
   extrusion, multi-line; `t`-edit rebuilds live).
-- **Transform gizmo** (`w/e/r` modes, `q` local/world, `d` duplicate): constant-screen-size
+- **Transform gizmo** (`w/e/r` modes, `q` pure-select hide-gizmo, `d` duplicate): constant-screen-size
   arrows/cones/plane-quads + rotate circles + scale cubes, analytic ray picking,
   constrained drag with **live link-curve rebuild**, hover highlight, orbit suppressed
   while dragging. Topic picking upgraded to true ray→AABB.

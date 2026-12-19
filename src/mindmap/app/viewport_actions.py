@@ -26,7 +26,9 @@ from mindmap.spec_constants import CAMERA, TOPIC, TWEEN
 
 
 class ActionsMixin:
-    """Viewport user actions; needs self.camera/tweens/topics/fillers/_sel."""
+    """Viewport user actions; needs self.camera/tweens/topics/fillers/_sel.
+    The transform-gizmo api (w/e/r/q, +/-) lives in GizmoMixin
+    (app/viewport_gizmo.py), composed into the same Viewport."""
 
     # ------------------------------------------------------------------ ticking
     def _tick(self):
@@ -141,7 +143,9 @@ class ActionsMixin:
     # ------------------------------------------------------------------ public actions
     def toggle_select_mode(self) -> bool:
         self.select_mode = not self.select_mode
-        self.gizmo.visible = self.select_mode and self.selected_uid is not None
+        self.gizmo.visible = (self.select_mode
+                              and self.selected_uid is not None
+                              and not self.pure_select)
         self._rebuild_dynamic()
         self.update()
         return self.select_mode
@@ -185,36 +189,8 @@ class ActionsMixin:
         self._set_selection("topic", t, uid, None)
         return t
 
-    # ------------------------------------------------------------- gizmo api
-    def gizmo_set_mode(self, mode: str):
-        self.gizmo.enabled = True
-        self.gizmo.set_mode(mode)
-        if self._sel.get("obj") is not None:
-            target = self._sel.get("adapter") or self._sel["obj"]
-            self.gizmo.attach(target)
-        elif self.selected_uid is None and self.topics:
-            self.selected_uid = self.topics[0]["uid"]
-            self.gizmo.attach(self._topic(self.selected_uid))
-        self.gizmo.visible = self.select_mode and self.gizmo.target is not None
-        self.update()
-        return self.gizmo.mode
-
-    def gizmo_toggle_space(self) -> str:
-        self.gizmo.space = "world" if self.gizmo.space == "local" else "local"
-        self.update()
-        return self.gizmo.space
-
-    def gizmo_bump_size(self, up: bool) -> float:
-        """Shortcut +/- (keymap gizmo_grow / gizmo_shrink, View->Transform menu):
-        scale the whole transform gizmo. Returns the new size factor."""
-        f = self.gizmo.bump_size(up)
-        self.update()
-        return f
-
-    def gizmo_reset_size(self) -> float:
-        f = self.gizmo.reset_size()
-        self.update()
-        return f
+    # The gizmo api (gizmo_set_mode / toggle space / bump+reset size) moved to
+    # GizmoMixin in app/viewport_gizmo.py (2026-12-19).
 
     @record_edit
     def delete_selected(self):
@@ -492,7 +468,9 @@ class ActionsMixin:
         else:
             self._links_dirty = True          # paint will rebuild once GL exists
         self.gizmo.attach(self._sel["obj"])
-        self.gizmo.visible = self.select_mode and self._sel["obj"] is not None
+        self.gizmo.visible = (self.select_mode
+                              and self._sel["obj"] is not None
+                              and not self.pure_select)
         self.update()
         yield (0.92, "Scene built")
 
@@ -515,6 +493,6 @@ class ActionsMixin:
         self._sel = {"kind": "topic", "uid": self.selected_uid,
                      "obj": self.topics[0], "filler": None, "adapter": None}
         self.gizmo.attach(self.topics[0])
-        self.gizmo.visible = self.select_mode
+        self.gizmo.visible = (self.select_mode and not self.pure_select)
         self.update()
         return len(self.topics)

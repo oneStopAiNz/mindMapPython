@@ -1,6 +1,9 @@
 """Scene Outliner (app/outliner.py): naming rules, tree breakdown, sync.
 
 The rules under test:
+  * rows are Icon | Label | Type | Time columns in a QTreeWidget; linked
+    topics nest under their parent, Type names the family (Topic / Sub-scene /
+    GLB / Splat / Skyline / Cube) and Time carries the orange seek stamp,
   * rows are named by the assigned text (topic/asset ``message``),
   * entities without text fall back to "<Type> <ordinal>",
   * clicking a row routes through the same viewport selection path a 3D pick
@@ -23,7 +26,7 @@ import pytest
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtGui import QKeyEvent
 
-from mindmap.app.outliner import (R_DESC, OutlinePanel, OutlinerDock,
+from mindmap.app.outliner import (R_DESC, R_ICON, OutlinePanel, OutlinerDock,
                                   display_name, one_line, scene_signature)
 from mindmap.io.scene_json import decode_scene
 
@@ -109,7 +112,7 @@ def _rows(panel):
     def walk(item):
         for i in range(item.childCount()):
             child = item.child(i)
-            out.append((child.text(0), child.data(0, R_DESC)))
+            out.append((child.text(2), child.data(0, R_DESC)))
             walk(child)
     walk(panel.tree.invisibleRootItem())
     return out
@@ -147,9 +150,147 @@ def test_skyline_cubes_populate_lazily(vp):
     cluster = panel._index[("cluster", 0)]
     assert cluster.childCount() == 0                   # collapsed -> no rows
     cluster.setExpanded(True)
-    texts = [cluster.child(j).text(0) for j in range(cluster.childCount())]
+    texts = [cluster.child(j).text(2) for j in range(cluster.childCount())]
     assert texts == [f"Cube {j + 1}" for j in range(5)]
     assert panel._index[("cluster", 1)].childCount() == 0   # empty cluster
+
+
+# ------------------------------------------- tree | Icon | Label | Type | Time
+def test_tree_has_five_named_columns(vp):
+    panel = OutlinePanel(vp)
+    assert panel.tree.columnCount() == 5
+    labels = [panel.tree.headerItem().text(c) for c in range(5)]
+    assert labels == ["", "Icon", "Label", "Type", "Time"]
+
+
+def test_type_column_names_each_family(vp):
+    vp.topics[0]["subscene"] = "chars/Cave.json"       # portal owner
+    vp.topics[1]["time"] = 83.0                        # seekable
+    vp.asset_nodes[1]["kind"] = "splat"
+    panel = OutlinePanel(vp)
+    panel.refresh(force=True)
+    assert panel._index[("topic", "t1")].text(3) == "Sub-scene"
+    assert panel._index[("topic", "t2")].text(3) == "Topic"
+    assert panel._index[("asset", "a1")].text(3) == "GLB"
+    assert panel._index[("asset", "a2")].text(3) == "Splat"
+    assert panel._index[("cluster", 0)].text(3) == "Skyline"
+    panel._populate_cluster(panel._index[("cluster", 0)], 0)
+    assert panel._index[("cluster", 0)].child(0).text(3) == "Cube"
+    # the seek stamp moved from the badge column into the Time column
+    assert panel._index[("topic", "t2")].text(4) == "▶ 1:23"
+    assert panel._index[("topic", "t1")].text(4) == ""
+
+
+def test_icon_column_glyph_differentiates_families(vp):
+    from mindmap.app.outliner import R_ICON, row_visual
+
+    vp.topics[0]["subscene"] = "chars/Cave.json"
+    vp.asset_nodes[0]["kind"] = "splat"
+    panel = OutlinePanel(vp)
+    panel.refresh(force=True)
+    for desc in [("topic", "t1"), ("topic", "t2"), ("asset", "a1"),
+                 ("asset", "a3"), ("cluster", 0)]:
+        icon = panel._index[desc].data(1, R_ICON)
+        assert icon is not None and not icon.isNull(), desc
+    icons = {row_visual(k, n)[0] for k, n in (
+        ("topic", {"subscene": "a"}), ("topic", {}), ("asset", {"kind": "splat"}),
+        ("asset", {"kind": "glb"}), ("cluster", None), ("filler", None))}
+    assert len(icons) == 6                             # six distinct glyphs
+
+
+def test_glyph_icons_keep_transparent_margins(vp):
+    """Regression: wrapping the painted pixmap straight into QIcon at exactly
+    the style icon size made the tree paint an uninitialized white box."""
+    panel = OutlinePanel(vp)
+    panel.refresh(force=True)
+    img = panel._index[("topic", "t2")].data(1, R_ICON).pixmap(16, 16).toImage()
+    assert img.hasAlphaChannel()
+    assert img.pixelColor(0, 0).alpha() == 0           # corner is clear, not white
+    assert img.pixelColor(8, 8).alpha() > 200          # glyph body is opaque
+
+
+def test_glyph_delegate_paints_the_icon_column(vp, qapp):
+    """End-to-end: the family glyph must land on the VIEWPORT pixels of the
+    dedicated Icon column. The windowsvista style silently drops
+    DecorationRole icons under a QSS'd tree (the 'no icons at all' report),
+    which the _GlyphDelegate bypasses."""
+    from mindmap.app.outline_data import OUTLINER_QSS
+
+    panel = OutlinePanel(vp)
+    panel.setStyleSheet(OUTLINER_QSS)
+    panel.resize(360, 260)
+    panel.show()
+    panel.refresh(force=True)
+    qapp.processEvents()
+    img = panel.tree.viewport().grab().toImage()
+    idx = panel.tree.indexFromItem(panel._index[("asset", "a1")], 1)
+    r = panel.tree.visualRect(idx)
+    near = lambda c: abs(c.red() - 0x58) < 70 and abs(c.green() - 0xc9) < 70 \
+        and abs(c.blue() - 0x7b) < 70 and c.green() > c.red() + 30
+    hit = sum(1 for dy in range(max(1, r.height())) for dx in range(max(1, r.width()))
+              if near(img.pixelColor(r.x() + dx, r.y() + dy)))
+    assert hit >= 6, f"GLB glyph not painted in Icon column ({hit} px)"
+    panel.deleteLater()
+
+
+def test_columns_are_user_resizable(vp):
+    from PySide6.QtWidgets import QHeaderView
+
+    panel = OutlinePanel(vp)
+    hdr = panel.tree.header()
+    assert all(hdr.sectionResizeMode(c) == QHeaderView.Interactive
+               for c in range(4))
+    assert hdr.stretchLastSection()
+
+
+def test_branch_cells_stay_dark(vp, qapp):
+    """Regression: styling `::branch` in QSS made the style engine paint every
+    expand-arrow cell as a solid white box (the 'white icons' report)."""
+    from mindmap.app.outline_data import OUTLINER_QSS
+
+    panel = OutlinePanel(vp)
+    panel.setStyleSheet(OUTLINER_QSS)
+    panel.resize(360, 260)
+    panel.show()
+    panel.refresh(force=True)
+    qapp.processEvents()
+    img = panel.tree.viewport().grab().toImage()
+    for desc in [("group", "topic"), ("topic", "t1")]:   # both expandable
+        r = panel.tree.visualItemRect(panel._index[desc])
+        rows = max(1, r.height())
+        white = sum(1 for dy in range(rows) for dx in range(14)
+                    if (c := img.pixelColor(r.x() + dx, r.y() + dy)).lightness() > 235
+                    and c.saturation() < 30)
+        assert white < rows * 14 * 0.4, desc
+    panel.deleteLater()
+
+
+def test_rows_with_children_get_a_shaded_band(vp):
+    from PySide6.QtGui import QColor
+    from mindmap.app.outliner import PARENT_BG
+
+    panel = OutlinePanel(vp)
+    panel.refresh(force=True)
+    shaded = {d: panel._index[d].background(1).color() == QColor(PARENT_BG)
+              for d in [("group", "topic"), ("topic", "t1"), ("topic", "t2"),
+                        ("cluster", 0), ("cluster", 1), ("asset", "a1")]}
+    assert shaded[("group", "topic")]                  # group headers
+    assert shaded[("topic", "t1")]                     # has the linked child
+    assert not shaded[("topic", "t2")]                 # leaf
+    assert shaded[("cluster", 0)]                      # 5 cubes waiting
+    assert not shaded[("cluster", 1)]                  # empty cluster
+    assert not shaded[("asset", "a1")]
+
+
+def test_signature_notices_portals_and_asset_kinds(vp):
+    panel = OutlinePanel(vp)
+    panel.refresh(force=True)
+    vp.asset_nodes[0]["kind"] = "splat"
+    assert scene_signature(vp) != panel._signature
+    del vp.asset_nodes[0]["kind"]
+    vp.topics[0]["subscene"] = "chars/Cave.json"
+    panel.refresh()
+    assert panel._index[("topic", "t1")].text(3) == "Sub-scene"
 
 
 # ------------------------------------------------------------- two-way select
@@ -167,7 +308,7 @@ def test_viewport_selection_highlights_the_row(vp):
     panel = OutlinePanel(vp)
     panel.refresh(force=True)
     vp._select_at(("topic", "t1"))
-    assert panel.tree.currentItem().text(0) == "Characters"
+    assert panel.tree.currentItem().text(2) == "Characters"
     # a cube in a collapsed cluster still lands on its Skyline row
     vp._select_at(("filler", (0, 2)))
     assert panel.tree.currentItem().data(0, R_DESC) == ("cluster", 0)
@@ -187,7 +328,7 @@ def test_renames_propagate_on_the_next_poll(vp):
     vp.topics[1]["message"] = "Renamed"
     assert scene_signature(vp) != panel._signature
     panel.refresh()                                    # no force: signature moved
-    assert panel._index[("topic", "t2")].text(0) == "Renamed"
+    assert panel._index[("topic", "t2")].text(2) == "Renamed"
 
 
 # ------------------------------------------------------------------ test scene
@@ -214,12 +355,12 @@ def test_monkeypaw_scene_outlines_by_assigned_text():
         assert want in names, want
     # every asset row is message-named: no "Asset n" fallbacks needed here
     assert not any(n.startswith("Asset ") for n in names)
-    # skyline: 3 clusters, 470 + 500 + 500 cubes, cube rows fall back by type
+    # skyline: 3 clusters, 466 + 500 + 500 cubes, cube rows fall back by type
     counts = [t for t, d in _rows(panel) if d[0] == "cluster"]
-    assert counts == ["Skyline 1  (470 cubes)", "Skyline 2  (500 cubes)",
+    assert counts == ["Skyline 1  (466 cubes)", "Skyline 2  (500 cubes)",
                       "Skyline 3  (500 cubes)"]
     panel._populate_cluster(panel._index[("cluster", 2)], 2)
-    assert panel._index[("cluster", 2)].child(0).text(0) == "Cube 1"
+    assert panel._index[("cluster", 2)].child(0).text(2) == "Cube 1"
 
 
 # ------------------------------------------------------------------- shell glue

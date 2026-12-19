@@ -26,7 +26,8 @@ SCOPED_DIRS = ("src", "tests", "scripts")
 # Pre-existing violations: path -> line count recorded when the gate was
 # added. Shrink these by splitting modules, then delete the entry.
 DEBT: dict[str, int] = {
-    "src/mindmap/app/viewport_actions.py": 520,
+    # viewport_actions.py split its gizmo api into viewport_gizmo.py on
+    # 2026-12-19 and is back under the 500-line limit (entry removed).
     "src/mindmap/app/window.py": 560,
     "tests/unit/test_html_export.py": 559,
 }

@@ -13,7 +13,7 @@ from mindmap.app.keymap import NEVER_SUPPRESSED, SPEC_BINDINGS, GLOBAL_KEYS, Key
 
 # actions the app must always answer (the web inheritance + D25 additions)
 EXPECTED_ACTIONS = {
-    "gizmo_translate", "gizmo_rotate", "gizmo_scale", "gizmo_toggle_space",
+    "gizmo_translate", "gizmo_rotate", "gizmo_scale", "toggle_pure_select",
     "gizmo_grow", "gizmo_shrink",
     "duplicate_selected", "delete_selected", "toggle_select_mode",
     "focus_selection", "light_or_link", "open_color_popup", "open_text_popup",
@@ -48,6 +48,21 @@ def test_jump_video_key_bound():
     rows = [b for b in SPEC_BINDINGS if b.action == "jump_video"]
     assert [b.key for b in rows] == ["v"]
     assert "v" in GLOBAL_KEYS               # suppressed while a popup is open
+
+
+def test_q_is_pure_select_not_space():
+    """App change (2026-12-19): bare 'q' = Maya-style pure selection (hide the
+    transform gizmo). The web row gizmo_toggle_space (local/world) is gone from
+    the keymap; it lives on the menu bar as View ▸ Transform Ctrl+Shift+Q."""
+    rows = [b for b in SPEC_BINDINGS if b.key == "q"]
+    assert [b.action for b in rows] == ["toggle_pure_select"]
+    assert not any(b.action == "gizmo_toggle_space" for b in SPEC_BINDINGS)
+    assert "q" in GLOBAL_KEYS               # suppressed while a popup is open
+    km = Keymap()
+    hits = []
+    km.handlers["toggle_pure_select"] = lambda: hits.append("pure")
+    assert km.dispatch("q") == "toggle_pure_select"
+    assert hits == ["pure"]
 
 
 def test_fullscreen_keys_bound():

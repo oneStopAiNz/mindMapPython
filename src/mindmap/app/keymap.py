@@ -32,7 +32,12 @@ SPEC_BINDINGS: tuple[Binding, ...] = (
     Binding("w", "gizmo_translate", note="enables gizmo + visible"),
     Binding("e", "gizmo_rotate", note="enables gizmo + visible"),
     Binding("r", "gizmo_scale", note="enables gizmo + visible"),
-    Binding("q", "gizmo_toggle_space", note="local<->world; enables gizmo + visible"),
+    Binding("q", "toggle_pure_select",
+            note="Maya-style select tool: hide the transform gizmo (pure "
+                 "selection, no drag affordance); q again — or w/e/r — brings "
+                 "it back. App change 2026-12-19: replaced the web row "
+                 "'gizmo_toggle_space' (local⇄world), which moved to "
+                 "View->Transform Ctrl+Shift+Q on the menu bar"),
     Binding("=", "gizmo_grow", when=("gizmo_enabled",),
             note="app addition (D25): scale transform gizmo up ('+' alias)"),
     Binding("+", "gizmo_grow", when=("gizmo_enabled",),

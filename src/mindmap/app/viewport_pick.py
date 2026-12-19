@@ -33,7 +33,9 @@ class PickMixin:
         # selection visuals are computed live by OutlineMixin/_paint_link_overlay)
         gizmo_target = adapter if adapter is not None else obj
         self.gizmo.attach(gizmo_target)
-        self.gizmo.visible = self.select_mode and gizmo_target is not None
+        # getattr: bare PickMixin stubs (tests) may not carry the 'q' flag
+        self.gizmo.visible = (self.select_mode and gizmo_target is not None
+                              and not getattr(self, "pure_select", False))
         self.update()
         # getattr: bare PickMixin stubs (tests) have no signal object
         sig = getattr(self, "selection_changed", None)

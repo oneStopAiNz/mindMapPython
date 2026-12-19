@@ -74,9 +74,16 @@ those ids — both endpoints must carry `"id"` and be expanded in the SAME scene
   (outcome white) get an **orange** (`#ff9100`) override instead of a dark
   colour, since fog-darkened pale boxes made near-black text unreadable.
 - Every box gets **2% extra scale padding** beyond the text-fit size
-  (`SCALE_PAD`), and topic point lights default ON for all topics
-  (`"lights": "all"`) — unlit deep topics previously rendered near-black in
-  the fog.
+  (`SCALE_PAD`), plus a **further 5% vertical-only** allowance (`V_PAD`) so
+  labels breathe inside the backdrop; and topic point lights default ON for
+  all topics (`"lights": "all"`).
+- The viewport paints a **hard pool of 24 point lights**
+  (`app/viewport_paint.py:_paint_topic_lights` — fixed uniform array, granted
+  to the first lit topics in file order; the HTML export mirrors the cap).
+  The generator therefore budgets: shallowest topics (root → lanes → deeper)
+  win slots, losers are written with their light off, topics are stored
+  breadth-first so the winners are also first in line, and a warning tells
+  you to split dense lanes with `scene: true`.
 
 ## Worked example (condensed)
 

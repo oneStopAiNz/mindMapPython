@@ -48,6 +48,7 @@ from mindmap.app.shaders import (FRAG_BASIC, FRAG_GLITCH, FRAG_GROUND,
 from mindmap.app.history import HistoryMixin
 from mindmap.app.viewport_actions import ActionsMixin
 from mindmap.app.viewport_assets import AssetMixin
+from mindmap.app.viewport_gizmo import GizmoMixin
 from mindmap.app.viewport_outline import OutlineMixin
 from mindmap.app.viewport_paint import PaintMixin
 from mindmap.app.viewport_pick import PickMixin
@@ -91,7 +92,7 @@ class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
                SplatUploadMixin, SplatRefineMixin, SplatLodMixin, SplatMixin, AssetMixin,
                 PostFxMixin, PaintMixin,
                OutlineMixin, PickMixin, RelayoutMixin, ActionsMixin,
-               HistoryMixin, QOpenGLWidget):
+               GizmoMixin, HistoryMixin, QOpenGLWidget):
     # Every selection flip (pick click, outliner row, undo restore) funnels
     # through _set_selection, which emits this — app/outliner.py syncs on it.
     selection_changed = Signal()
@@ -132,6 +133,7 @@ class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
         self.selected_uid: str | None = first["uid"] if first is not None else None
         self.nodes_selected: list = []   # pick tuples (kind, key), newest last
         self.select_mode = True
+        self.pure_select = False     # 'q': selection without the transform gizmo
         self.show_link_helpers = True
         self.next_topic_idx = 0
         self.gizmo = Gizmo()
@@ -296,7 +298,9 @@ class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
         self._rebuild_filler_gpu()
         self._filler_dirty = None
         self.gizmo.attach(self._topic(self.selected_uid))
-        self.gizmo.visible = self.select_mode
+        self.gizmo.visible = (self.select_mode
+                              and self.gizmo.target is not None
+                              and not self.pure_select)
 
     def resizeGL(self, w, h):
         ctx = self.ctx

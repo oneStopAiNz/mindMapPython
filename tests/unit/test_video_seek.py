@@ -219,12 +219,12 @@ def _row_map(panel):
     def walk(item):
         for i in range(item.childCount()):
             c = item.child(i)
-            yield c.data(0, R_DESC), (c.text(0), c.text(1))
+            yield c.data(0, R_DESC), (c.text(2), c.text(4))
             yield from walk(c)
     return dict(walk(panel.tree.invisibleRootItem()))
 
 
-def test_outliner_badge_is_orange_in_column_one(qapp):
+def test_outliner_seek_stamp_is_orange_in_the_time_column(qapp):
     from PySide6.QtCore import QObject, Signal
     from PySide6.QtGui import QColor
     from mindmap.app.outliner import OutlinePanel, SEEK_BADGE_COLOR
@@ -256,10 +256,10 @@ def test_outliner_badge_is_orange_in_column_one(qapp):
     rows = _row_map(panel)
     name1, badge1 = rows[("topic", "s1")]
     name2, badge2 = rows[("topic", "s2")]
-    assert name1 == "Intro" and badge1 == "▶ 0:12"       # badge in column 1
-    assert name2 == "Plain" and badge2 == ""             # plain topic: no badge
+    assert name1 == "Intro" and badge1 == "▶ 0:12"       # Time column (3)
+    assert name2 == "Plain" and badge2 == ""             # plain topic: no stamp
     item = panel._index[("topic", "s1")]
-    assert item.foreground(1).color() == QColor(SEEK_BADGE_COLOR)  # orange
+    assert item.foreground(4).color() == QColor(SEEK_BADGE_COLOR)  # orange
 
 
 def test_scene_signature_detects_time_change():
