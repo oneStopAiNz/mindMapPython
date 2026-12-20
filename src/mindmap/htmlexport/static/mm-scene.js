@@ -160,12 +160,13 @@
         return rec;
       });
 
-      /* insertion marker at its scene position (three RGB axis segments) */
-      const [mx, mz] = d.marker || [0, 0];
+      /* insertion marker at its scene position (three RGB axis segments);
+         marker = [x, z, y] — y defaults to the ground line for old exports */
+      const [mx, mz, my = 0.5] = d.marker || [0, 0];
       const s = style.topic.markerSize;
       const seg = [];
       for (const axis of [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
-        seg.push(mx, 0.5, mz, mx + axis[0] * s, 0.5 + axis[1] * s, mz + axis[2] * s);
+        seg.push(mx, my, mz, mx + axis[0] * s, my + axis[1] * s, mz + axis[2] * s);
       }
       this.markerBuf = gl.buffer(new Float32Array(seg));
       this.markerVao = gl.vao(P.basic, { in_position: [this.markerBuf, 3] });

@@ -177,5 +177,9 @@ def runtime_from_viewport(vp) -> dict:
         "flags": {"sao": bool(vp.sao_enabled),
                   "linkHelpers": bool(vp.show_link_helpers),
                   "screenPan": bool(vp.camera.screen_space_panning)},
-        "marker": [float(v) for v in getattr(vp, "axis_marker", (0.0, 0.0))],
+        # [x, z, y]: the viewer destructures the third component with a 0.5
+        # default, so old exports and a ground marker both stay on the floor;
+        # a walk-mode splat pivot floats the exported helper mid-air
+        "marker": [float(v) for v in getattr(vp, "axis_marker", (0.0, 0.0))]
+                  + [float(getattr(vp, "axis_marker_y", 0.5))],
     }

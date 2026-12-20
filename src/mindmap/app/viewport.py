@@ -60,6 +60,7 @@ from mindmap.app.viewport_splat_atlas import SplatAtlasMixin
 from mindmap.app.viewport_splat_bundle import SplatBundleMixin
 from mindmap.app.viewport_splat_refine import SplatRefineMixin
 from mindmap.app.viewport_splat_lod import SplatLodMixin
+from mindmap.app.viewport_splat_pick import SplatPickMixin
 from mindmap.app.viewport_splat_upload import SplatUploadMixin
 from mindmap.app.viewport_splats import SplatMixin
 from mindmap.app.walk import WalkController
@@ -89,7 +90,8 @@ __all__ = [
 
 
 class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
-               SplatUploadMixin, SplatRefineMixin, SplatLodMixin, SplatMixin, AssetMixin,
+               SplatUploadMixin, SplatRefineMixin, SplatLodMixin, SplatMixin,
+               SplatPickMixin, AssetMixin,
                 PostFxMixin, PaintMixin,
                OutlineMixin, PickMixin, RelayoutMixin, ActionsMixin,
                GizmoMixin, HistoryMixin, QOpenGLWidget):
@@ -144,6 +146,9 @@ class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
         self.pose_hist = PoseHistory()
         self.tour_last = None
         self.axis_marker = [0.0, 0.0]
+        # insertion-helper height: ground by default; a walk-mode splat pivot
+        # floats it to the clicked splat's y (viewport_splat_pick)
+        self.axis_marker_y = 0.5
         self.sao_enabled = True
         self.fog_enabled = True       # View ▸ Black Fog (§9): exp2 depth fog
         self._u_time = 0.0
@@ -315,6 +320,8 @@ class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
             self.walk.prime_look()      # seed look delta; no pan/orbit drag
             return
         x, y = e.position().x(), e.position().y()
+        if self.splat_pivot_press(e):   # walk-mode Ctrl+click splat pivot
+            return
         if e.button() == Qt.LeftButton and self.select_mode and self.gizmo.visible:
             o, d = self._ray(x, y)
             h = self.gizmo.pick(o, d, np.array(self.camera.position()))
@@ -407,6 +414,8 @@ class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
 
     def mouseDoubleClickEvent(self, e):
         if self.walk.active:
+            if self.splat_pivot_double(e):   # pivot + turn to face the splat
+                return
             # Editing stays alive while walking: a double-click may still
             # release a dragged link arrow, but the fly-to tween would steal
             # the camera rig (disarming the walker) — navigation is skipped.

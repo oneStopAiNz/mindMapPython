@@ -28,8 +28,14 @@ MOUSE_ROWS = (
     ("Double-click ground", "move insertion marker"),
     ("Shift+click", "multi-select (2 topics -> 'l' links them)"),
     ("Walk mode: right-drag", "look around — cursor re-centred while the button is held (no pointer lock)"),
+    ("Walk mode: Ctrl+click splat", "float the insertion helper onto that single splat (not the asset root) "
+                                    "and re-anchor the orbit pivot there for the walk exit"),
+    ("Walk mode: Ctrl+double-click splat", "same pivot gesture AND the walker turns to face the splat, "
+                                           "then auto-walks to it (movement keys / look cancel)"),
     ("Walk mode: left-click / gizmo", "selection, gizmo drag and every edit key keep working while walking"),
     ("Walk mode: wheel", "tune walk speed (10–1200 u/s)"),
+    ("Walk mode: +/− (or =/_)", "step walk speed up / down — while walking these "
+                                "shadow the gizmo bigger/smaller keys"),
     ("Drag .glb/.ply/.splat or lod-meta.json onto window", "import asset(s)"),
     ("Drag a video (.mp4/.mkv/…) onto window", "transcribe + distill into a new map"),
     ("Drag images onto window", "attach to the selected topic/asset "
@@ -67,7 +73,9 @@ def _action_labels() -> dict:
         "toggle_fullscreen": "viewport-only fullscreen (chrome hidden)",
         "exit_fullscreen": "leave fullscreen (F12 mode only)",
         "toggle_walk": "WALK mode on/off: WASD move · right-drag look · Shift sprint · "
-                       "Q/E (or Space/Ctrl) rise/sink · wheel speed · editing stays live · "
+                       "Q/E rise/sink · Ctrl+click a splat = pivot + marker there "
+                       "on exit, Ctrl+double faces it and walks there · wheel or +/- speed · "
+                       "editing stays live · "
                        "Esc or / exits (camera stays put)",
     }
     return labels

@@ -310,12 +310,15 @@ class PaintMixin:
             self._geo["arrows_pin_vao"].render(moderngl.TRIANGLES,
                                                vertices=self._arrow_pin_tris)
 
-        # axis marker (insertion helper), 80 units, RGB=XYZ, at axis_marker
+        # axis marker (insertion helper), 80 units, RGB=XYZ, at axis_marker;
+        # y rides along since the walk-mode splat pivot can float it mid-air
+        # (defaults to the old ground line 0.5)
         mx, mz = self.axis_marker
+        my = float(getattr(self, "axis_marker_y", 0.5))
         for axis, color in (((1, 0, 0), (1, .25, .25)), ((0, 1, 0), (.3, 1, .3)), ((0, 0, 1), (.3, .5, 1))):
             s = TOPIC.axis_marker_size
-            seg = ctx.buffer(np.array([[mx, 0.5, mz],
-                                       [mx + axis[0] * s, 0.5 + axis[1] * s, mz + axis[2] * s]], "f4").tobytes())
+            seg = ctx.buffer(np.array([[mx, my, mz],
+                                       [mx + axis[0] * s, my + axis[1] * s, mz + axis[2] * s]], "f4").tobytes())
             vao = ctx.simple_vertex_array(self.p_basic, seg, "in_position")
             self.p_basic["u_color"].write(np.array(color, "f4").tobytes())
             vao.render(moderngl.LINES, vertices=2)

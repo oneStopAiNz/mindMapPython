@@ -136,6 +136,7 @@ class ActionsMixin:
         if hit is None:
             return None
         self.axis_marker = [hit[0], hit[2]]
+        self.axis_marker_y = 0.5      # undo any splat-pivot float
         self.fly_to((hit[0], hit[1] + 100.0, hit[2]), TWEEN.dblclick_duration_ms, record=True)
         self.update()
         return hit

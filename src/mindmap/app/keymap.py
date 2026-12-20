@@ -39,13 +39,19 @@ SPEC_BINDINGS: tuple[Binding, ...] = (
                  "'gizmo_toggle_space' (local⇄world), which moved to "
                  "View->Transform Ctrl+Shift+Q on the menu bar"),
     Binding("=", "gizmo_grow", when=("gizmo_enabled",),
-            note="app addition (D25): scale transform gizmo up ('+' alias)"),
+            note="app addition (D25): scale transform gizmo up ('+' alias); "
+                 "shadowed by walk mode 2026-12-20 — while walking =/+ step "
+                 "the WALK SPEED instead (app/walk.py)"),
     Binding("+", "gizmo_grow", when=("gizmo_enabled",),
-            note="shifted '=' — same action as the row above"),
+            note="shifted '=' — same action as the row above (also walk-speed "
+                 "up while walking)"),
     Binding("-", "gizmo_shrink", when=("gizmo_enabled",),
-            note="app addition (D25): scale transform gizmo down"),
+            note="app addition (D25): scale transform gizmo down; shadowed "
+                 "by walk mode 2026-12-20 — while walking -/_ step the WALK "
+                 "SPEED instead"),
     Binding("_", "gizmo_shrink", when=("gizmo_enabled",),
-            note="shifted '-' — same action as the row above"),
+            note="shifted '-' — same action as the row above (also walk-speed "
+                 "down while walking)"),
     Binding("d", "duplicate_selected", when=("gizmo_enabled", "selection_not_text_mesh")),
     Binding("Delete", "delete_selected"),
     Binding("s", "toggle_select_mode"),
@@ -86,10 +92,15 @@ SPEC_BINDINGS: tuple[Binding, ...] = (
                  "blocks coloured by wanted level)"),
     Binding("/", "toggle_walk",
             note="app addition (2026-12-17): first-person walk mode on/off — "
-                 "WASD move, right-drag look, Shift sprint, Q/E (or Space/Ctrl) "
-                 "rise/sink, wheel tunes speed; Esc or / exits (camera stays "
-                 "put). Editing stays live — the walker's event filter shadows "
-                 "only the movement letters; other keys + clicks still work"),
+                 "WASD move, right-drag look, Shift sprint, Q/E "
+                 "rise/sink, wheel or +/- tunes speed; Esc or / exits (camera stays "
+                 "put). Ctrl+click a splat floats the insertion helper onto "
+                 "that single Gaussian and the next exit orbits on it; "
+                 "Ctrl+double-click also turns to face it and walks there "
+                 "(any key or look-drag takes back control). "
+                 "Editing stays live — the walker's event filter shadows "
+                 "only the movement letters and +/- (they step walk speed while walking); "
+                  "other keys + clicks still work"),
     Binding("Enter", "commit_text", when=("text_popup_open", "ctrl_held"),
             note="only inside the text popup (textAreaEvent); empty selection "
                  "path deletes current selection then creates topic (spec §7.8)"),
