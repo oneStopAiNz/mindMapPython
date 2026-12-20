@@ -3,9 +3,10 @@ link arrow anchors).
 
 Split out of app/viewport.py; composed into Viewport. The web original
 raycasts every scene child, so pick() mirrors that: nearest AABB hit across
-topics, filler cubes and asset nodes wins. App extension: link arrows are
-selectable too (sphere test around each curve anchor), so they can be dragged
-with the gizmo to bend their curve.
+topics, filler cubes and asset nodes wins — EXCEPT for splat assets, whose
+coarse robust AABB may swallow intersecting topics (see pick()). App
+extension: link arrows are selectable too (sphere test around each curve
+anchor), so they can be dragged with the gizmo to bend their curve.
 """
 
 from __future__ import annotations
@@ -95,8 +96,10 @@ class PickMixin:
         return o, (d / n if n > 1e-12 else d)
 
     @staticmethod
-    def _slabs(o, d, mn, mx):
-        """Vectorized ray-vs-AABB slab test. mn/mx (n,3) -> array of hit t (inf = miss)."""
+    def _slab_pair(o, d, mn, mx):
+        """Vectorized ray-vs-AABB slab test returning BOTH crossings.
+        mn/mx (n,3) -> (entry, exit) arrays of t; entry inf = miss, exit inf
+        = the ray never leaves the box (origin inside / parallel escape)."""
         o = np.asarray(o, "f8")
         d = np.asarray(d, "f8")
         tmin = np.full(len(mn), -np.inf)
@@ -115,7 +118,13 @@ class PickMixin:
             tmin = np.maximum(tmin, small)
             tmax = np.minimum(tmax, big)
         hit = tmax >= np.maximum(tmin, 0.0)
-        return np.where(hit, np.maximum(tmin, 0.0), np.inf)
+        return (np.where(hit, np.maximum(tmin, 0.0), np.inf),
+                np.where(hit, tmax, np.inf))
+
+    @classmethod
+    def _slabs(cls, o, d, mn, mx):
+        """Vectorized ray-vs-AABB slab test. mn/mx (n,3) -> array of hit t (inf = miss)."""
+        return cls._slab_pair(o, d, mn, mx)[0]
 
     @staticmethod
     def _ray_sphere(o, d, c, r):
@@ -134,7 +143,17 @@ class PickMixin:
     def pick(self, x, y):
         """Nearest selectable — topics, filler cubes AND link arrows (the web
         raycasts scene children). Returns ('topic', uid) / ('filler', (ci, idx))
-        / ('asset', node) / ('link', link-dict) / None."""
+        / ('asset', node) / ('link', link-dict) / None.
+
+        Splat exception (app extension, 2026-12-20): a splat asset is a point
+        cloud and its pick box is only the coarse robust AABB around it. Pure
+        nearest-entry made every topic/GLB asset intersecting a cluster
+        unclickable — the box's front face always beat them. A splat box now
+        only wins when it FULLY occludes the nearest non-splat hit (that hit's
+        t lies behind the box's EXIT); a hit embedded in the volume keeps its
+        selection. Splats stay click-selectable on empty sky, and the outliner
+        and walk-mode Ctrl+click paths are untouched. Between topics, fillers,
+        GLB assets and link arrows the old nearest rule stands."""
         o, d = self._ray(x, y)
         best, best_t = None, 1e18
         for t in self.topics:
@@ -154,11 +173,18 @@ class PickMixin:
             j = int(np.argmin(ts))
             if ts[j] < best_t:
                 best, best_t = ("filler", (ci, j)), float(ts[j])
-        for node in self.asset_nodes:                      # GLB assets (D20)
+        splat_node, splat_t0, splat_t1 = None, 1e18, 1e18   # nearest-entry box
+        for node in self.asset_nodes:                      # GLB + splat assets (D20)
             if node["state"] != "ready" or not node["visible"] or node.get("center") is None:
                 continue
             c = np.array(node["center"], "f8")[None, :]
             hn = np.array(node["half"], "f8")[None, :]
+            if node.get("kind") == "splat":
+                tn0, tn1 = self._slab_pair(o, d, c - hn, c + hn)
+                tn0, tn1 = float(tn0[0]), float(tn1[0])
+                if tn0 < splat_t0:
+                    splat_node, splat_t0, splat_t1 = node, tn0, tn1
+                continue
             tn = float(self._slabs(o, d, c - hn, c + hn)[0])
             if tn < best_t:
                 best, best_t = ("asset", node), tn
@@ -176,6 +202,8 @@ class PickMixin:
                 tn = float(self._ray_sphere(o8, d, c, r))
                 if tn < best_t:
                     best, best_t = ("link", lk), tn
+        if splat_node is not None and (best is None or best_t > splat_t1):
+            best, best_t = ("asset", splat_node), splat_t0
         return best
 
     def sel_center(self):

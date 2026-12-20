@@ -3,18 +3,23 @@
 The heart of the bug this file guards: a splat asset's ROOT (node origin) sits
 at the capture median — clicking the visible surface must resolve to the ONE
 Gaussian under the cursor, in world space, with its node transform applied.
-Tests run Qt-free: the pure `splat_ray_hit` directly, and the mixin through a
-stub composing PickMixin + SplatPickMixin with a real OrbitCamera (the ray math
-must match what paintGL renders, so no fake camera).
+Tests run Qt-free: the pure `splat_ray_hit`/`splat_face_normal` directly, and
+the mixin through a stub composing PickMixin + SplatPickMixin with a real
+OrbitCamera (the ray math must match what paintGL renders, so no fake camera).
+Gesture tests synthesise QMouseEvents + a walk stub — no widgets, no app.
 """
 
 import math
 
 import numpy as np
 
+from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtGui import QMouseEvent
+
 from mindmap.app.viewport_actions import ActionsMixin
 from mindmap.app.viewport_pick import PickMixin
-from mindmap.app.viewport_splat_pick import SplatPickMixin, splat_ray_hit
+from mindmap.app.viewport_splat_pick import (SplatPickMixin, splat_face_normal,
+                                             splat_ray_hit)
 from mindmap.render.camera import OrbitCamera
 from mindmap.render.matrix import look_at, perspective
 from mindmap.spec_constants import CAMERA
@@ -279,3 +284,139 @@ def test_pivot_splat_at_moves_helper_and_queues_walk_pivot():
     sx, sy = _project(vp, (900.0, 5.0, 900.0))
     assert vp.pivot_splat_at(sx, sy) is False
     assert vp.axis_marker == [8.0, 0.0]
+
+
+# ------------------------------------------------- surface normals (rise walk)
+
+def _disc(scale=(1.0, 0.02, 1.0), quat=(1.0, 0.0, 0.0, 0.0)):
+    """One-centre payload carrying the quat/scale rows splat_face_normal needs."""
+    return {"n": 1, "fmt": "test",
+            "center": np.array([(0.0, 0.0, 0.0)], "f4"),
+            "scale": np.array([scale], "f4"),
+            "quat": np.array([quat], "f4"),
+            "alpha": np.ones(1, "f4"),
+            "bbox_min": (-2.0, -2.0, -2.0), "bbox_max": (2.0, 2.0, 2.0)}
+
+
+def test_face_normal_is_the_thin_axis_of_a_flat_disc():
+    n = splat_face_normal(_disc(), _model(), 0)
+    assert n is not None
+    assert np.allclose(np.abs(n), (0.0, 1.0, 0.0), atol=1e-6)
+
+
+def test_face_normal_follows_the_quat_and_the_node_transform():
+    # _QX90: (x,y,z) -> (x,z,-y); a disc thin in local y -> world thin in -z
+    q = (math.sqrt(0.5), -math.sqrt(0.5), 0.0, 0.0)
+    n = splat_face_normal(_disc(quat=q), _model(), 0)
+    assert n is not None
+    assert np.allclose(np.abs(n), (0.0, 0.0, 1.0), atol=1e-6)
+    # a node rotation enters too: Rx(90) maps that -z onto the y axis
+    M = np.eye(4)
+    M[1, 1], M[1, 2], M[2, 1], M[2, 2] = 0.0, -1.0, 1.0, 0.0
+    n2 = splat_face_normal(_disc(quat=q), M, 0)
+    assert n2 is not None and abs(n2[1]) > 0.99
+
+
+def test_face_normal_rejects_blob_needle_and_missing_rows():
+    assert splat_face_normal(_disc(scale=(1.0, 1.0, 1.0)), _model(), 0) is None
+    assert splat_face_normal(_disc(scale=(1.0, 1.0, 0.9)), _model(), 0) is None
+    assert splat_face_normal(_disc(scale=(1.0, 0.02, 0.02)), _model(), 0) is None
+    assert splat_face_normal(_payload([(0.0, 0.0, 0.0)]), _model(), 0) is None
+    assert splat_face_normal({"scale": np.ones((1, 3))}, _model(), 0) is None
+
+
+def test_pick_splat_queues_camera_side_normal():
+    """The hit dict carries the disc's thin-axis normal flipped TOWARD the
+    camera (two-sided normals: the visible face is the viewer's side)."""
+    vp = _VP()
+    vp._add_splat("sha1", _disc(scale=(6.0, 0.02, 6.0)), _model(ty=5.0))
+    x, y = _project(vp, (0.0, 5.0, 0.0))
+    hit = vp.pick_splat(x, y)
+    assert hit is not None and hit["normal"] is not None
+    nx, ny, nz = hit["normal"]
+    assert abs(abs(ny) - 1.0) < 1e-3 and nx * nx + nz * nz < 1e-3
+    assert ny > 0.0                       # camera floats above: normal points up
+    assert vp.pivot_splat_at(x, y) is True
+    assert vp.walk.pivot_normal == hit["normal"]
+
+
+class _StubWalk:
+    """Walk-controller face for the gesture hook: records what was queued."""
+
+    def __init__(self, eye=(0.0, 0.0, 0.0)):
+        self.active = True
+        self.eye = list(eye)
+        self.pivot = None
+        self.pivot_normal = None
+        self.to = None
+        self.normal = None
+
+    def face(self, point):
+        return True
+
+    def walk_to(self, point, normal=None):
+        self.to, self.normal = list(point), normal
+
+
+def test_double_click_arms_rise_only_for_high_wall_pivots():
+    vp = _VP()
+    vp.walk = _StubWalk()
+    vp.pick_splat = lambda x, y: {"payload": {}, "index": 0,
+                                  "point": (80.0, 200.0, 40.0),
+                                  "dist": 215.0, "perp": 0.0,
+                                  "normal": (-1.0, 0.0, 0.0)}
+    e = QMouseEvent(QEvent.Type.MouseButtonDblClick, QPointF(400.0, 300.0),
+                    QPointF(400.0, 300.0), Qt.LeftButton, Qt.NoButton,
+                    Qt.ControlModifier)
+    assert vp.splat_pivot_double(e) is True
+    assert vp.walk.to == [80.0, 200.0, 40.0]          # pivot walked to
+    assert vp.walk.normal == (-1.0, 0.0, 0.0)         # rise mode armed
+    # below the WALK_TO_RISE band the classic stride is kept
+    vp.pick_splat = lambda x, y: {"payload": {}, "index": 0,
+                                  "point": (80.0, 4.0, 40.0),
+                                  "dist": 80.0, "perp": 0.0,
+                                  "normal": (-1.0, 0.0, 0.0)}
+    assert vp.splat_pivot_double(e) is True
+    assert vp.walk.normal is None
+    # a floor-flat facet (vertical normal) offers nothing to square up to
+    vp.pick_splat = lambda x, y: {"payload": {}, "index": 0,
+                                  "point": (80.0, 200.0, 40.0),
+                                  "dist": 215.0, "perp": 0.0,
+                                  "normal": (0.05, 1.0, 0.0)}
+    assert vp.splat_pivot_double(e) is True
+    assert vp.walk.normal is None
+
+
+def test_double_click_below_eye_arms_sink_mode():
+    """The mirror: hovering ABOVE a wall pivot arms the same anchor gate —
+    step() then fakes its SINK until the eye meets the point's height."""
+    vp = _VP()
+    vp.walk = _StubWalk(eye=(0.0, 300.0, 0.0))
+    vp.pick_splat = lambda x, y: {"payload": {}, "index": 0,
+                                  "point": (80.0, 40.0, 40.0),
+                                  "dist": 215.0, "perp": 0.0,
+                                  "normal": (-1.0, 0.0, 0.0)}
+    e = QMouseEvent(QEvent.Type.MouseButtonDblClick, QPointF(400.0, 300.0),
+                    QPointF(400.0, 300.0), Qt.LeftButton, Qt.NoButton,
+                    Qt.ControlModifier)
+    assert vp.splat_pivot_double(e) is True
+    assert vp.walk.to == [80.0, 40.0, 40.0]
+    assert vp.walk.normal == (-1.0, 0.0, 0.0)         # sink mode armed
+
+
+def test_double_click_falls_back_to_the_reverse_ray():
+    """No splat normal available (puffy facet / old stub payloads): the
+    approach direction degrades to the horizontal reverse pick ray."""
+    vp = _VP()
+    vp.walk = _StubWalk()
+    vp.camera.elevation = math.radians(30.0)   # gaze INTO the scene, not straight down
+    vp.pick_splat = lambda x, y: {"payload": {}, "index": 0,
+                                  "point": (0.0, 200.0, 0.0),
+                                  "dist": 215.0, "perp": 0.0}
+    e = QMouseEvent(QEvent.Type.MouseButtonDblClick, QPointF(400.0, 300.0),
+                    QPointF(400.0, 300.0), Qt.LeftButton, Qt.NoButton,
+                    Qt.ControlModifier)
+    assert vp.splat_pivot_double(e) is True
+    n = vp.walk.normal
+    assert n is not None and n[1] == 0.0
+    assert abs(math.hypot(n[0], n[2]) - 1.0) < 1e-9

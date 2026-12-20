@@ -84,9 +84,9 @@
     "semantic_hash": ""
   },
   "src/mindmap/app/keymap.py": {
-    "mtime": 1797733898.105924,
-    "seen": 1797734049.4775183,
-    "ast_hash": "33065ebab3a518e6b1f5437e7144e47c",
+    "mtime": 1797734914.4352343,
+    "seen": 1797735296.0548964,
+    "ast_hash": "536c5d9dd3908d6f7b58c7bb06bc469c",
     "semantic_hash": ""
   },
   "src/mindmap/app/main.py": {
@@ -96,9 +96,9 @@
     "semantic_hash": ""
   },
   "src/mindmap/app/menubar.py": {
-    "mtime": 1797733918.4736483,
-    "seen": 1797734049.4775183,
-    "ast_hash": "27a817aed0234aa9f46d4c3b15cd2d4c",
+    "mtime": 1797734887.4606786,
+    "seen": 1797735296.0548964,
+    "ast_hash": "63b5cfd75493ed5d26b3f300a0e49672",
     "semantic_hash": ""
   },
   "src/mindmap/app/shaders.py": {
@@ -610,9 +610,9 @@
     "semantic_hash": ""
   },
   "Functions.md": {
-    "mtime": 1797733911.225047,
-    "seen": 1797734049.4775183,
-    "ast_hash": "7f644f94a3328c9d5358eec9d18032ea",
+    "mtime": 1797739422.9432964,
+    "seen": 1797739474.326099,
+    "ast_hash": "e6b00b146064735e3dce26b7e3a7c8c2",
     "semantic_hash": ""
   },
   "src/mindmap/app/subscene.py": {
@@ -1588,15 +1588,15 @@
     "semantic_hash": ""
   },
   "src/mindmap/app/walk.py": {
-    "mtime": 1797733690.4264984,
-    "seen": 1797734049.4775183,
-    "ast_hash": "1eac136a31ba7ea9e0142dfd28e696fb",
+    "mtime": 1797739151.4624465,
+    "seen": 1797739474.326099,
+    "ast_hash": "266f1430cb9cb94ea48f4e89852d77ac",
     "semantic_hash": ""
   },
   "tests/unit/test_walk_mode.py": {
-    "mtime": 1797733759.2064393,
-    "seen": 1797734049.4775183,
-    "ast_hash": "9d2dc1b1a09971ea3f3861a65722c00a",
+    "mtime": 1797735271.3722837,
+    "seen": 1797735296.0548964,
+    "ast_hash": "ef305dca38efae39456b58e04fa35ff6",
     "semantic_hash": ""
   },
   "testing/LodDiagnostics/sweep_cap.py": {
@@ -2488,15 +2488,21 @@
     "semantic_hash": ""
   },
   "src/mindmap/app/viewport_splat_pick.py": {
-    "mtime": 1797733667.1174893,
-    "seen": 1797734049.4775183,
-    "ast_hash": "341f106d56866e48d32c7852560f6b05",
+    "mtime": 1797739073.0418386,
+    "seen": 1797739474.326099,
+    "ast_hash": "5e50519da0f39d1ea09315e41bcf89ab",
     "semantic_hash": ""
   },
   "tests/unit/test_splat_pick.py": {
-    "mtime": 1797731563.3766992,
-    "seen": 1797731739.564117,
-    "ast_hash": "62ea8d303d1703c20b163ea02eb42ee2",
+    "mtime": 1797739224.398596,
+    "seen": 1797739474.326099,
+    "ast_hash": "ca761f450f616ba4f38361af7a887752",
+    "semantic_hash": ""
+  },
+  "tests/unit/test_walk_rise.py": {
+    "mtime": 1797739205.8585823,
+    "seen": 1797739474.326099,
+    "ast_hash": "d8b23d2d08ed16b8c77e06997aeedd9b",
     "semantic_hash": ""
   }
 }

@@ -1,6 +1,9 @@
 /* MindMap viewer — ray picking (viewport_pick.py twin).
  * Nearest AABB hit across topics, filler cubes and ready assets wins; link
- * arrow anchors add a distance-scaled sphere around the curve midpoint. */
+ * arrow anchors add a distance-scaled sphere around the curve midpoint.
+ * Splat exception (mirrors the Python pick()): a splat's box only wins when
+ * it fully occludes the nearest other hit — anything embedded in the box
+ * (a topic or GLB asset intersecting the cluster) keeps the selection. */
 (function () {
   'use strict';
   const MM = (window.MM = window.MM || {});
@@ -25,22 +28,28 @@
     return { o, d };
   }
 
-  /* viewport_pick._slabs for one box -> entry t or Infinity */
-  function slab(o, d, mn, mx) {
+  /* viewport_pick._slab_pair for one box -> [entry, exit]; entry Infinity =
+   * miss, exit Infinity = the ray never leaves the box */
+  function slabSpan(o, d, mn, mx) {
     let tmin = -Infinity, tmax = Infinity;
     for (let i = 0; i < 3; i++) {
       const di = d[i];
       if (Math.abs(di) < 1e-12) {
-        if (!(mn[i] <= o[i] && o[i] <= mx[i])) return Infinity;
+        if (!(mn[i] <= o[i] && o[i] <= mx[i])) return [Infinity, Infinity];
         continue;
       }
       let ta = (mn[i] - o[i]) / di, tb = (mx[i] - o[i]) / di;
       if (ta > tb) { const t = ta; ta = tb; tb = t; }
       tmin = Math.max(tmin, ta);
       tmax = Math.min(tmax, tb);
-      if (tmax < Math.max(tmin, 0)) return Infinity;
+      if (tmax < Math.max(tmin, 0)) return [Infinity, Infinity];
     }
-    return Math.max(tmin, 0);
+    return [Math.max(tmin, 0), tmax];
+  }
+
+  /* viewport_pick._slabs for one box -> entry t or Infinity */
+  function slab(o, d, mn, mx) {
+    return slabSpan(o, d, mn, mx)[0];
   }
 
   /* viewport_pick._ray_sphere */
@@ -82,11 +91,18 @@
         if (tn < bestT) { bestT = tn; best = { kind: 'filler', ref: q, ci, j }; }
       }
     }
+    let splat = null;          /* nearest-entry splat box: {ref, t0, t1} */
     for (const a of scene.assets) {
       const c = a.center, hn = a.half;
-      const tn = slab(o, d, [c[0] - hn[0], c[1] - hn[1], c[2] - hn[2]],
-                      [c[0] + hn[0], c[1] + hn[1], c[2] + hn[2]]);
-      if (tn < bestT) { bestT = tn; best = { kind: 'asset', ref: a }; }
+      const span = slabSpan(o, d,
+                            [c[0] - hn[0], c[1] - hn[1], c[2] - hn[2]],
+                            [c[0] + hn[0], c[1] + hn[1], c[2] + hn[2]]);
+      if (a.kind === 'splat') {
+        if (span[0] < 1e18 && (!splat || span[0] < splat.t0))
+          splat = {ref: a, t0: span[0], t1: span[1]};
+      } else if (span[0] < bestT) {
+        bestT = span[0]; best = { kind: 'asset', ref: a };
+      }
     }
     if (linkHelpersVisible) {
       const eye = camera.position();
@@ -99,6 +115,8 @@
         if (tn < bestT) { bestT = tn; best = { kind: 'link', ref: lk }; }
       }
     }
+    /* splat box wins only if it fully occludes the nearest other hit */
+    if (splat && (!best || bestT > splat.t1)) best = { kind: 'asset', ref: splat.ref };
     return best;
   }
 

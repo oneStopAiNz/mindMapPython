@@ -1,9 +1,9 @@
 """First-person WALK mode — '/' toggles it (keymap action ``toggle_walk``).
 
 While active the orbit rig is driven from a free eye position + yaw/pitch
-instead of a pivot the user orbits: camera.target is kept a short fixed
-distance straight ahead of the eye, so paintGL, picking, the SAO chain and
-every LOD/splat pass keep reading the same OrbitCamera state.
+instead of a pivot the user orbits: camera.target stays a short fixed
+distance ahead of the eye, so paintGL, picking, SAO and every splat pass keep
+reading the same OrbitCamera state.
 
 Controls (an app-level event filter captures the movement keys while walk is
 active; the bare-key keymap keeps answering everything ELSE — walk mode never
@@ -12,42 +12,38 @@ locks the editor — and only shadows the plain letters it consumes itself):
     W / A / S / D   walk forward / strafe / back along the YAW heading
     Q / E           rise / sink
     Shift           sprint (x3)
-    Ctrl+CLICK      pick the splat under the cursor: the insertion helper
-                    floats there and that point becomes the orbit pivot the
-                    NEXT walk exit re-anchors on (see `pivot`; walk stays on)
-    Ctrl+DBL-CLICK  same pivot gesture, AND the walker turns to face the splat
-                    and WALKS TO it (§8): any movement key or a right-drag
-                    look takes the controls back; it coasts to rest inside an
-                    arrival radius around the helper
-    RIGHT-DRAG      look around — while the button is held the cursor is
-                    warped back to the viewport centre each move (a
-                    poor-man's pointer lock). Released = the cursor is free
-                    again: left-click selects, the gizmo drags, double-click
-                    and every other edit action keep working normally.
+    Ctrl+CLICK      pick the splat under the cursor: the helper floats there
+                    and that point becomes the orbit pivot the NEXT exit
+                    re-anchors on (see `pivot`; walk stays on)
+    Ctrl+DBL-CLICK  same gesture AND the walker faces the splat and WALKS to
+                    it (§8); movement keys / a look-drag cancel it. A pivot
+                    clearly off the eye's height (wall above/below) squares
+                    up on its surface normal: climb or sink to the point's
+                    height, stop STANDOFF out — arrive level, never tilted
+    RIGHT-DRAG      look around — while held the cursor is warped back to
+                    the viewport centre each move (poor-man's pointer lock).
+                    Released = cursor free: left-click selects, gizmo drags,
+                    double-click and every other edit action keep working.
     wheel or +/-.   tune walk speed (10..1200 u/s, default 150); walking
                     shadows the gizmo +/- resize keys for the walker
     Esc or /        exit; the camera is left EXACTLY where it stands
 
 Motion is smoothed like the orbit rig (ControlsSpec damping): the mouse only
-moves the yaw/pitch TARGET and step() eases the camera toward it, while the
-walk velocity glides exponentially toward the key-desired vector — so taps
-never jerk the view and releases coast to a stop instead of snapping.
+moves the yaw/pitch TARGET and step() eases toward it while the walk velocity
+glides exponentially — taps never jerk, releases coast instead of snapping.
 
 Camera math (shared with render/camera.py): with azimuth a and elevation e,
-the orbit offset is (cos e·sin a, sin e, −cos e·cos a), so the gaze direction
-is f = (−cos e·sin a, −sin e, cos e·cos a). Positive e therefore means
-"looking down" — exactly the orbit convention, which keeps the enter/exit
-hand-off continuous. Horizontal forward is fh = (−sin a, 0, cos a) and the
-screen-right vector is r = (−cos a, 0, −sin a) (matches pan()).
+the orbit offset is (cos e·sin a, sin e, −cos e·cos a), so the gaze is
+f = (−cos e·sin a, −sin e, cos e·cos a): positive e = "looking down" (orbit
+convention, enter/exit stay continuous). fh = (−sin a, 0, cos a); r = (−cos a, 0, −sin a).
 
 Deliberate quirks (see Functions.md §13):
-  * No collisions and no floor snap — the eye keeps the height it had when
-    walk started; movement is yaw-only (looking down doesn't slow you).
+  * No collisions and no floor snap — the eye keeps its start height and
+    movement is yaw-only, EXCEPT the rise/sink-to-height Ctrl+double walk.
   * While walking, the letters W/E/Q/S/D drive the walker, so the matching
     gizmo/duplicate/select-mode hotkeys are shadowed (Transform & View menus
-    still reach them; R for scale-gizmo does not clash and keeps working).
-    +/=/-/_ likewise: while walking they step the WALK SPEED instead of
-    growing/shrinking the gizmo (Ctrl chords keep resizing it).
+    still reach them; R for scale-gizmo does not clash). +/=/-/_ likewise:
+    they step the WALK SPEED instead of resizing the gizmo (Ctrl chords do).
   * Esc while walking is swallowed by walk mode, so a modal dialog open at
     the time needs a second Esc.
   * If something else moves the camera (scene load, Camera Home tween…) the
@@ -76,25 +72,24 @@ WORLD_LIMIT = 20000.0       # far-plane ceiling rail so a walker is always finda
 MOVE_TAU = 0.15             # s; velocity easing constant (accel/decel glide)
 LOOK_TAU = 0.08             # s; mouse-look easing constant (taps never jerk)
 GLIDE_MIN = 0.5             # u/s; below this a coasting axis snaps to rest
-# Ctrl+double-click auto-walk (§8): after the head turn the walker strides to
-# the splat pivot and stops at an arrival radius wide enough that the
-# velocity-glide overshoot never walks through the helper it was sent to.
+# Ctrl+double-click auto-walk (§8): the walker strides to the splat pivot and
+# stops inside an arrival radius that swallows the glide overshoot. A pivot
+# clearly off the eye's height squares up on its surface normal (see walk_to).
 WALK_TO_MIN_ARRIVE = 3.0    # floor on the stop radius, world units
 WALK_TO_COAST = 1.25        # × speed × MOVE_TAU: the exponential brake's run-off
+WALK_TO_STANDOFF = 12.0     # anchor this far in front of the face (square mode)
+WALK_TO_RISE = 8.0          # |pivot - eye| height gap arming climb OR sink
 
-# Qt key -> movement flag held in self._keys while pressed.
-# Space (rise) and Ctrl (sink) were aliases until 2026-12-20: Ctrl had to be
-# freed so Ctrl+LEFT-CLICK can pick a splat pivot without the walker sinking
-# while the modifier is held (Q/E cover rise/sink on their own).
+# Qt key -> movement flag held in self._keys while pressed. Space/Ctrl were
+# rise/sink aliases until 2026-12-20: Ctrl had to be freed for the pivot click.
 MOVE_KEYS = {
     Qt.Key_W: "fwd", Qt.Key_S: "back", Qt.Key_A: "left", Qt.Key_D: "right",
     Qt.Key_Q: "up", Qt.Key_E: "down",
     Qt.Key_Shift: "run",
 }
 
-# Qt key -> walk-speed step (2026-12-20): walking shadows gizmo grow/shrink —
-# +/- (also = / _ and the numpad ints; PySide6 lacks those Qt enum members)
-# tune the stride like the wheel.
+# Qt key -> walk-speed step (2026-12-20): walking shadows gizmo grow/shrink;
+# +/- (also = _ and the numpad ints) tune the stride like the wheel.
 SPEED_KEYS = {
     Qt.Key_Plus: +1, Qt.Key_Equal: +1, 0x1000004: +1,        # + = Key_Add
     Qt.Key_Minus: -1, Qt.Key_Underscore: -1, 0x1000005: -1,  # - _ Key_Subtract
@@ -105,23 +100,22 @@ _TEXT_WIDGETS = (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox,
                  QComboBox, QMenu)
 
 WALK_HELP = ("walk — WASD move · right-drag look · Shift sprint · Q/E rise/"
-             "sink · Ctrl+click a splat = new pivot on exit · Ctrl+double "
-             "faces and walks to it · wheel or +/- speed · "
-             "click/gizmo/keys still edit · Esc or / exits")
+             "sink · Ctrl+click = pivot, Ctrl+double walks to it & squares up "
+             "on the face · wheel/+/- speed · Esc or / exits; edits live")
 
 
 class WalkController(QObject):
     """Viewport-owned first-person mode. Lives on Viewport.walk; the keymap
     handler (window.py ``toggle_walk``) calls toggle()."""
 
-    # Class-level defaults: when a test tears its window down, Python GC can
-    # strip the instance dict while PySide6 still routes app-level events or
-    # timer ticks into this QObject — the guards below (and _ready) then keep
-    # the callbacks silent no-ops instead of raising inside the Qt event loop.
+    # Class-level defaults: GC can strip the instance dict of a torn-down test
+    # window while Qt still routes events/ticks here — these keep them no-ops.
     active = False
     _ready = False
     pivot = None
+    pivot_normal = None         # camera-side facet normal of the picked pivot
     _walk_to = None
+    _wall = None                # square-up stop anchor [x, y, z], see walk_to
 
     def __init__(self, viewport):
         super().__init__(viewport)
@@ -131,11 +125,11 @@ class WalkController(QObject):
         self.eye = [0.0, 0.0, 0.0]
         self.yaw = 0.0
         self.elev = 0.0
-        self.pivot = None                   # ctrl+click splat during walk: the
-                                            #   world point exit() re-anchors the
-                                            #   orbit rig on (consumed/cleared)
-        self._walk_to = None                # ctrl+double-click: auto-walk
-                                            #   steering target (see walk_to)
+        self.pivot = None                   # ctrl+click splat: the world point
+                                            #   exit() re-anchors the orbit on
+        self.pivot_normal = None            # its camera-side facet normal
+        self._walk_to = None                # ctrl+double-click auto-walk target
+        self._wall = None                   # climb/sink anchor on the normal
         self.vel = [0.0, 0.0, 0.0]        # smoothed walk velocity (u/s, world axes)
         self._yaw_t = 0.0                 # look targets the mouse drives; step()
         self._elev_t = 0.0                #   eases the real angles toward these
@@ -190,35 +184,26 @@ class WalkController(QObject):
         vp.update()
 
     def exit(self) -> None:
-        """Leave walk mode WITHOUT moving the camera.
-
-        The eye position and gaze direction are already what the last
-        _write_camera produced, so instead of re-deriving an orbit pose from a
-        clamped pitch and a horizontal pivot (which jerked the view — the bug
-        this replaces) we re-anchor the orbit pivot ON the current gaze ray at
-        the saved orbit distance, keeping the same azimuth/elevation.
-        OrbitCamera.position() then evaluates back to exactly the eye we were
-        standing at, so the rendered camera is unchanged; only the dolly arm
-        grows so the next wheel-dolly / pan behave at a normal distance.
-
-        A splat pivot queued by ctrl+click (see ``pivot``) takes the anchor
-        point from the clicked splat instead of the gaze ray: target = that
-        point, azimuth/elevation/distance solved from the target→eye offset so
-        position() STILL evaluates back to the eye — the view never jumps, but
-        every orbit from now on circles the splat."""
+        """Leave walk mode WITHOUT moving the camera: the eye and gaze match
+        the last _write_camera, so instead of re-deriving an orbit pose from
+        a clamped pitch and a horizontal pivot (the view-jerking bug this
+        replaced) we re-anchor the orbit ON the current gaze ray at the saved
+        distance — position() still evaluates to the eye, only the dolly arm
+        grows so later wheel-dolly / pan behave normally. A splat pivot
+        queued by ctrl+click (see ``pivot``) anchors on it: no jump, orbits
+        circle the splat."""
         vp = self.vp
         if not self.active:
             return
         c = vp.camera
         piv = self.pivot
-        self.pivot = None
+        self.pivot = self.pivot_normal = None
         if piv is not None:
             dx = self.eye[0] - piv[0]
             dy = self.eye[1] - piv[1]
             dz = self.eye[2] - piv[2]
             # Deliberately NOT _clamp_dist: the spec 100-unit floor would
-            # teleport a walker standing close to their splat. The first wheel
-            # dolly after exit clamps normally (see Functions.md §13).
+            # teleport a nearby walker; the first wheel dolly re-clamps (§13).
             d = max(math.sqrt(dx * dx + dy * dy + dz * dz), WALK_PIVOT)
             c.azimuth = math.atan2(dx, -dz)
             c.elevation = math.asin(max(-1.0, min(1.0, dy / d)))
@@ -246,11 +231,10 @@ class WalkController(QObject):
         self._timer.stop()
         self._keys.clear()
         self.vel = [0.0, 0.0, 0.0]
-        self._walk_to = None
-        # a pending splat pivot belongs to THIS walking session only: if the
-        # mode died any other way (external camera change, scene load) the
-        # point may not even exist in the new state anymore
-        self.pivot = None
+        self._walk_to = self._wall = None
+        # a pending splat pivot belongs to THIS walking session only: dying
+        # any other way, the point may not exist in the new state anymore
+        self.pivot = self.pivot_normal = None
         vp = self.vp
         vp.setMouseTracking(False)
         if self._old_cursor is not None:
@@ -262,8 +246,7 @@ class WalkController(QObject):
 
     # ------------------------------------------------------------------ camera
     def _write_camera(self) -> None:
-        """Project walk state onto the OrbitCamera: target = eye + gaze·pivot
-        so position() comes back exactly as the eye."""
+        """target = eye + gaze·pivot, so position() comes back as the eye."""
         c = self.vp.camera
         ce = math.cos(self.elev)
         c.azimuth = self.yaw
@@ -309,7 +292,7 @@ class WalkController(QObject):
         if move != "run":
             # any real movement key takes over from a Ctrl+double auto-walk;
             # Shift alone only changes the stride, so sprint stays usable
-            self._walk_to = None
+            self._walk_to = self._wall = None
         if et == QEvent.KeyPress:
             self._keys.add(move)
         else:
@@ -317,9 +300,8 @@ class WalkController(QObject):
         return True
 
     def _capturable(self, obj) -> bool:
-        """Capture only inside the main window's widget chain (docked or
-        floating outliner included); never in text editors, menus, spinners,
-        combos or foreign top-levels such as the gallery or file dialogs."""
+        """Capture only inside the main window's widget chain (outliner
+        included); never text editors, menus, spinners or foreign top-levels."""
         if not isinstance(obj, QWidget) or isinstance(obj, _TEXT_WIDGETS):
             return False
         mw = self.vp.window()
@@ -329,18 +311,16 @@ class WalkController(QObject):
         return outliner is not None and outliner.isAncestorOf(obj)
 
     def prime_look(self) -> None:
-        """Call when a right-drag look starts: seed the warp reference with the
-        cursor's live position so the first move yields a small delta instead
-        of a jump from wherever the last look left it. Taking over the gaze
-        also ends any Ctrl+double auto-walk — the user has the controls now."""
-        self._walk_to = None
+        """Call when a right-drag look starts: seed the warp reference from the
+        cursor's live position so the first delta is small, not a jump.
+        Taking over the gaze also ends any Ctrl+double auto-walk."""
+        self._walk_to = self._wall = None
         self._warp = self._cursor_xy()
 
     def look(self, ev) -> bool:
-        """Right-drag mouse-move entry point (viewport.mouseMoveEvent). Returns
-        True when the view changed. The cursor is re-centred after every real
-        look so travel never runs out at the screen edge; the synthetic
-        move-event that follows hits the dead zone below."""
+        """Right-drag move entry (viewport.mouseMoveEvent); True when the view
+        changed. The cursor is re-centred after every real look so travel
+        never runs out at the screen edge; the synthetic move hits the dead zone."""
         gp = ev.globalPosition()
         cur = (float(gp.x()), float(gp.y()))
         if self._warp is None:
@@ -357,20 +337,17 @@ class WalkController(QObject):
         return True
 
     def look_pixels(self, dx: float, dy: float) -> None:
-        """Mouse right looks right, mouse down looks down (e = orbit
-        elevation, positive = down). Only the TARGET angles move here; the
-        per-tick easing in step() turns raw event streams into smooth motion."""
+        """Mouse right looks right, mouse down looks down (e positive = down).
+        Only the TARGET angles move; step() eases the real ones each tick."""
         self._yaw_t += dx * LOOK_SENS
         self._elev_t = max(-PITCH_LIMIT,
                            min(PITCH_LIMIT, self._elev_t + dy * LOOK_SENS))
 
     def face(self, point) -> bool:
-        """Aim the gaze TARGET at a world point (the Ctrl+double-click
-        gesture, §8): the eye stays put and step()'s existing look-easing
-        swings the head over, so the turn reads like a fast mouse-look,
-        not a snap. Yaw unwraps onto the branch nearest the current TARGET,
-        so turning behind never takes the long way round.
-        Returns False (no change) for a degenerate zero-length gaze vector."""
+        """Aim the gaze TARGET at a world point (Ctrl+double-click, §8): the
+        eye stays put and step()'s look-easing swings the head over — a fast
+        mouse-look, not a snap. Yaw unwraps onto the nearest branch so turning
+        behind takes the short way. False for a zero-length gaze vector."""
         dx = point[0] - self.eye[0]
         dy = point[1] - self.eye[1]
         dz = point[2] - self.eye[2]
@@ -389,13 +366,19 @@ class WalkController(QObject):
             self.vp.update()
         return True
 
-    def walk_to(self, point) -> None:
-        """Auto-walk steering for the Ctrl+double-click gesture (§8): each
-        tick step() re-aims at `point` and drives forward, coasting to rest
-        inside an arrival radius (speed-dependent so the exponential brake's
-        run-off never walks past the helper). Any movement key press or a
-        right-drag look cancels it; so does leaving/disarming walk mode."""
+    def walk_to(self, point, normal=None) -> None:
+        """Auto-walk steering for the Ctrl+double-click gesture (§8): step()
+        re-aims at `point` each tick and drives toward it, coasting to rest
+        inside an arrival radius that swallows the brake's run-off. With the
+        pivot's horizontal surface `normal` it squares up instead: the stop
+        anchor floats WALK_TO_STANDOFF off the face ON that normal at the
+        pivot's own height — a wall point far above OR below the eye is met
+        eye-to-eye, looking straight into it. Keys / look-drag / disarm cancel."""
         self._walk_to = [float(v) for v in point]
+        self._wall = None if normal is None else [
+            self._walk_to[0] + normal[0] * WALK_TO_STANDOFF, self._walk_to[1],
+            self._walk_to[2] + normal[2] * WALK_TO_STANDOFF]
+        self.face(point)
         self.vp.update()
 
     def speed_step(self, delta: float) -> None:
@@ -420,9 +403,8 @@ class WalkController(QObject):
     # ------------------------------------------------------------------ motion
     def step(self, dt: float | None = None) -> None:
         """16 ms tick while active (tests pass an explicit dt): ease yaw/pitch
-        toward the mouse targets, glide the velocity toward the key-desired
-        vector (both exponential, tau-tuned), then integrate. A tick with no
-        movement on any front stays silent — no repaint, no camera write."""
+        toward their targets, glide the velocity toward the desired vector
+        (both exponential, tau-tuned), then integrate. Idle ticks stay silent."""
         if not getattr(self, "_ready", False) or not getattr(self, "active", False):
             return
         now = time.perf_counter()
@@ -449,14 +431,11 @@ class WalkController(QObject):
         # ---- velocity: desired from held keys, damped both ways ----
         keys = self._keys
         wt = self._walk_to
-        if wt is not None:
-            # Ctrl+double-click auto-walk (§8): keep re-aiming at the splat
-            # pivot and stride toward it. Arrival: the exponential brake's
-            # remaining run-off is exactly |vel|·MOVE_TAU, so stopping when
-            # the horizontal gap fits that plus a small floor parks us AT
-            # the helper — sprint included (a faster approach simply starts
-            # the glide earlier). Desired velocity is faked, NOT self._keys;
-            # any real key press cancels this in eventFilter anyway.
+        wall = self._wall
+        if wt is not None and wall is None:
+            # Classic Ctrl+double auto-walk (§8): stride toward the pivot,
+            # releasing when the gap fits the brake's |vel|·MOVE_TAU run-off
+            # plus a floor — parks AT the helper; faked keys, real presses cancel.
             self.face(wt)
             gd = math.hypot(wt[0] - self.eye[0], wt[2] - self.eye[2])
             hv = math.hypot(self.vel[0], self.vel[2])
@@ -480,6 +459,27 @@ class WalkController(QObject):
         if hl > 1e-9:                           # diagonal keeps the same speed
             dx, dz = dx / hl * v, dz / hl * v
         dy = (v if "up" in keys else 0.0) + (-v if "down" in keys else 0.0)
+        if wt is not None and wall is not None:
+            # rise/sink-and-square-up (§8): the gaze rides the pivot while
+            # the eye glides to the standoff anchor ON the surface normal —
+            # faked up/down covers BOTH heights, each axis released inside
+            # its brake window; at rest the gaze settles LEVEL onto the
+            # pivot: orthogonal to the face, never tilted at it from height.
+            self.face(wt)
+            cb = MOVE_TAU * WALK_TO_COAST
+            xb = WALK_TO_MIN_ARRIVE + cb * math.hypot(self.vel[0], self.vel[2])
+            yb = WALK_TO_MIN_ARRIVE + cb * abs(self.vel[1])
+            gx, gz = wall[0] - self.eye[0], wall[2] - self.eye[2]
+            gy, hl = wall[1] - self.eye[1], math.hypot(gx, gz)
+            if hl <= xb and abs(gy) <= yb:
+                self._walk_to = self._wall = None
+                self.face((wt[0], self.eye[1], wt[2]))   # level onto the face
+                self.vp.on_status("walk: arrived at the splat pivot")
+                dx = dy = dz = 0.0
+            else:
+                dx = v * gx / hl if hl > xb else 0.0
+                dz = v * gz / hl if hl > xb else 0.0
+                dy = v if gy > yb else (-v if gy < -yb else 0.0)
         kv = 1.0 - math.exp(-dt / MOVE_TAU)
         resting = (dx, dy, dz) == (0.0, 0.0, 0.0)
         for i, want in enumerate((dx, dy, dz)):

@@ -20,7 +20,12 @@ error in px for every pick.
 The gesture: while WALK mode is active, Ctrl+left-click finds that splat,
 floats the insertion helper (``axis_marker`` + ``axis_marker_y``) onto it, and
 queues the point on ``walk.pivot`` — the next walk exit re-anchors the orbit
-rig there (app/walk.py). The walk itself is untouched: the walker owns
+rig there (app/walk.py). The pick also resolves the splat's thin-axis surface
+normal: Ctrl+double-click on a point clearly ABOVE or BELOW the eye walks
+there the rise/sink-and-square-up way — climb or sink to the point's height
+and stand on that normal, arriving orthogonal to the face instead of tilting
+at it from off-height (see walk_to).
+The walk itself is untouched: the walker owns
 camera.target every tick, so the pivot only lands when walking ends.
 
 Cost model: the scan runs on click only, in fixed-size numpy chunks over the
@@ -40,6 +45,8 @@ from PySide6.QtCore import Qt
 
 from mindmap.app.viewport_splat_bundle import is_bundle_path
 from mindmap.app.viewport_splats import SPLAT_NEAR
+from mindmap.app.walk import WALK_TO_RISE
+from mindmap.assets.splat_math import qrot_wxyz
 from mindmap.render.matrix import look_at, perspective
 from mindmap.spec_constants import CAMERA
 
@@ -144,6 +151,38 @@ def splat_ray_hit(payload, model, o, d, focal_px, **kw):
     return hits[0] if hits else None
 
 
+def splat_face_normal(payload, model, index):
+    """Unit world-space direction of the picked splat's THIN covariance axis
+    — the face normal the user sees, since 3DGS splats lie flat on the
+    captured surface. The shader builds Sigma = R^T S^2 R with R's GLSL
+    columns as the standard wxyz rotation, so the ellipsoid axis k is the
+    local e_k rotated by the splat quaternion (qrot_wxyz) — then mapped by
+    the node transform. Only DISC-like splats qualify: puffy blobs (or
+    needles, whose thin axis is arbitrary) return None so the caller falls
+    back to the pick ray; same when the payload lacks usable quat/scale."""
+    Q, S = payload.get("quat"), payload.get("scale")
+    if Q is None or S is None or index is None \
+            or index >= len(Q) or index >= len(S):
+        return None
+    q = np.asarray(Q[index], "f8")
+    s = np.abs(np.asarray(S[index], "f8"))
+    if q.shape != (4,) or s.shape != (3,) \
+            or not np.all(np.isfinite(q)) or not np.all(np.isfinite(s)):
+        return None
+    nq = float(np.linalg.norm(q))
+    if nq < 1e-9:
+        return None
+    srt = np.sort(s)
+    if srt[0] > 0.5 * srt[2] or srt[1] < 0.6 * srt[2]:
+        return None                       # not a flat facet: axis is noise
+    e = np.zeros(3)
+    e[int(np.argmin(s))] = 1.0
+    A = np.asarray(model, "f8")[:3, :3]
+    n = A @ qrot_wxyz(q / nq, e)          # thin axis: local -> payload -> world
+    L = float(np.linalg.norm(n))
+    return tuple(float(v) for v in n / L) if L > 1e-9 else None
+
+
 class SplatPickMixin:
     """Viewport mixin: splat-face hit-testing + the pivot gesture. Needs the
     PickMixin ray/AABB helpers, the SplatMixin node list/model, the bundle
@@ -199,7 +238,9 @@ class SplatPickMixin:
         cursor, or None. Cross-payload merge applies the SAME front-shell band
         + centring, so a nearer asset's grazing edge cannot beat a solidly
         centred splat a hair behind it. Returns ``{"payload", "index",
-        "point", "dist", "perp"}``."""
+        "point", "dist", "perp", "normal"}`` — normal = the picked splat's
+        thin-axis world normal flipped toward the camera (None when the
+        payload cannot supply it)."""
         o, d = self._ray(x, y)
         focal = self._splat_focal_px()
         found = []
@@ -207,15 +248,19 @@ class SplatPickMixin:
             if self._splat_bbox_reject(o, d, payload, M):
                 continue
             for hit in splat_ray_hits(payload, M, o, d, focal):
-                found.append((hit, payload))
+                found.append((hit, payload, M))
         if not found:
             return None
         tmin = min(h[0][0] for h in found)
         pool = [f for f in found if f[0][0] <= tmin + _pick_band(tmin, focal)]
-        (t, idx, point, perp), payload = min(pool, key=lambda f: (f[0][3],
-                                                                  f[0][0]))
+        (hit, payload, M) = min(pool, key=lambda f: (f[0][3], f[0][0]))
+        (t, idx, point, perp) = hit
+        n = splat_face_normal(payload, M, idx)
+        if n is not None and (n[0] * (o[0] - point[0]) + n[1] * (o[1] - point[1])
+                              + n[2] * (o[2] - point[2])) < 0.0:
+            n = (-n[0], -n[1], -n[2])      # two-sided: keep the camera's side
         return {"payload": payload, "index": idx, "point": point,
-                "dist": t, "perp": perp}
+                "dist": t, "perp": perp, "normal": n}
 
     # ------------------------------------------------------------- diagnostics
     def _splat_screen_px(self, p):
@@ -241,17 +286,43 @@ class SplatPickMixin:
 
     def splat_pivot_double(self, e) -> bool:
         """mouseDoubleClickEvent hook: Ctrl+double-click = the same pivot
-        gesture AND the walker turns its head to face the splat (eye stays
-        planted; step()'s look-easing animates the turn)."""
+        gesture AND the walker walks TO it: it turns to face the splat and
+        strides over. When the picked point stands clearly ABOVE or BELOW the
+        eye and its face reads as a wall (horizontal-ish surface normal),
+        walk_to takes the rise/sink-and-square-up path (§8): the eye climbs
+        or sinks to the point's own height and rests WALK_TO_STANDOFF out ON
+        the surface normal, so the arrival view looks straight INTO the face
+        — orthogonal to it — instead of craning up at a high wall point from
+        the floor (or staring down at a low one from hover)."""
         if not (self.walk.active and e.modifiers() & Qt.ControlModifier):
             return False
-        if not self.pivot_splat_at(e.position().x(), e.position().y()):
+        x, y = e.position().x(), e.position().y()
+        if not self.pivot_splat_at(x, y):
             return False
-        self.walk.face(self.walk.pivot)
-        self.walk.walk_to(self.walk.pivot)
-        self.on_status("walk: turning to face the splat pivot and walking to it "
-                       "— any movement key takes over")
+        w = self.walk
+        n = (self._approach_normal(x, y) if w.pivot is not None
+             and w.eye is not None
+             and abs(w.pivot[1] - w.eye[1]) >= WALK_TO_RISE else None)
+        w.walk_to(w.pivot, n)
+        self.on_status("walk: turning to the splat pivot and walking there — "
+                       "any movement key takes over")
         return True
+
+    def _approach_normal(self, x, y):
+        """Horizontal, viewer-side unit normal at the queued pivot: the
+        picked splat's thin axis projected onto the walking plane when it
+        leans wall-like, else (payload without a normal) the reverse pick
+        ray ≈ the viewing direction. None when the available direction is
+        (nearly) VERTICAL — a flat floor/table facet or a straight-down ray
+        — because then there is no face to square up against."""
+        n = getattr(self.walk, "pivot_normal", None)
+        if n is None:
+            _, d = self._ray(x, y)
+            hx, hz = -float(d[0]), -float(d[2])
+        else:
+            hx, hz = n[0], n[2]
+        hl = math.hypot(hx, hz)
+        return None if hl < 0.2 else (hx / hl, 0.0, hz / hl)
 
     def pivot_splat_at(self, x, y) -> bool:
         """The Ctrl+click gesture (walk mode): float the insertion helper onto
@@ -265,6 +336,7 @@ class SplatPickMixin:
         self.axis_marker = [px, pz]
         self.axis_marker_y = py
         self.walk.pivot = [px, py, pz]
+        self.walk.pivot_normal = hit.get("normal")
         sx, sy = self._splat_screen_px((px, py, pz))
         off = math.hypot(sx - x, sy - y)
         self.on_status(f"splat pivot ({px:.1f}, {py:.1f}, {pz:.1f}) · {off:.1f} px "

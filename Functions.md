@@ -290,6 +290,16 @@ Lighting: two directional lights (pure blue + 0x002288, intensity 3), ambient
   internal parts produce ONE clean border with no lines across the surface.
   Only **link arrows** still get the small yellow wire box (their tiny cones
   would read as a blob). Clicking empty ground deselects.
+- **Splat overlap rule** (2026-12-20): a splat asset's pick box is only the
+  coarse robust AABB around a point cloud, so pure nearest-hit made every
+  topic/GLB asset **intersecting a splat cluster** unclickable — the box's
+  front face always won. A splat box now only claims the click when it
+  *fully occludes* the nearest other hit (that hit lies behind the box's
+  exit plane). A topic embedded in the cluster — or a GLB asset inside it —
+  selects normally; clicking the cluster where nothing else is hit still
+  selects the splat, as does a cluster genuinely in front; GLB-vs-topic and
+  the other nearest orderings are unchanged. Mirrored in the exported
+  viewer (`mm-pick.js`).
 - **Shift + left-click**: multi-select, buffered to the **last two** picks —
   this is the ingredient for link creation (§5). The shift-clicked pick ALSO
   becomes the active selection: the gizmo moves to it, its outline goes bright
@@ -1021,7 +1031,9 @@ adjustable **live** through a small modeless dialog (`app/clipping.py`).
 - **Entity parity**: splats are full asset entities — click-select, gizmo
   move/rotate/scale, `d` duplicate, `Delete`, titles (`t`), image
   attachments (§6.12), optional point lights (`l`), colours (`c`), sub-scene
-  links, and undo, all through the same `asset_nodes` machinery.
+  links, and undo, all through the same `asset_nodes` machinery. Click-select
+  obeys the §4 splat overlap rule: topics and GLB assets embedded in a
+  cluster's AABB win over the cluster itself.
 - **Single-splat face picking** (`app/viewport_splat_pick.py`, walk mode
   Ctrl+click, §8): beyond the AABB click-select, a dedicated ray-vs-centres
   scan resolves the ONE Gaussian under the cursor — every visible capture and
@@ -1607,7 +1619,19 @@ drop-in survives a re-import.
   press or right-drag look cancels the auto-walk (Shift alone only changes the
   stride — sprint stays usable); arrival is decided from the *actual* velocity
   (remaining brake run-off = |vel|·τ + 3-unit floor), so it parks near the
-  helper instead of walking through it, at any speed. On arrival the status
+  helper instead of walking through it, at any speed.
+  **Off-height pivots take the rise/sink-and-square-up path** (fix 2026-12-20): the pick
+  now also resolves the clicked splat's thin-axis **surface normal**
+  (`splat_face_normal` — only disc-shaped splats qualify; puffy blobs and
+  needles fall back to the horizontal *reverse pick ray*), and when the point
+  stands `WALK_TO_RISE` (8) units or more above OR below the eye, `walk_to` floats a
+  stop anchor `WALK_TO_STANDOFF` (12) units off the face ON that normal **at
+  the pivot's own height**: the eye climbs or sinks to it (the stride fakes its own
+  Q/E press with a vertical brake window) and arrival settles the gaze *level*
+  onto the pivot. A point high OR low on a wall is therefore met eye-to-eye, looking
+  straight INTO the face — orthogonal to it — instead of craning up at it from the
+  floor or staring down at it from a hover. Flat floor facets (vertical normals)
+  and short height gaps keep the classic yaw-only stride. On arrival the status
   reads "walk: arrived at the splat pivot" and the exit-pivot stays armed.
   The turn unwraps yaw across the ±π seam so it always takes the short way:
   an east-side wall click leaves you looking east.
@@ -1774,7 +1798,7 @@ the tree forwards every press to the keymap/menu chain first (§2).
 | `[` / `]` | Camera pose history prev / next |
 | `` ` `` (backtick) | Diagnostics overlay on/off: bounding boxes of the visible splat-bundle blocks; green = the 12 nearest, dark red = the rest (§7.1a) |
 | `*` | LOD ring overlay on/off: wire spheres around the eye at each ring boundary, visible blocks coloured by wanted LOD level (§7.1a) |
-| `/` | **Walk mode** on/off — first-person WASD move + **right-drag** look, Q/E rise/sink, **Ctrl+click a splat** = pivot + marker on that face at exit, **Ctrl+double-click** faces it and walks to it; editing stays live (§8) |
+| `/` | **Walk mode** on/off — first-person WASD move + **right-drag** look, Q/E rise/sink, **Ctrl+click a splat** = pivot + marker on that face at exit, **Ctrl+double-click** faces it and walks to it — a pivot clearly above or below the eye is met at its own height, looking orthogonal into the face; editing stays live (§8) |
 | `Ctrl+Enter` | (inside text popup) commit text / create topic |
 | `F12` | Toggle **fullscreen viewport mode** — whole display, chrome hidden (§2) |
 | `Esc` | (inside text popup) close + revert un-applied preview · exit fullscreen mode (§2) · exit walk mode first (§8) |
@@ -1813,7 +1837,7 @@ viewport keys even when the gallery is open beside the 3D view.
 
 | Input | Action |
 |---|---|
-| Left-click | Select object (edit mode ON) — incl. **link arrows** |
+| Left-click | Select object (edit mode ON) — incl. **link arrows**; topics/GLB assets embedded in a splat cluster's box beat the splat (§4) |
 | Shift+left-click | Multi-select last two picks **and** set the active one (outline/gizmo follow) → `l` links topics |
 | Double-click object | Fly to it (1500 ms, pose recorded); **video-distill topics also seek the source video to their timestamp** (§6.14) |
 | Double-click link arrow | Release its anchor to the auto midpoint (undoable); unpinned → normal fly |
@@ -1825,7 +1849,7 @@ viewport keys even when the gallery is open beside the 3D view.
 | Walk mode: right-drag | Look around — cursor re-centred while the button is held (§8) |
 | Walk mode: left-click / drag | Select objects and drag the gizmo — editing stays live (§8) |
 | Walk mode: Ctrl+left-click splat | Float the insertion helper onto that **single splat face** (never the asset root) and queue it as the orbit pivot for the walk exit (§7.1, §8) |
-| Walk mode: Ctrl+double-click splat | Same pivot gesture **and** the walker turns to face the splat, then walks to it (any movement key or a look-drag takes over; arrival auto-stops) (§8) |
+| Walk mode: Ctrl+double-click splat | Same pivot gesture **and** the walker turns to face the splat, then walks to it (any movement key or a look-drag takes over; arrival auto-stops). Off-height wall points: the rise/sink-and-square-up auto-walk climbs or sinks to the pivot's height and rests on its surface normal, ending orthogonal to the face (§8) |
 | Walk mode: wheel | Tune walk speed (10–1200 u/s) instead of dollying (§8) |
 | Walk mode: `+`/`=`/`-`/`_` | Step walk speed up / down (same 15% notch as the wheel) — shadows the gizmo grow/shrink keys while walking; `Ctrl+ +` / `Ctrl+ -` still resize the gizmo (§8) |
 | Gizmo drag | Move/rotate/scale with live link-curve rebuild |
@@ -2117,7 +2141,12 @@ viewport keys even when the gallery is open beside the 3D view.
   re-aiming each tick, so if you start it while facing away the path curves
   onto the target during the head turn; and any movement key cancels it —
   Shift alone does not (sprint toward the marker works), Space/Ctrl no longer
-  move the walker at all.
+  move the walker at all. The rise/sink-and-square-up leg arms symmetrically:
+  a |pivot − eye| height gap ≥ 8 units AND a horizontal approach direction
+  (disc-splat thin axis, else the reverse pick ray). Vertical disc facets —
+  floor/table tops — never arm it, and small height gaps keep the classic
+  floor-height stride; from a hover, a low pick whose splat has no usable
+  normal may still sink toward its height via the ray fallback.
 - **Not wired**: USDZ export/import existed latently in the web bundle and is
   not exposed here.
 - **Known gaps** (PLAN §7): framing-matched SSIM harness (Phase 13),
@@ -2137,7 +2166,7 @@ viewport keys even when the gallery is open beside the 3D view.
 | Outliner tree classes (branch-safe tree, Icon-column delegate) | `src/mindmap/app/outline_view.py` |
 | Menu bar + controls sheet | `src/mindmap/app/menubar.py` |
 | Keyboard registry | `src/mindmap/app/keymap.py` |
-| Mouse, picking, selection | `src/mindmap/app/viewport.py`, `viewport_pick.py` |
+| Mouse, picking, selection | `src/mindmap/app/viewport.py`, `viewport_pick.py` (splat-vs-topic overlap rule §4, twin `htmlexport/static/mm-pick.js`, tests `tests/unit/test_pick_splat_overlap.py`) |
 | Selection stroke (silhouette mask + post edge) | `src/mindmap/app/viewport_outline.py`, `app/shaders.py` (`FRAG_SEL_OUTLINE`), `viewport_postfx.py` |
 | Link curves + draggable arrow anchors | `src/mindmap/render/procedural.py` (`link_anchor`), `src/mindmap/render/sceneops.py` (`LinkHelperAdapter`), `viewport_paint.py` (`_rebuild_dynamic`) |
 | Edits: add/delete/duplicate, **links**, tours, camera api | `src/mindmap/app/viewport_actions.py` |
@@ -2145,8 +2174,8 @@ viewport keys even when the gallery is open beside the 3D view.
 | **Re-Arrange Map (§6.15)**: timestamp order + no-overlap layout | pure algorithm `src/mindmap/render/relayout.py` (networkx forest + `spring_layout` seed → AABB relax → compact → scale-out; deps `networkx`+`numpy`), tuning knobs + clamp `src/mindmap/render/spring_tuning.py`, sliders popup `src/mindmap/app/relayout_tuning.py`, viewport action + window helper `src/mindmap/app/viewport_relayout.py`, tests `tests/unit/test_relayout.py` + `tests/unit/test_relayout_tuning.py` |
 | **Camera Clipping Planes (§6.16)**: live near/far sliders | state + clamps `src/mindmap/render/camera.py` (`set_clipping`), viewport action `app/viewport_actions.py`, modeless dialog `src/mindmap/app/clipping.py`, consumers `viewport_paint.py`/`viewport_pick.py`/`viewport_postfx.py`, tests `tests/unit/test_clipping.py` |
 | **Free Zoom (View)**: dolly clamp 100–800 → 5–20000 | state + rails `src/mindmap/render/camera.py` (`free_zoom`, `set_free_zoom`, `FREE_MIN/MAX_DISTANCE`), viewport action `app/viewport_actions.py` (`toggle_free_zoom`), menu toggle `app/menubar.py`, action `app/window.py`, tests `tests/unit/test_free_zoom.py` |
-| **Walk mode (`/`, §8)**: first-person WASD + right-drag look, editing stays live | controller + movement/speed-key filter `src/mindmap/app/walk.py` (`WalkController`, `MOVE_KEYS` + `SPEED_KEYS`), binding `app/keymap.py` (`toggle_walk`; `+`/`-` gizmo rows note the walk shadow), viewport hooks `app/viewport.py` (RMB-look branch in move, selection/gizmo still live, dblclick arrow-release, wheel→speed), handler `app/window.py`, tests `tests/unit/test_walk_mode.py` + `tests/unit/test_keymap_contract.py` |
-| **Splat pivot gesture (§7.1/§8/§12)**: Ctrl+click picks one Gaussian face, floats the insertion helper, re-anchors the orbit on walk exit; Ctrl+double also turns to face it AND auto-walks there | pure scan `splat_ray_hit(s)` + `SplatPickMixin` `src/mindmap/app/viewport_splat_pick.py`, hooks `app/viewport.py` (`mousePressEvent`/`mouseDoubleClickEvent`), exit anchor `app/walk.py` (`pivot`), gaze aim `walk.WalkController.face`, auto-walk steering `walk.WalkController.walk_to` + `step()` arrival, marker height `app/viewport_paint.py` + `app/viewport_actions.py`, export `htmlexport/collect.py` + `static/mm-scene.js`, tests `tests/unit/test_splat_pick.py` |
+| **Walk mode (`/`, §8)**: first-person WASD + right-drag look, editing stays live | controller + movement/speed-key filter `src/mindmap/app/walk.py` (`WalkController`, `MOVE_KEYS` + `SPEED_KEYS`), binding `app/keymap.py` (`toggle_walk`; `+`/`-` gizmo rows note the walk shadow), viewport hooks `app/viewport.py` (RMB-look branch in move, selection/gizmo still live, dblclick arrow-release, wheel→speed), handler `app/window.py`, tests `tests/unit/test_walk_mode.py` + `tests/unit/test_walk_rise.py` + `tests/unit/test_keymap_contract.py` |
+| **Splat pivot gesture (§7.1/§8/§12)**: Ctrl+click picks one Gaussian face, floats the insertion helper, re-anchors the orbit on walk exit; Ctrl+double also turns to face it AND auto-walks there (off-height pivots: rise/sink-and-square-up on the face normal) | pure scan `splat_ray_hit(s)` + surface normal `splat_face_normal` + `SplatPickMixin` `src/mindmap/app/viewport_splat_pick.py`, hooks `app/viewport.py` (`mousePressEvent`/`mouseDoubleClickEvent`), exit anchor `app/walk.py` (`pivot`), gaze aim `walk.WalkController.face`, auto-walk steering `walk.WalkController.walk_to` + `step()` arrival (rise/sink mode: `pivot_normal` → `_wall` anchor, `WALK_TO_STANDOFF/_RISE`), marker height `app/viewport_paint.py` + `app/viewport_actions.py`, export `htmlexport/collect.py` + `static/mm-scene.js`, tests `tests/unit/test_splat_pick.py` + `tests/unit/test_walk_rise.py` |
 | Sub-scenes (`o`): seed, folder naming, link persistence | `src/mindmap/app/subscene.py` |
 | HTML viewer export: scenes/assets/textures packing, payload, viewer | `src/mindmap/htmlexport/` (`collect.py`, `build.py`, `bake.py`, `pack.py`, `style.py` + `static/*.js`), GUI glue `src/mindmap/app/export_html.py`, CLI `--export-html` / `MINDMAP_EXPORT` |
 | Image attachments: uid store, sidecar tags, search | `src/mindmap/images.py` (Qt-free), `src/mindmap/app/images_ui.py` |
