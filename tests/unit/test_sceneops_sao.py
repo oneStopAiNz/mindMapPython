@@ -3,8 +3,8 @@
 import numpy as np
 
 from mindmap.render.sao import FRAG_SAO, blur_offsets, blur_weights
-from mindmap.render.sceneops import (PoseHistory, ground_plane_hit, resolve_place,
-                                     tour_step)
+from mindmap.render.sceneops import (PoseHistory, ground_plane_hit,
+                                     place_at_marker, resolve_place, tour_step)
 
 
 # ------------------------------------------------------------------ PoseHistory
@@ -76,6 +76,14 @@ def test_resolve_place_zero_swap_quirk():
     assert resolve_place([0, 70, 0], (300, -200)) == [300, 70, -200]
     assert resolve_place([5, 70, 9], (300, -200)) == [5, 70, 9]
     assert resolve_place([0, 70, 9], (300, -200)) == [300, 70, 9]
+
+
+def test_place_at_marker_follows_floated_helper():
+    # splat pivot floated the helper mid-air: y rides along; on the ground the
+    # default height stays (the §7.5 x/z swap quirk untouched either way)
+    assert place_at_marker([0, 70, 0], (300, -200), 143.5, True) == [300, 143.5, -200]
+    assert place_at_marker([0, 70, 0], (300, -200), 0.5, False) == [300, 70, -200]
+    assert place_at_marker([5, 70, 9], (300, -200), 4.0, True) == [5, 4.0, 9]
 
 
 # ------------------------------------------------------------------ SAO pass config

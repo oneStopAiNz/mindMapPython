@@ -22,8 +22,8 @@ from pathlib import Path
 
 STATIC = Path(__file__).resolve().parent / "static"
 JS_ORDER = ("mm-math.js", "mm-shaders.js", "mm-gl.js", "mm-payload.js",
-            "mm-camera.js", "mm-pick.js", "mm-splat.js", "mm-scene.js",
-            "mm-viewer.js")
+            "mm-camera.js", "mm-pick.js", "mm-splat.js", "mm-walk.js",
+            "mm-scene.js", "mm-viewer.js")
 _CHUNK = 3 * 1024 * 1024          # base64-safe chunk (multiple of 3)
 
 
@@ -107,6 +107,10 @@ def _html_head(title: str, css: str, js: str) -> str:
         'click select · shift+click multi-select · double-click fly<br>'
         '<b>f</b> focus selection · <b>o</b> open sub-scene · '
         '<b>i</b> attached images<br>'
+        '<b>/</b> walk mode — WASD + Q/E rise/sink, Shift sprint, '
+        'right-drag look<br>'
+        'walk: <b>Ctrl+click</b> picks a splat pivot · '
+        '<b>Ctrl+double-click</b> walks to it · wheel/+/- speed<br>'
         '<b>Esc/Backspace</b> back to the parent scene · Alt+←/→/Home history<br>'
         '3D models and Gaussian splats render exactly as in the app<br>'
         'press H to hide this panel</div>'

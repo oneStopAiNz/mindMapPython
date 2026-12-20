@@ -149,6 +149,9 @@ class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
         # insertion-helper height: ground by default; a walk-mode splat pivot
         # floats it to the clicked splat's y (viewport_splat_pick)
         self.axis_marker_y = 0.5
+        # True while the helper is FLOATED off the ground (splat pivot): Add
+        # Topic then places the topic AT the helper, height included.
+        self.axis_marker_floats = False
         self.sao_enabled = True
         self.fog_enabled = True       # View ▸ Black Fog (§9): exp2 depth fog
         self._u_time = 0.0

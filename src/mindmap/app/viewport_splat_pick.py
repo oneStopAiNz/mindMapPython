@@ -335,6 +335,7 @@ class SplatPickMixin:
         px, py, pz = (float(v) for v in hit["point"])
         self.axis_marker = [px, pz]
         self.axis_marker_y = py
+        self.axis_marker_floats = True   # Add Topic honours the floated height
         self.walk.pivot = [px, py, pz]
         self.walk.pivot_normal = hit.get("normal")
         sx, sy = self._splat_screen_px((px, py, pz))

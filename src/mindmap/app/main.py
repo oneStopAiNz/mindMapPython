@@ -1,14 +1,17 @@
 """MindMapApp entry point.
 
     mindmapapp [--check] [--screenshot out.png] [scene.json]
-    mindmapapp [scene.json] --export-html out.html [--split]
+    mindmapapp [scene.json] --export-html out.html [--split] [--lod N]
 
 --check        headless self-test (deps, bundled assets, contract values)
 --screenshot   boot the GUI, capture the viewport after the first frames, quit
                (CI smoke for the Qt<->moderngl bridge; needs a GL-capable session)
 --export-html  headless: pack the scene (+ its 'o' sub-scene graph, GLB
-               geometry, textures, colours, cameras) into one self-sustaining
-               HTML viewer file, then exit — no window, no GPU context
+               geometry, textures, colours, cameras, SOG LOD bundles baked to
+               one splat level) into one self-sustaining HTML viewer file,
+               then exit — no window, no GPU context
+--lod          with --export-html: bundle LOD level to bake (0 = finest;
+               default = each bundle's coarsest, like the app's Stage A)
 
 When scene.json is given, the default boot map (topics + skyline fillers) is
 never built; the file streams in through the floating progress wheel
@@ -106,8 +109,10 @@ def _env_tune_runtime(runtime: dict) -> dict:
 
 
 def export_cli(scene: str | None, out: str, split: bool = False,
-               assets: str | None = None) -> int:
-    """Headless HTML export: scene file (or the boot map) -> single viewer."""
+               assets: str | None = None, lod: int | None = None) -> int:
+    """Headless HTML export: scene file (or the boot map) -> single viewer.
+    ``lod`` picks the SOG bundle level to bake (0 = finest; default = the
+    bundle's coarsest, the set the app always draws)."""
     from mindmap.htmlexport import (boot_document, export_document_html,
                                     export_scene_html, stats_report)
 
@@ -120,10 +125,11 @@ def export_cli(scene: str | None, out: str, split: bool = False,
             runtime["assets"].extend(normalize(default_layout(scan(assets))))
 
     if scene:
-        report = export_scene_html(out, scene, mode=mode, log=print, tune=tune)
+        report = export_scene_html(out, scene, mode=mode, log=print, tune=tune,
+                                   splat_lod=lod)
     else:
         report = export_document_html(out, boot_document(), mode=mode,
-                                      log=print, tune=tune)
+                                      log=print, tune=tune, splat_lod=lod)
     print(f"[export-html] {out}: {stats_report(report)}")
     if report.get("warnings"):
         print("[export-html] re-seeded missing sub-scenes: "
@@ -293,12 +299,21 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--split", action="store_true",
                     help="with --export-html: write the data as a <name>.bin "
                          "sidecar next to a small html (keep them together)")
+    ap.add_argument("--lod", type=int, default=None, metavar="N",
+                    help="with --export-html: SOG LOD bundle level to bake "
+                         "(0 = finest ... bundle's coarsest by default)")
     args = ap.parse_args(argv)
 
+    if args.lod is not None:
+        if not args.export_html:
+            ap.error("--lod requires --export-html")
+        if args.lod < 0:
+            ap.error("--lod must be 0 or greater (0 = finest level)")
     if args.check:
         return check()
     if args.export_html:
-        return export_cli(args.scene, args.export_html, args.split, args.assets)
+        return export_cli(args.scene, args.export_html, args.split,
+                          args.assets, args.lod)
     return gui(args.scene, args.screenshot, args.assets, args.perf)
 
 

@@ -16,6 +16,7 @@ import numpy as np
 from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 
+from mindmap.app.history import HistoryMixin
 from mindmap.app.viewport_actions import ActionsMixin
 from mindmap.app.viewport_pick import PickMixin
 from mindmap.app.viewport_splat_pick import (SplatPickMixin, splat_face_normal,
@@ -269,6 +270,50 @@ def test_ground_doubleclick_reseats_marker_height():
     assert a.axis_marker == [0.0, 0.0]
 
 
+class _AddHost(ActionsMixin, HistoryMixin):
+    """add_topic needs only the marker state + topic bookkeeping; the
+    record_edit scope is a no-op without hist_init()."""
+
+    def __init__(self, marker, y, floats):
+        self.axis_marker = marker
+        self.axis_marker_y = y
+        self.axis_marker_floats = floats
+        self.topics = []
+        self.next_topic_idx = 0
+
+    def _rebuild_dynamic(self):
+        pass
+
+    def _set_selection(self, *args):
+        pass
+
+    def update(self):
+        pass
+
+
+def test_add_topic_lands_at_floated_helper():
+    """Regression: after a splat pivot snapped the axis helper mid-air onto a
+    splat face, Add Topic must create the topic AT the helper — the floated
+    height was silently dropped and the topic fell to the default y=70."""
+    t = _AddHost([8.0, -2.0], 143.5, True).add_topic("on the splat", (1, 0, 0), False)
+    assert list(t["pos"]) == [8.0, 143.5, -2.0]
+
+
+def test_add_topic_ground_marker_keeps_default_height():
+    """Web §7.5 parity stays: with the marker seated on the ground the topic
+    keeps the default insertion height (y=70) at the marker's x/z."""
+    t = _AddHost([8.0, -2.0], 0.5, False).add_topic("ground", (1, 0, 0), False)
+    assert list(t["pos"]) == [8.0, 70.0, -2.0]
+
+
+def test_add_topic_stub_without_float_attr_is_safe():
+    """Hosts predating the float flag (light test stubs) must keep working."""
+    h = _AddHost([8.0, -2.0], 143.5, False)
+    del h.axis_marker_floats
+    t = h.add_topic("legacy", (1, 0, 0), False)
+    assert list(t["pos"]) == [8.0, 70.0, -2.0]
+
+
 def test_pivot_splat_at_moves_helper_and_queues_walk_pivot():
     vp = _VP()
     vp._add_splat("sha1", _payload([(0.0, 0.0, 0.0), (8.0, 0.0, 0.0)]),
@@ -277,6 +322,7 @@ def test_pivot_splat_at_moves_helper_and_queues_walk_pivot():
     assert vp.pivot_splat_at(x, y) is True
     assert vp.axis_marker == [8.0, 0.0]
     assert vp.axis_marker_y == 5.0
+    assert vp.axis_marker_floats is True   # Add Topic must honour the height
     assert vp.walk.pivot is not None
     assert np.allclose(vp.walk.pivot, (8.0, 5.0, 0.0), atol=0.2)
     assert vp.updates == 1 and "splat pivot" in vp.status[0]

@@ -140,5 +140,5 @@
     return [c[0], c[1] + top, c[2]];
   }
 
-  MM.pick = { ray, pick, selCenter, selTopCenter };
+  MM.pick = { ray, pick, selCenter, selTopCenter, slabSpan, slab, raySphere };
 })();

@@ -90,9 +90,11 @@
                      ...meta.flags };
       this.camera = new MM.camera.OrbitCamera(style);
       this.tweens = new MM.camera.TweenSystem();
+      this.walk = new MM.walk.WalkController(this);
       this.loadScene(meta.root, { initial: true });
       this.wireInput();
-      this.status('viewer ready — click a node, then f / o; right-drag orbits');
+      this.status('viewer ready — click a node, then f / o; right-drag orbits; ' +
+                  '/ walks (Ctrl+double-click a splat to pivot + walk to it)');
       requestAnimationFrame((t) => this.frame(t));
     }
 
@@ -233,6 +235,7 @@
     frame(t) {
       const dt = this._lastFrame ? Math.min(t - this._lastFrame, 100) : 16;
       this._lastFrame = t;
+      if (this.walk && this.walk.active) this.walk.step(Math.min(dt, 50) / 1000);
       if (this.tweens.tick(dt) || this._dirty) {
         this._dirty = false;
       }
@@ -398,8 +401,24 @@
       cv.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
       cv.addEventListener('dblclick', (e) => this.onDblClick(e));
       window.addEventListener('keydown', (e) => this.onKey(e));
+      window.addEventListener('keyup', (e) => this.onKeyUp(e));
       this._blurSetupFix();
       this.wireImages();
+    }
+
+    /* pointer lock while walking = the app's cursor-warp look (the walker owns
+     * the gaze; the pointer never runs out at the window edge). Optional:
+     * movementX/Y still accumulate without it. */
+    lookLock(on) {
+      try {
+        if (on) {
+          const p = this.canvas.requestPointerLock
+            ? this.canvas.requestPointerLock() : null;
+          if (p && p.catch) p.catch(() => {});
+        } else if (document.pointerLockElement === this.canvas) {
+          document.exitPointerLock();
+        }
+      } catch (e) { /* look degrades to drag deltas */ }
     }
 
     _blurSetupFix() {
@@ -419,6 +438,13 @@
       this._shiftDown = e.shiftKey;
       const [x, y] = this.css(e);
       this.drag = { button: e.button, x, y, moved: 0 };
+      if (this.walk && this.walk.active) {
+        if (e.button === 2) { this.lookLock(true); return; }  // look, not orbit
+        if (e.button === 0 && e.ctrlKey && this.pivotSplatAt(x, y)) {
+          this.drag = null;                    // the pivot gesture consumed it
+          return;
+        }
+      }
       if (e.button === 0) {
         const hit = MM.pick.pick(this.model, this.camera, this.style, x, y,
                                  this.canvas.clientWidth, this.canvas.clientHeight,
@@ -434,12 +460,23 @@
       this.drag.x = x; this.drag.y = y;
       this.drag.moved += Math.abs(dx) + Math.abs(dy);
       const H = this.canvas.clientHeight;
-      if (this.drag.button === 2) this.camera.orbit(dx, dy, H);
+      if (this.drag.button === 2) {
+        if (this.walk && this.walk.active) {
+          const lk = document.pointerLockElement === this.canvas;
+          this.walk.lookPixels(lk ? (e.movementX || 0) : dx,
+                               lk ? (e.movementY || 0) : dy);
+        } else {
+          this.camera.orbit(dx, dy, H);
+        }
+      }
       else if (this.drag.button === 0) this.camera.pan(dx, dy, H);
       else if (this.drag.button === 1) this.camera.panVertical(dy, H);
     }
 
     onPointerUp(e) {
+      if (this.drag && this.drag.button === 2 && this.walk && this.walk.active) {
+        this.lookLock(false);
+      }
       this.drag = null;
       this._shiftDown = false;
     }
@@ -449,11 +486,16 @@
       const unit = e.deltaMode === 1 ? 120 : e.deltaMode === 2 ? this.canvas.clientHeight : 1;
       let d = e.deltaY * unit;
       d = M.clamp(d, -480, 480);
+      if (this.walk && this.walk.active) { this.walk.speedStep(d > 0 ? -1 : 1); return; }
       this.camera.wheelDolly(d);
     }
 
     onDblClick(e) {
       const [x, y] = this.css(e);
+      /* Ctrl+double-click: the walk-mode splat gesture — entering walk first
+       * when idle (the app needs walk for it; the viewer exposes it directly,
+       * Functions §6.13) */
+      if (e.ctrlKey && this.splatPivotGesture(x, y)) { e.preventDefault(); return; }
       const hit = MM.pick.pick(this.model, this.camera, this.style, x, y,
                                this.canvas.clientWidth, this.canvas.clientHeight,
                                this.flags.linkHelpers);
@@ -461,15 +503,106 @@
       this.applyPick(hit);
       const dest = MM.pick.selTopCenter(hit);
       if (dest) {
+        if (this.walk && this.walk.active) this.walk.exit();  /* rig hands over */
         MM.camera.flyTo(this.camera, this.tweens, this.style, dest,
                         this.style.tween.dblclickMs);
         this.status('fly-to ' + (this.selectionLabel(hit) || ''));
       }
     }
 
+    /* the Ctrl+click half of the gesture: pick the splat face under the cursor
+     * (viewport_splat_pick.pivot_splat_at twin — no helper floats here, the
+     * viewer has no edit state; the pivot alone drives the exit re-anchor). */
+    pivotSplatAt(x, y) {
+      const r = MM.pick.ray(this.camera, this.style, x, y,
+                            this.canvas.clientWidth, this.canvas.clientHeight);
+      if (!r) return false;
+      const hit = MM.splat.pickSplat(this.model.splats, r.o, r.d, this._splatFocal());
+      if (!hit) return false;
+      const px = hit.point[0], py = hit.point[1], pz = hit.point[2];
+      this.walk.pivot = [px, py, pz];
+      this.walk.pivotNormal = hit.normal;
+      const s = this.splatScreenPx(hit.point);
+      const off = s ? Math.hypot(s[0] - x, s[1] - y) : 0;
+      this.status('splat pivot (' + px.toFixed(1) + ', ' + py.toFixed(1) +
+                  ', ' + pz.toFixed(1) + ') · ' + off.toFixed(1) +
+                  ' px from cursor · orbit centres here when walk ends');
+      return true;
+    }
+
+    splatPivotGesture(x, y) {
+      const wasActive = this.walk.active;
+      if (!wasActive) this.walk.enter();
+      if (!this.pivotSplatAt(x, y)) {
+        if (!wasActive) this.walk.exit();       // a miss falls through to fly
+        return false;
+      }
+      const w = this.walk;
+      /* pivot clearly above/below the eye -> square up on the face normal */
+      const n = w.pivot && Math.abs(w.pivot[1] - w.eye[1]) >= MM.walk.WALK_TO_RISE
+        ? this.approachNormal(x, y) : null;
+      w.walkToPoint(w.pivot, n);
+      this.status('walk: turning to the splat pivot and walking there — ' +
+                  'any movement key takes over');
+      return true;
+    }
+
+    /* _approach_normal twin: horizontal viewer-side direction at the pivot —
+     * the splat's thin axis when wall-like, else the reverse pick ray; None
+     * when (nearly) vertical (a floor facet has no face to square up to). */
+    approachNormal(x, y) {
+      let hx, hz;
+      const n = this.walk.pivotNormal;
+      if (!n) {
+        const r = MM.pick.ray(this.camera, this.style, x, y,
+                              this.canvas.clientWidth, this.canvas.clientHeight);
+        if (!r) return null;
+        hx = -r.d[0]; hz = -r.d[2];
+      } else { hx = n[0]; hz = n[2]; }
+      const hl = Math.hypot(hx, hz);
+      return hl < 0.2 ? null : [hx / hl, 0.0, hz / hl];
+    }
+
+    /* the pick uses the same device-pixel focal as the splat paint pass */
+    _splatFocal() {
+      return 0.5 * Math.max(this.canvas.height, 1) /
+             Math.tan((this.style.camera.fov * Math.PI / 180) / 2.0);
+    }
+
+    /* _splat_screen_px twin (status read-out only): world point -> CSS px */
+    splatScreenPx(p) {
+      const C = this.style.camera;
+      const w = Math.max(this.canvas.clientWidth, 1);
+      const h = Math.max(this.canvas.clientHeight, 1);
+      const proj = M.perspective(C.fov, w / h, C.near, C.far);
+      const view = M.lookAt(this.camera.position(), this.camera.target);
+      const clip = M.mulV4(M.mul(proj, view), [p[0], p[1], p[2], 1.0]);
+      if (!clip || !isFinite(clip[3]) || Math.abs(clip[3]) < 1e-9) return null;
+      const ndc = [clip[0] / clip[3], clip[1] / clip[3], clip[2] / clip[3]];
+      return [(ndc[0] + 1) / 2 * w, (1 - ndc[1]) / 2 * h];
+    }
+
     onKey(e) {
       const k = e.key.toLowerCase();
       if (this.lb && this.lb.open) { this.lightboxKey(e); return; }
+      const walking = this.walk && this.walk.active;
+      if (k === '/' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault(); this.walk.toggle(); return;
+      }
+      if (walking) {
+        /* app parity: the walker shadows ITS keys only — Esc exits walk (one
+         * extra press closes a modal afterwards), f/o/h stay answered, and a
+         * fly tween started from them disarms the walker next tick. */
+        if (e.key === 'Escape') { e.preventDefault(); this.walk.exit(); return; }
+        const mv = MM.walk.MOVE_KEYS[k];
+        if (mv) { e.preventDefault(); this.walk.keyDown(mv); return; }
+        if (!e.ctrlKey && !e.altKey && !e.metaKey &&
+            (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '_')) {
+          e.preventDefault();
+          this.walk.speedStep((e.key === '+' || e.key === '=') ? 1 : -1);
+          return;
+        }
+      }
       if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); this.navBack(); return; }
       if (e.altKey && e.key === 'ArrowRight') { e.preventDefault(); this.navForward(); return; }
       if (e.altKey && (e.key === 'Home')) { e.preventDefault(); this.navHome(); return; }
@@ -480,6 +613,13 @@
       if (k === 'f') { this.focusSelection(); return; }
       if (k === 'i') { this.openImages(); return; }
       if (k === 'o') { this.openSelectionSubscene(); return; }
+    }
+
+    onKeyUp(e) {
+      if (this.walk && this.walk.active) {
+        const mv = MM.walk.MOVE_KEYS[e.key.toLowerCase()];
+        if (mv) this.walk.keyUp(mv);
+      }
     }
 
     focusSelection() {

@@ -19,8 +19,8 @@ from mindmap.app.history import record_edit
 from mindmap.entities import AssetEntity, TopicEntity
 from mindmap.io.scene_json import decode_scene, encode_scene
 from mindmap.render.gizmo import TransformAdapter
-from mindmap.render.sceneops import (PoseHistory, ground_plane_hit, resolve_place,
-                                     tour_step)
+from mindmap.render.sceneops import (PoseHistory, ground_plane_hit,
+                                     place_at_marker, tour_step)
 from mindmap.render.tween import Tween
 from mindmap.spec_constants import CAMERA, TOPIC, TWEEN
 
@@ -136,7 +136,7 @@ class ActionsMixin:
         if hit is None:
             return None
         self.axis_marker = [hit[0], hit[2]]
-        self.axis_marker_y = 0.5      # undo any splat-pivot float
+        self.axis_marker_y, self.axis_marker_floats = 0.5, False  # undo splat float
         self.fly_to((hit[0], hit[1] + 100.0, hit[2]), TWEEN.dblclick_duration_ms, record=True)
         self.update()
         return hit
@@ -180,7 +180,8 @@ class ActionsMixin:
     def add_topic(self, message, color, add_light):
         self.next_topic_idx += 1
         uid = str(uuid.uuid4())
-        pos = resolve_place(list(TOPIC.default_position), self.axis_marker)
+        pos = place_at_marker(list(TOPIC.default_position), self.axis_marker,
+                              self.axis_marker_y, getattr(self, "axis_marker_floats", False))
         t = TopicEntity(
             uid=uid, pos=pos, rot=[0.0, 0.0, 0.0], _box_y=TOPIC.box_y_offset,
             scale=list(TOPIC.default_scale),

@@ -25,6 +25,7 @@ Primary sources: `docs/parity-spec.md` (historical recovery record),
 .venv\Scripts\python -m mindmap.app.main --assets DIR             # queue every *.glb/*.ply/*.splat in DIR (grid layout)
 .venv\Scripts\python -m mindmap.app.main tmp\scene200.json --perf 150   # render N frames, print perf stats, exit
 .venv\Scripts\python -m mindmap.app.main monkeyPaw.json --export-html viewer.html  # headless HTML viewer export, then exit
+.venv\Scripts\python -m mindmap.app.main heavySplatsLOD.json --export-html out.html --split --lod 4  # bake bundle LOD 4 (0=finest) into a split viewer
 ```
 (`src/mindmap/app/main.py`)
 
@@ -265,7 +266,7 @@ next to the exe).
 | **Link** | Directed yellow CatmullRom curve (20 segments, +10 y mid-raise) with an arrow cone **snapped on the line at its midpoint** | yes — sphere raycast around the arrow (`Ctrl+L` must show it) | gizmo (translates the arrow; the curve re-bends to keep passing through it) | arrow selected → `Delete`; or delete an end topic; or undo (§5) |
 | **Filler cube** | One of the 3×500 skyline towers (20×20 footprint, height 10–90, spec colors, unclamped) | yes | gizmo | `Delete`; `d` duplicates |
 | **GLB asset** | Imported 3D model (textures, mipmaps, auto ground-seating) with optional light + text label | yes (AABB) | gizmo via transform adapter | `Delete`; `d` duplicates |
-| **Insertion marker** | XYZ axis helper, size 80, marks where the next topic/asset is placed; can float mid-air (`axis_marker_y`) after a walk-mode splat pivot | no | double-click ground to move (re-seats on the ground); Ctrl+click a splat while walking | — |
+| **Insertion marker** | XYZ axis helper, size 80, marks where the next topic/asset is placed; can float mid-air (`axis_marker_y` + `axis_marker_floats`) after a walk-mode splat pivot — Add Topic then places AT the helper, height included | no | double-click ground to move (re-seats on the ground); Ctrl+click a splat while walking | — |
 | **Ground** | Infinite grid plane (grid.jpg, repeat 2048×8192) | yes (as "no object") | — | — |
 
 Lighting: two directional lights (pure blue + 0x002288, intensity 3), ambient
@@ -317,7 +318,8 @@ Lighting: two directional lights (pure blue + 0x002288, intensity 3), ambient
 - **Ctrl + left-click a splat (walk mode only)**: picks the ONE Gaussian face
   under the cursor instead of the splat asset's AABB — nearest ray-vs-centre
   hit across every visible splat capture and SOG bundle chunk (§7.1, §8). The
-  insertion helper floats to that world point and the walk exit pivots there.
+  insertion helper floats to that world point and the walk exit pivots there;
+  the next **Add Topic** spawns *at* the floated helper (height included, §6.1).
   **Ctrl + double-click** additionally turns the walker to face the point *and*
   walks to it (any movement key or look-drag takes back control). Misses fall
   through to the normal selection above.
@@ -419,6 +421,10 @@ checkbox (default on), Light Intensity slider 1–10 (**collected but unused** �
 a faithfully replicated web quirk, spec §3.3). The topic spawns at
 (0, 70, 0) with scale (50,100,50); x/z of 0 are replaced by the insertion
 marker position (spec §7.5 quirk), so double-click ground first to aim.
+When the helper is **floated mid-air** onto a splat face (walk-mode splat
+pivot, §3) the height follows it too — the topic lands exactly where the axis
+helper is (`place_at_marker`, sceneops) — and re-seating the marker on the
+ground restores the default y = 70.
 
 ### 6.2 Delete
 
@@ -653,7 +659,8 @@ show them too.
 
 Packs the **current scene graph into ONE self-sustaining `.html`** — no
 network, no side files, no libraries: the viewer JS, CSS, GLSL, every scene,
-sub-scene, GLB model, Gaussian splat capture and texture is embedded. It is a
+sub-scene, GLB model, Gaussian splat capture (SOG LOD bundles included as one
+baked level), and texture is embedded. It is a
 read & navigate format only: **no edit features** (no gizmo, popups, undo,
 header buttons).
 
@@ -669,7 +676,17 @@ header buttons).
   shows them; **splats baked in the app's exact GPU texture layout**
   (RGBA32F core / RGBA16F shape + SH from `render/splatpack.py`, deduped by
   SHA1, seated/healed identically, world AABBs included for picking, labels
-  and lights); per-scene cameras + the insertion marker.
+  and lights); **SOG LOD bundles (`lod-meta.json`) bake as one static splat** —
+  the level the app always draws first (Stage A, the COARSEST by default;
+  `--lod N` picks a finer one, 0 = finest) merged through the same
+  `assets.sog_lod` decoder and placed from the same deterministic level-0
+  percentile sample, so the bundle seats exactly as in the viewport. SH is
+  deliberately dropped for bundles (the 16-texel SH stream is ~⅔ of their
+  bytes and only buys view-dependent shimmer in a static viewer); the heavy
+  bundle lands at ≈ 30 MB html. In-browser LOD refinement stays impossible by
+  design — the viewer never fetches, and all seven levels would embed ~1.5 GB.
+  (2026-12-20: bundles used to be quarantined here as "not exported to HTML
+  yet".) Per-scene cameras + the insertion marker.
 * **Viewport state at export time** is baked in: SAO on/off, link-helper
   visibility, screen-space panning, and (CLI mode) every `MINDMAP_*` env
   hook plus `--assets` — a file exported from a booted scene looks like
@@ -697,6 +714,27 @@ header buttons).
   often swallowed by the browser). All camera/tween values come from
   `spec_constants` through the payload `style` dict (single source of
   truth; a parity test pins the shader constants).
+ * **Walk mode + splat pivot in the viewer** (2026-12-20): the app's
+   first-person mode ships as a JS twin (`static/mm-walk.js`, a 1:1 port of
+   `app/walk.py` — same WALK_PIVOT/LOOK_SENS/tau/speed constants, exponential
+   look + velocity glide, sprint ×3, Q/E rise/sink, `Esc` or `/` exits and
+   leaves the camera exactly where it stands). **`/`** toggles it; while
+   walking, right-drag looks (browser pointer-lock when granted, plain
+   movement deltas otherwise), the wheel and `+`/`-` tune the walk speed
+   instead of dollying/resizing, and the movement letters are shadowed —
+   everything else (select, `f`/`o`/`i`, sub-scene nav) stays live, and a
+   camera tween started from them simply disarms the walker next tick.
+   **`Ctrl+click`** ray-tests individual Gaussians (the `viewport_splat_pick`
+   scan ported to `static/mm-splat.js`: volume-equivalent sigma radius,
+   alpha floor 0.25, front-shell centring, thin-axis face normal, culled on
+   the payload's HARD bbox which the export now ships as `bboxMin/bboxMax`):
+   the hit point becomes the pivot the orbit re-anchors on at walk exit.
+   **`Ctrl+double-click`** additionally walks TO it — including the
+   rise/sink-and-square-up path on a wall-like normal (≥ 8 units off the
+   eye's height, stop anchor 12 units out on the face). Viewer deviations
+   (§13): `Ctrl+double-click` outside walk mode auto-enters walk so the
+   gesture is reachable in one chord, and the insertion helper never floats
+   (the viewer has no edit state) — the pivot alone drives the exit.
 * **Rendering parity:** hand-ported WebGL2 twin of the moderngl pipeline —
   ground grid, fog, 4-light rig + per-entity point lights, Lambert/text/tex
   passes, the three.js-faithful SAO chain (same params, blur weights from
@@ -712,7 +750,9 @@ header buttons).
 * **Where it lands:** GUI asks for a path (defaults `<scene-stem>.html`
   beside the scene, unsaved boot scene exports the LIVE state; queued GLBs
   and splats are pumped first so no model is skipped). CLI runs fully
-  headless: `mindmapapp scene.json --export-html out.html`. Large graphs are
+  headless: `mindmapapp scene.json --export-html out.html [--split] [--lod N]`
+  (`--lod` needs `--export-html`; bundle level 0 = finest … default = each
+  bundle's coarsest). Large graphs are
   large (the monkeyPaw set ≈ 250 MB html; one 395 k-splat capture adds
   ≈ 66 MB of raw texel bytes ≈ a 67 MB inline file): `--split` writes a
   `<name>.bin` gzipped sidecar instead — keep the pair together and open it
@@ -722,9 +762,12 @@ header buttons).
   (`splat-transform --filter-nan -d N in.ply lite.ply` — decimate/filter
   before import or export; not an app dependency) to keep both the viewport
   and the file responsive.
-* Report lines list scenes/topics/assets (with a splat count)/parts/pictures
-  and quarantined assets; unresolvable or Draco GLBs (and malformed plys)
-  are quarantined silently-for-viewer exactly like the app.
+* Report lines list scenes/topics/assets (with splat counts)/LOD bundles
+  (baked level + splat count in the progress log)/parts/pictures and
+  quarantined assets; unresolvable or Draco GLBs (and malformed plys or
+  bundle chunks) are quarantined silently-for-viewer exactly like the app; a
+  bundle index whose LOD level is out of range clamps to the coarsest with a
+  log line.
 
 ### 6.14 Import Video → Mind Map (File ▸ `Ctrl+Shift+V` · "IMPORT VIDEO" button · drop a video)
 
@@ -1393,12 +1436,18 @@ viewport); plan: `.opencode/plan/splatLODimplmentation.md`)
   view was settling. While moving, level boundaries no longer snap chunks: each boundary
   band cross-fades (see the ramp bullet above) and the drawn levels of a simulated
   600-unit dolly through the heavy scene changed at most once per frame sampled.
-- **Not yet** (known gaps, see §13): no HTML export of bundles, and the
+- **Not yet** (known gaps, see §13): the
   worst-case frame (camera at the scene with every block in view) is not
   measured. Single-file `.ply`/`.splat` captures still use the per-record
   path; porting them onto the dense survivor chain was evaluated in plan P2b
   and SKIPPED by measurement (no span waste on single payloads, no measured
   win — see plan §5).
+- **HTML export (2026-12-20)**: a bundle exports as ONE static splat — the
+  baked LOD level (coarsest = Stage A by default, `--lod N` on the CLI),
+  placed via the same level-0 sample, SH dropped; `htmlexport/bundle.py`.
+  No streaming/LOD switching inside the viewer (it never fetches; embedding
+  all levels is ~1.5 GB on the heavy bundle). GUI export re-decodes the level
+  from disk instead of reusing the viewport's chunk cache.
 - **Global splat atlas — the default bundle path** (plan phase 4 steps 2–3,
   P1 + P1.5 of redesignSplatRender.md; `render/splatatlas_gpu.py`,
   `render/splatsort_dense.py`, `app/viewport_splat_atlas.py`): every bundle
@@ -1599,7 +1648,9 @@ drop-in survives a re-import.
   picking and post-FX read the same state as always); scene loads / camera
   tweens happening under the walker disarm it on the next tick ("camera moved
   externally"). Session-only like the other camera settings — never written to
-  `scene.json`, not present in the HTML export.
+  `scene.json`. Since 2026-12-20 the mode itself travels to the HTML export
+  viewer as a navigable feature (§6.13) — the viewer carries the port, not the
+  app session state.
 - **Ctrl+click a splat while walking → splat pivot** — app addition
   (2026-12-20, `app/viewport_splat_pick.py`): in walk mode, Ctrl+left-click
   ray-tests **individual Gaussians** (all visible splat captures *and* SOG LOD
@@ -1848,7 +1899,7 @@ viewport keys even when the gallery is open beside the 3D view.
 | Wheel | Dolly |
 | Walk mode: right-drag | Look around — cursor re-centred while the button is held (§8) |
 | Walk mode: left-click / drag | Select objects and drag the gizmo — editing stays live (§8) |
-| Walk mode: Ctrl+left-click splat | Float the insertion helper onto that **single splat face** (never the asset root) and queue it as the orbit pivot for the walk exit (§7.1, §8) |
+| Walk mode: Ctrl+left-click splat | Float the insertion helper onto that **single splat face** (never the asset root) and queue it as the orbit pivot for the walk exit; while floated, **Add Topic** places the topic at the helper's height too (§7.1, §8, §6.1) |
 | Walk mode: Ctrl+double-click splat | Same pivot gesture **and** the walker turns to face the splat, then walks to it (any movement key or a look-drag takes over; arrival auto-stops). Off-height wall points: the rise/sink-and-square-up auto-walk climbs or sinks to the pivot's height and rests on its surface normal, ending orthogonal to the face (§8) |
 | Walk mode: wheel | Tune walk speed (10–1200 u/s) instead of dollying (§8) |
 | Walk mode: `+`/`=`/`-`/`_` | Step walk speed up / down (same 15% notch as the wheel) — shadows the gizmo grow/shrink keys while walking; `Ctrl+ +` / `Ctrl+ -` still resize the gizmo (§8) |
@@ -1865,10 +1916,14 @@ viewport keys even when the gallery is open beside the 3D view.
 ## 13. Deliberate quirks, retired features & known gaps
 
 - **SOG LOD bundles (phases 2–3)**: blocks sort independently (order at block seams
-  can be wrong), no HTML export (the export skips the bundle and says why), no
+  can be wrong), no
   per-splat order at overlapping blocks (phase 4 not finished), and the bundle requires `splat.lod_bundles: true`
   in `config/mindmap.json` (the old `MINDMAP_SPLAT_LOD` environment variable was
-  removed).
+  removed). In the HTML export a bundle is a STATIC single-level splat (§7.1a):
+  the viewer shows the baked LOD (`--lod`, default coarsest) and never refines;
+  bundles also export without SH while `.ply`/`.splat` captures keep full
+  degree 3 (next bullet). The retired export gap — "SOG LOD bundles are not
+  exported to HTML yet", quarantined with that reason — closed on 2026-12-20.
 - **Splat SH degree vs export / cache accounting**: `splat.sh_degree` does not
   apply to the HTML export (it always bakes degree 3). The splat cache budget
   (`GpuCache`) counts the 64 B/splat attribute texture even on the CPU-sort path
@@ -2115,7 +2170,10 @@ viewport keys even when the gallery is open beside the 3D view.
   movement keys are captured only inside the main-window/outliner widget
   chain — text fields, menus, spinners and foreign top-levels (gallery) keep
   typing normally, meaning WASD does nothing if some other window holds focus;
-  desktop-only, not in the HTML export viewer. Exit never snaps the camera
+  since 2026-12-20 it also ships inside the HTML export viewer
+  (`static/mm-walk.js`, §6.13) — there every widget chain answers WASD (the
+  canvas owns the page), look uses real pointer lock when the browser grants
+  it, and the key capture spans the whole document. Exit never snaps the camera
   (fixed 2026-12-18: the old orbit restore re-clamped the pitch and moved the
   eye — now the pivot simply re-anchors along the current view ray).
 - **Walk `Space`/`Ctrl` rise/sink aliases retired (2026-12-20, §8)**: the
@@ -2174,10 +2232,10 @@ viewport keys even when the gallery is open beside the 3D view.
 | **Re-Arrange Map (§6.15)**: timestamp order + no-overlap layout | pure algorithm `src/mindmap/render/relayout.py` (networkx forest + `spring_layout` seed → AABB relax → compact → scale-out; deps `networkx`+`numpy`), tuning knobs + clamp `src/mindmap/render/spring_tuning.py`, sliders popup `src/mindmap/app/relayout_tuning.py`, viewport action + window helper `src/mindmap/app/viewport_relayout.py`, tests `tests/unit/test_relayout.py` + `tests/unit/test_relayout_tuning.py` |
 | **Camera Clipping Planes (§6.16)**: live near/far sliders | state + clamps `src/mindmap/render/camera.py` (`set_clipping`), viewport action `app/viewport_actions.py`, modeless dialog `src/mindmap/app/clipping.py`, consumers `viewport_paint.py`/`viewport_pick.py`/`viewport_postfx.py`, tests `tests/unit/test_clipping.py` |
 | **Free Zoom (View)**: dolly clamp 100–800 → 5–20000 | state + rails `src/mindmap/render/camera.py` (`free_zoom`, `set_free_zoom`, `FREE_MIN/MAX_DISTANCE`), viewport action `app/viewport_actions.py` (`toggle_free_zoom`), menu toggle `app/menubar.py`, action `app/window.py`, tests `tests/unit/test_free_zoom.py` |
-| **Walk mode (`/`, §8)**: first-person WASD + right-drag look, editing stays live | controller + movement/speed-key filter `src/mindmap/app/walk.py` (`WalkController`, `MOVE_KEYS` + `SPEED_KEYS`), binding `app/keymap.py` (`toggle_walk`; `+`/`-` gizmo rows note the walk shadow), viewport hooks `app/viewport.py` (RMB-look branch in move, selection/gizmo still live, dblclick arrow-release, wheel→speed), handler `app/window.py`, tests `tests/unit/test_walk_mode.py` + `tests/unit/test_walk_rise.py` + `tests/unit/test_keymap_contract.py` |
-| **Splat pivot gesture (§7.1/§8/§12)**: Ctrl+click picks one Gaussian face, floats the insertion helper, re-anchors the orbit on walk exit; Ctrl+double also turns to face it AND auto-walks there (off-height pivots: rise/sink-and-square-up on the face normal) | pure scan `splat_ray_hit(s)` + surface normal `splat_face_normal` + `SplatPickMixin` `src/mindmap/app/viewport_splat_pick.py`, hooks `app/viewport.py` (`mousePressEvent`/`mouseDoubleClickEvent`), exit anchor `app/walk.py` (`pivot`), gaze aim `walk.WalkController.face`, auto-walk steering `walk.WalkController.walk_to` + `step()` arrival (rise/sink mode: `pivot_normal` → `_wall` anchor, `WALK_TO_STANDOFF/_RISE`), marker height `app/viewport_paint.py` + `app/viewport_actions.py`, export `htmlexport/collect.py` + `static/mm-scene.js`, tests `tests/unit/test_splat_pick.py` + `tests/unit/test_walk_rise.py` |
+| **Walk mode (`/`, §8)**: first-person WASD + right-drag look, editing stays live | controller + movement/speed-key filter `src/mindmap/app/walk.py` (`WalkController`, `MOVE_KEYS` + `SPEED_KEYS`), binding `app/keymap.py` (`toggle_walk`; `+`/`-` gizmo rows note the walk shadow), viewport hooks `app/viewport.py` (RMB-look branch in move, selection/gizmo still live, dblclick arrow-release, wheel→speed), handler `app/window.py`, viewer port `htmlexport/static/mm-walk.js` (§6.13), tests `tests/unit/test_walk_mode.py` + `tests/unit/test_walk_rise.py` + `tests/unit/test_keymap_contract.py` |
+| **Splat pivot gesture (§7.1/§8/§12)**: Ctrl+click picks one Gaussian face, floats the insertion helper, re-anchors the orbit on walk exit; Ctrl+double also turns to face it AND auto-walks there (off-height pivots: rise/sink-and-square-up on the face normal) | pure scan `splat_ray_hit(s)` + surface normal `splat_face_normal` + `SplatPickMixin` `src/mindmap/app/viewport_splat_pick.py`, hooks `app/viewport.py` (`mousePressEvent`/`mouseDoubleClickEvent`), exit anchor `app/walk.py` (`pivot`), gaze aim `walk.WalkController.face`, auto-walk steering `walk.WalkController.walk_to` + `step()` arrival (rise/sink mode: `pivot_normal` → `_wall` anchor, `WALK_TO_STANDOFF/_RISE`), marker height `app/viewport_paint.py` + `app/viewport_actions.py`, floated add-topic placement `render/sceneops.py` (`place_at_marker`), export `htmlexport/collect.py` + `static/mm-scene.js`; the viewer now ships the same gesture — walk port `htmlexport/static/mm-walk.js`, per-Gaussian scan `static/mm-splat.js` (§6.13)), tests `tests/unit/test_splat_pick.py` + `tests/unit/test_walk_rise.py` |
 | Sub-scenes (`o`): seed, folder naming, link persistence | `src/mindmap/app/subscene.py` |
-| HTML viewer export: scenes/assets/textures packing, payload, viewer | `src/mindmap/htmlexport/` (`collect.py`, `build.py`, `bake.py`, `pack.py`, `style.py` + `static/*.js`), GUI glue `src/mindmap/app/export_html.py`, CLI `--export-html` / `MINDMAP_EXPORT` |
+| HTML viewer export: scenes/assets/textures packing, payload, viewer | `src/mindmap/htmlexport/` (`collect.py`, `build.py`, `bake.py`, `bundle.py` — SOG LOD bake, `pack.py`, `style.py` + `static/*.js`), GUI glue `src/mindmap/app/export_html.py`, CLI `--export-html [--split] [--lod N]` / `MINDMAP_EXPORT` |
 | Image attachments: uid store, sidecar tags, search | `src/mindmap/images.py` (Qt-free), `src/mindmap/app/images_ui.py` |
 | Image Gallery window: filter, thumbnails, tag chips | `src/mindmap/app/gallery.py`, `src/mindmap/app/gallery_tags.py` |
 | **Video → Mind Map (§6.14)**: full flow + models | `src/mindmap/ai/` (`ollama.py` client, `audio.py` ffmpeg+chunking, `asr.py` pluggable transcribers, `distill.py` map/reduce+salvage, `tree2scene.py` plan→scene, `timecode.py` transcript→topic timestamps, `stubglb.py` stub GLB+prompt sidecar, `videojump.py` player seek, `pipeline.py` orchestration), GUI glue `src/mindmap/app/videoimport.py` (dialog + QThread), viewport double-click/hover seek in `src/mindmap/app/viewport.py` (`seek_source_video`, `hover_hint`), outliner **`[tree] | Icon | Label | Type | Time`** columns — orange `▶ mm:ss` Time stamp, per-family glyphs (dot / portal ring / GLB cube / splat diamond / skyline / cube) painted by the Icon-column delegate — in `src/mindmap/app/outliner.py` + `src/mindmap/app/outline_view.py` (`_GlyphDelegate`) + pure helpers `src/mindmap/app/outline_data.py` (`row_visual`, `_icon`), CLI/env `MINDMAP_VIDEO_IMPORT` |

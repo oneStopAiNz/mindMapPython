@@ -9,7 +9,9 @@ matches the viewport 1:1 by construction:
   captures (.ply/.splat) through ``assets.splat.load_payload`` (or the live
   viewport's already-parsed payload cache — GUI export reuses it, no 30 MB
   re-parse); splats are packed into the exact RGBA32F/16F texel layout of
-  ``render/splatpack.py`` so the viewer uploads the bytes verbatim;
+  ``render/splatpack.py`` so the viewer uploads the bytes verbatim; SOG LOD
+  bundles (``lod-meta.json``) bake one level into a static splat payload
+  (``htmlexport/bundle.py``);
 * asset seating / legacy-lift healing / world AABBs replicate
   ``Viewport._asset_mark_ready`` / ``_asset_recompute`` / ``_splat_recompute``
   here, Qt-free, so a headless CLI export lands every model exactly where
@@ -37,6 +39,7 @@ from mindmap.render.textgeom import build_text_mesh
 from mindmap.spec_constants import TOPIC
 
 from .binfmt import BinBuilder
+from .bundle import bake_bundle_payload
 
 DATA_FONTS = Path(__file__).resolve().parent.parent / "data" / "fonts"
 
@@ -87,13 +90,16 @@ class AssetBaker:
 
     ``provider`` (optional) maps an absolute path to an already-parsed
     payload dict — the GUI export passes the live viewport's cache (GLB and
-    splat) so parsed models are never re-read from disk.
+    splat) so parsed models are never re-read from disk. ``lod_level`` picks
+    the SOG bundle level to bake (None = coarsest; see htmlexport/bundle.py).
     """
 
-    def __init__(self, bin_: BinBuilder, provider=None, log=None) -> None:
+    def __init__(self, bin_: BinBuilder, provider=None, log=None,
+                 lod_level=None) -> None:
         self.bin = bin_
         self._provider = provider
         self._log = log or (lambda m: None)
+        self.lod_level = lod_level
         self._by_path: dict[str, str | None] = {}     # file -> sha (None = failed)
         self._payloads: dict[str, dict] = {}          # sha -> raw payload
         self.exported: dict[str, dict] = {}           # sha -> JSON metadata
@@ -107,17 +113,23 @@ class AssetBaker:
         payload = None
         if self._provider is not None:
             payload = self._provider(path)
-        if payload is None and is_bundle_path(path):
-            # LOD bundles are viewport-only until the export gets a chunked format
-            self.failed[key] = "bundle:SOG LOD bundles are not exported to HTML yet"
-            self._by_path[key] = None
-            self._log(f"html-export: skipped LOD bundle {path.name}")
-            return None
         if payload is None:
             try:
-                fn = (load_splat_payload if is_splat_file(path)
-                      else load_payload)
-                payload = fn(str(path))
+                if is_bundle_path(path):
+                    payload = bake_bundle_payload(path, self.lod_level)
+                    n = int(payload["n"])
+                    self._log(f"html-export: baked LOD bundle {path.parent.name}"
+                              f" L{payload['lod']} ({n} splats, SH off)")
+                    if payload["lod"] != payload["lod_requested"]:
+                        self._log(f"html-export: LOD level "
+                                  f"{payload['lod_requested']} out of range for "
+                                  f"{path.parent.name}, clamped to "
+                                  f"L{payload['lod']} (levels 0.."
+                                  f"{payload['lod']})")
+                else:
+                    fn = (load_splat_payload if is_splat_file(path)
+                          else load_payload)
+                    payload = fn(str(path))
             except AssetError as e:
                 self.failed[key] = f"{e.kind}:{e.detail}" if e.detail else e.kind
                 self._by_path[key] = None
@@ -178,6 +190,13 @@ class AssetBaker:
             "fmt": payload.get("fmt"), "n": n, "hasSh": has_sh,
             "approxShape": bool(payload.get("approx_shape")),
             "seatMinY": float(payload.get("seat_min_y", 0.0)),
+            # HARD bbox (payload frame): the viewer's per-Gaussian pivot pick
+            # culls on it, never on the robust node box (that one drops the
+            # drawn outlier halo — the piazzo lesson, viewport_splat_pick).
+            "bboxMin": [float(v) for v in payload.get(
+                "bbox_min", payload.get("robust_min", (0.0, 0.0, 0.0)))],
+            "bboxMax": [float(v) for v in payload.get(
+                "bbox_max", payload.get("robust_max", (1.0, 1.0, 1.0)))],
             "core": self.bin.add_floats(pack_core(payload)),
             "shape": self.bin.add_halfs(pack_shape(payload)),
             "wCore": tile_width(max(n, 1)),

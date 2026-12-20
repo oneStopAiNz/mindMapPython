@@ -123,6 +123,16 @@
       this.texCore = gl.floatTex(core, this.wCore, hCore, g.RGBA32F, g.FLOAT);
       const shape = MM.GL.padTexels(bin.halves(meta.shape),
                                     this.wShape * hShape * 4, true);
+      /* keep the CPU streams: the walk-mode splat pivot (viewport_splat_pick
+       * twin below) ray-tests individual Gaussians from core centers+alpha
+       * and the shape halfs (quat | scale) */
+      this.shapeBits = shape;
+      this._scales = null;
+      /* HARD bbox (full data extent) from the export meta, payload frame —
+       * the click cull must not use the robust node box (it drops the drawn
+       * outlier halo: the piazzo lesson). Null on older exports. */
+      this.bboxMin = meta.bboxMin || null;
+      this.bboxMax = meta.bboxMax || null;
       this.texShape = gl.floatTex(shape, this.wShape, hShape,
                                   g.RGBA16F, g.HALF_FLOAT);
       const sh = this.hasSh
@@ -183,6 +193,182 @@
     }
   }
 
+  /* -------- app/viewport_splat_pick.py (per-Gaussian ray scan + normals) ---
+   * Click-only cost model (app parity): scan the CPU centres of the visible
+   * splat payloads, volume-equivalent sigma radius (NOT the max axis — grazing
+   * needles must not grab), pick-time alpha floor far above the 0.008 draw cut
+   * (invisible floaters must not steal hits), and within the front-shell band
+   * the splat CENTRE most under the ray wins. */
+  const PICK_SIGMA = 2.0;
+  const PICK_PX_TOL = 4.0;
+  const SPLAT_PICK_ALPHA = 0.25;
+  const PICK_TOPK = 6;
+  const PICK_BAND_FRAC = 0.06;
+  const PICK_BAND_PX = 8.0;
+  const SPLAT_NEAR = 0.05;         // viewport_splats.py view-depth gate
+
+  /* IEEE-754 binary16 -> number (quaternion/scale halfs live in shapeBits) */
+  function f16(bits) {
+    const s = (bits & 0x8000) ? -1 : 1;
+    const e = (bits >> 10) & 0x1f, m = bits & 0x3ff;
+    if (e === 0) return s * m * Math.pow(2, -24);
+    if (e === 31) return m ? NaN : s * Infinity;
+    return s * (1 + m / 1024) * Math.pow(2, e - 15);
+  }
+
+  function ensureScales(pg) {
+    if (!pg._scales) {
+      const s = new Float32Array(pg.n * 3), b = pg.shapeBits;
+      for (let i = 0; i < pg.n; i++) {
+        const q = i * 12;                       // quat(4) | scale.xyz+pad | rgb+pad
+        s[i * 3] = f16(b[q + 4]); s[i * 3 + 1] = f16(b[q + 5]);
+        s[i * 3 + 2] = f16(b[q + 6]);
+      }
+      pg._scales = s;
+    }
+    return pg._scales;
+  }
+
+  function pickBand(tmin, focal) {
+    return Math.max(PICK_BAND_FRAC * tmin, PICK_BAND_PX * tmin / Math.max(focal, 1e-6));
+  }
+
+  /* splat_ray_hits twin: best-first [(t, idx, point, perp)] of one payload. */
+  function rayHits(pg, model, o, d, focal) {
+    const m = model, core = pg.centers, n = pg.n;
+    // |A| columns: u_k = sum_j s_j * |A[j][k]| (world semi-axes)
+    const a0 = Math.abs(m[0]), a1 = Math.abs(m[1]), a2 = Math.abs(m[2]);
+    const a3 = Math.abs(m[4]), a4 = Math.abs(m[5]), a5 = Math.abs(m[6]);
+    const a6 = Math.abs(m[8]), a7 = Math.abs(m[9]), a8 = Math.abs(m[10]);
+    const scales = ensureScales(pg);
+    const cands = [];
+    for (let i = 0; i < n; i++) {
+      const al = core[i * 4 + 3];
+      if (al <= SPLAT_PICK_ALPHA) continue;     // gossamer floaters excluded
+      const x = core[i * 4], y = core[i * 4 + 1], z = core[i * 4 + 2];
+      const wx = m[0] * x + m[1] * y + m[2] * z + m[3];
+      const wy = m[4] * x + m[5] * y + m[6] * z + m[7];
+      const wz = m[8] * x + m[9] * y + m[10] * z + m[11];
+      const vx = wx - o[0], vy = wy - o[1], vz = wz - o[2];
+      const along = vx * d[0] + vy * d[1] + vz * d[2];
+      if (along <= SPLAT_NEAR) continue;
+      const perp2 = Math.max(vx * vx + vy * vy + vz * vz - along * along, 0.0);
+      const j = i * 3;
+      const u0 = Math.max(scales[j] * a0 + scales[j + 1] * a3 + scales[j + 2] * a6, 1e-12);
+      const u1 = Math.max(scales[j] * a1 + scales[j + 1] * a4 + scales[j + 2] * a7, 1e-12);
+      const u2 = Math.max(scales[j] * a2 + scales[j + 1] * a5 + scales[j + 2] * a8, 1e-12);
+      const r = PICK_SIGMA * Math.cbrt(u0 * u1 * u2);
+      const tol = Math.max(r, PICK_PX_TOL * along / Math.max(focal, 1e-6));
+      if (perp2 <= tol * tol) cands.push([along, perp2, i, wx, wy, wz]);
+    }
+    if (!cands.length) return [];
+    let tmin = Infinity;
+    for (const c of cands) if (c[0] < tmin) tmin = c[0];
+    const band = tmin + pickBand(tmin, focal);
+    const pool = cands.filter((c) => c[0] <= band);
+    pool.sort((p, q) => (p[1] - q[1]) || (p[0] - q[0]));   // centred, then near
+    return pool.slice(0, PICK_TOPK).map(
+      (c) => [c[0], c[2], [c[3], c[4], c[5]], Math.sqrt(c[1])]);
+  }
+
+  /* splat_face_normal twin: the thin covariance axis of the picked splat in
+   * world space — the flat-3DGS facet the user sees. Puffy blobs / needles
+   * return null (same 0.5·max / 0.6·max disc gates as the app). */
+  function faceNormal(pg, model, idx) {
+    if (idx == null || idx >= pg.n) return null;
+    const b = pg.shapeBits, q = idx * 12;
+    const qw = f16(b[q]), qx = f16(b[q + 1]), qy = f16(b[q + 2]), qz = f16(b[q + 3]);
+    const s = ensureScales(pg);
+    const sv = [Math.abs(s[idx * 3]), Math.abs(s[idx * 3 + 1]), Math.abs(s[idx * 3 + 2])];
+    const srt = sv.slice().sort((a, c) => a - c);
+    if (!(srt[0] <= 0.5 * srt[2] && srt[1] >= 0.6 * srt[2])) return null;
+    const L = Math.hypot(qw, qx, qy, qz);
+    if (L < 1e-9) return null;
+    const w = qw / L, x = qx / L, y = qy / L, z = qz / L;
+    const ai = sv[0] <= sv[1] && sv[0] <= sv[2] ? 0 : (sv[1] <= sv[2] ? 1 : 2);
+    const e = ai === 0 ? [1, 0, 0] : (ai === 1 ? [0, 1, 0] : [0, 0, 1]);
+    // qrot_wxyz: v' = v + 2w(qv × v) + 2 qv × (qv × v)
+    const c1 = [x * e[2] - z * e[1], z * e[0] - x * e[2], x * e[1] - y * e[0]];
+    const c2 = [x * c1[2] - z * c1[1], z * c1[0] - x * c1[2], x * c1[1] - y * c1[0]];
+    const rv = [e[0] + 2 * w * c1[0] + 2 * c2[0],
+                e[1] + 2 * w * c1[1] + 2 * c2[1],
+                e[2] + 2 * w * c1[2] + 2 * c2[2]];
+    const m = model;
+    const nx = m[0] * rv[0] + m[1] * rv[1] + m[2] * rv[2];
+    const ny = m[4] * rv[0] + m[5] * rv[1] + m[6] * rv[2];
+    const nz = m[8] * rv[0] + m[9] * rv[1] + m[10] * rv[2];
+    const nl = Math.hypot(nx, ny, nz);
+    return nl > 1e-9 ? [nx / nl, ny / nl, nz / nl] : null;
+  }
+
+  /* SplatPickMixin.pick_splat twin: cross-payload merge applies the SAME
+   * front-shell band + centring; the normal comes back flipped to the camera
+   * side. `entries` = model.splats records ({model, pg, center, half});
+   * culling uses the payload's HARD bbox when the export carried one (the
+   * robust node box drops the outlier halo the app still lets you click). */
+  function pickSplat(entries, o, d, focal) {
+    const found = [];
+    for (const a of entries) {
+      const pg = a.pg;
+      if (!pg || !pg.centers) continue;
+      if (pg.bboxMin && pg.bboxMax) {
+        // payload-local hard box -> world (viewport_splat_pick._splat_bbox_reject)
+        if (!worldBoxHit(a, pg.bboxMin, pg.bboxMax, o, d)) continue;
+      } else {
+        // older export without bbox meta: conservative robust node box
+        if (!isFinite(MM.pick.slabSpan(
+              o, d, [a.center[0] - a.half[0], a.center[1] - a.half[1],
+                     a.center[2] - a.half[2]],
+              [a.center[0] + a.half[0], a.center[1] + a.half[1],
+               a.center[2] + a.half[2]])[0])) continue;
+      }
+      for (const hit of rayHits(pg, a.model, o, d, focal)) {
+        found.push([hit, a]);
+      }
+    }
+    if (!found.length) return null;
+    let tmin = Infinity;
+    for (const f of found) if (f[0][0] < tmin) tmin = f[0][0];
+    const band = tmin + pickBand(tmin, focal);
+    let best = null;
+    for (const f of found) {
+      if (f[0][0] > band) continue;
+      if (!best || (f[0][3] < best[0][3]) ||
+          (f[0][3] === best[0][3] && f[0][0] < best[0][0])) best = f;
+    }
+    if (!best) return null;
+    const [t, idx, point] = best[0];
+    let n = faceNormal(best[1].pg, best[1].model, idx);
+    if (n && (n[0] * (o[0] - point[0]) + n[1] * (o[1] - point[1]) +
+              n[2] * (o[2] - point[2])) < 0) {
+      n = [-n[0], -n[1], -n[2]];                 // two-sided: camera's side
+    }
+    return { t, idx, point, perp: best[0][3], normal: n, entry: best[1] };
+  }
+
+  /* _splat_bbox_reject twin: transform the payload's LOCAL hard box to world
+   * (A@mid+t, |A|@half) and slab-test it. */
+  function worldBoxHit(a, mn, mx, o, d) {
+    const m = a.model;
+    const cx = (mn[0] + mx[0]) * 0.5, cy = (mn[1] + mx[1]) * 0.5,
+          cz = (mn[2] + mx[2]) * 0.5;
+    const hx = (mx[0] - mn[0]) * 0.5, hy = (mx[1] - mn[1]) * 0.5,
+          hz = (mx[2] - mn[2]) * 0.5;
+    const ax = [Math.abs(m[0]), Math.abs(m[1]), Math.abs(m[2])];
+    const ay = [Math.abs(m[4]), Math.abs(m[5]), Math.abs(m[6])];
+    const az = [Math.abs(m[8]), Math.abs(m[9]), Math.abs(m[10])];
+    const wc = [m[0] * cx + m[1] * cy + m[2] * cz + m[3],
+                m[4] * cx + m[5] * cy + m[6] * cz + m[7],
+                m[8] * cx + m[9] * cy + m[10] * cz + m[11]];
+    const wh = [ax[0] * hx + ay[0] * hy + az[0] * hz,
+                ax[1] * hx + ay[1] * hy + az[1] * hz,
+                ax[2] * hx + ay[2] * hy + az[2] * hz];
+    return isFinite(MM.pick.slabSpan(
+      o, d, [wc[0] - wh[0], wc[1] - wh[1], wc[2] - wh[2]],
+      [wc[0] + wh[0], wc[1] + wh[1], wc[2] + wh[2]])[0]);
+  }
+
   MM.splat = { SplatPayload, frustumPlanes, aabbVisible, sortDepth,
-               resortNeeded, bucketOrder };
+               resortNeeded, bucketOrder, rayHits, faceNormal, pickSplat,
+               SPLAT_PICK_ALPHA, PICK_SIGMA };
 })();

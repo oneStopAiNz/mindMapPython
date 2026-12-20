@@ -141,6 +141,17 @@ def resolve_place(pos, marker) -> list:
     return out
 
 
+def place_at_marker(pos, marker, marker_y, floats) -> list:
+    """Add Topic placement: x/z resolve through the axis marker (§7.5); when
+    the helper is FLOATED mid-air onto a splat face (walk-mode splat pivot,
+    axis_marker_floats) the topic's y follows the helper height too, so the
+    topic lands WHERE the axis helper is. On the ground the default y stays."""
+    out = resolve_place(pos, marker)
+    if floats:
+        out[1] = float(marker_y)
+    return out
+
+
 # ---------------------------------------------------------------- filler codec
 def fillers_to_json(clusters) -> list:
     """Serialize filler clusters into the web scene.json `fillers` shape."""

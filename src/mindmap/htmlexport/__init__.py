@@ -9,8 +9,9 @@ Public entry points (all feed one builder, ``export_runtime_html``):
 The result is ONE html file (or a ``mode="split"`` pair) carrying every scene
 of the ``o`` sub-scene graph: topics, per-component colours, 3D text meshes,
 skyline fillers, link curves + arrow cones, GLB geometry + PNG textures,
-Gaussian splat captures (packed in the app's exact GPU texture layout) and
-the scene cameras — plus the viewer chrome: identical orbit/pan/dolly mouse
+Gaussian splat captures (packed in the app's exact GPU texture layout), SOG
+LOD bundles (baked to one static LOD level — see ``htmlexport/bundle.py``)
+and the scene cameras — plus the viewer chrome: identical orbit/pan/dolly mouse
 behaviour, silhouette-outline selection, the ``f`` focus tween and ``o``
 sub-scene switching with Alt+Left/Home/Right history. No editing features,
 no external requests, no libraries.
@@ -49,12 +50,14 @@ def _build_meta(lib: SceneLibrary, baker, tb, stats: dict, root_key: str,
 
 
 def export_runtime_html(out, runtime: dict, *, scene_path=None,
-                        mode: str = "inline", log=None, images_dir=None) -> dict:
+                        mode: str = "inline", log=None, images_dir=None,
+                        splat_lod=None) -> dict:
     """Pack a collect.py runtime dict (root scene, already tuned) -> HTML.
     ``scene_path`` anchors sub-scene link resolution (its folder is the
     embedded root); omit for unsaved/boot scenes (resolved against cwd).
     ``images_dir`` overrides the gallery attachment folder scanned for
-    entity-owner pictures (default: MINDMAP_IMAGES_DIR / assets/images)."""
+    entity-owner pictures (default: MINDMAP_IMAGES_DIR / assets/images).
+    ``splat_lod`` selects the SOG bundle level to bake (None = coarsest)."""
     log = log or (lambda m: None)
     out_path = Path(out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -63,7 +66,8 @@ def export_runtime_html(out, runtime: dict, *, scene_path=None,
     from .bake import AssetBaker, TextBaker
     from .binfmt import BinBuilder
     bb = BinBuilder()
-    baker = AssetBaker(bb, provider=runtime.get("_payload_provider"), log=log)
+    baker = AssetBaker(bb, provider=runtime.get("_payload_provider"),
+                       log=log, lod_level=splat_lod)
     tb = TextBaker(bb)
     stats = {"topics": 0, "assets": 0, "parts": 0, "splats": 0,
              "fillerCubes": 0}
@@ -79,6 +83,8 @@ def export_runtime_html(out, runtime: dict, *, scene_path=None,
                               for p in baker.exported.values()),
                  **img_stats)
     sizes.update(stats)
+    sizes["lodBundles"] = sum(1 for p in baker._payloads.values()
+                              if p.get("fmt") == "sog-lod")
     sizes["warnings"] = [r["key"] for r in lib.records.values() if r["recreated"]]
     if baker.failed:
         sizes["quarantined"] = dict(baker.failed)
@@ -87,7 +93,7 @@ def export_runtime_html(out, runtime: dict, *, scene_path=None,
 
 # ------------------------------------------------------------------- public
 def export_scene_html(out, scene_path, mode: str = "inline", log=None,
-                      tune=None) -> dict:
+                      tune=None, splat_lod=None) -> dict:
     """Headless: scene.json on disk (+ its 'o' sub-scene graph) -> HTML.
     ``tune(runtime)`` may adjust the root state before packing (CLI env)."""
     log = log or (lambda m: None)
@@ -98,11 +104,11 @@ def export_scene_html(out, scene_path, mode: str = "inline", log=None,
         tune(runtime)
     log(f"html-export: collecting scenes from {Path(scene_path).name}")
     return export_runtime_html(out, runtime, scene_path=scene_path,
-                               mode=mode, log=log)
+                               mode=mode, log=log, splat_lod=splat_lod)
 
 
 def export_document_html(out, doc: dict, base_dir=None, mode: str = "inline",
-                         log=None, tune=None) -> dict:
+                         log=None, tune=None, splat_lod=None) -> dict:
     """A web-shaped scene document (e.g. the deterministic boot map)."""
     log = log or (lambda m: None)
     runtime = runtime_from_document(doc)
@@ -110,7 +116,7 @@ def export_document_html(out, doc: dict, base_dir=None, mode: str = "inline",
         tune(runtime)
     hint = Path(base_dir or Path.cwd()) / "boot.json"
     return export_runtime_html(out, runtime, scene_path=str(hint),
-                               mode=mode, log=log)
+                               mode=mode, log=log, splat_lod=splat_lod)
 
 
 def boot_document() -> dict:
@@ -128,7 +134,7 @@ def boot_document() -> dict:
 
 
 def export_viewport_html(out, viewport, scene_path=None, mode: str = "inline",
-                         log=None, images_dir=None) -> dict:
+                         log=None, images_dir=None, splat_lod=None) -> dict:
     """GUI: the LIVE viewport state (edits included) -> HTML. Sub-scene links
     still resolve against ``scene_path``'s folder and are read from disk,
     mirroring the app's 'o' navigation."""
@@ -137,7 +143,8 @@ def export_viewport_html(out, viewport, scene_path=None, mode: str = "inline",
     runtime["_payload_provider"] = _viewport_payload_provider(viewport)
     runtime["_title"] = str(scene_path or "boot scene")
     return export_runtime_html(out, runtime, scene_path=scene_path,
-                               mode=mode, log=log, images_dir=images_dir)
+                               mode=mode, log=log, images_dir=images_dir,
+                               splat_lod=splat_lod)
 
 
 def _viewport_payload_provider(vp):
@@ -145,7 +152,9 @@ def _viewport_payload_provider(vp):
     re-parse at export time. Splat paths live in the SEPARATE splat caches
     (``_splat_files`` / ``_splat_payloads``, viewport_splats.py); they are
     consulted only when the GLB map misses, so a same-sha collision can
-    never route a splat node into the GLB baker."""
+    never route a splat node into the GLB baker. LOD bundle SUMMARY payloads
+    carry placement stats but no splat arrays — they are skipped so the
+    baker decodes the bundle's baked level from disk instead of crashing."""
     by_path = {}
     for raw, sha in getattr(vp, "_asset_files", {}).items():
         try:
@@ -169,7 +178,11 @@ def _viewport_payload_provider(vp):
             return payload
         ssha = splat_by_path.get(resolved) or splat_by_path.get(str(path))
         cand = splat_payloads.get(ssha) if ssha else None
-        return cand if (cand and cand.get("kind") == "splat") else None
+        if cand is None or cand.get("kind") != "splat":
+            return None
+        # a bundle SUMMARY (fmt "sog-lod" from viewport_splat_bundle) has no
+        # center array; handing it to the baker used to crash the export
+        return cand if cand.get("center") is not None else None
     return provider
 
 
@@ -178,9 +191,13 @@ def stats_report(sizes: dict) -> str:
     parts = (f"{sizes.get('scenes', 0)} scene(s), {sizes.get('topics', 0)} topics, "
              f"{sizes.get('assets', 0)} assets"
              + (f" ({sizes['splats']} splat(s))" if sizes.get("splats") else "")
+             + (f", {sizes['lodBundles']} LOD bundle(s)"
+                if sizes.get("lodBundles") else "")
              + f", {sizes.get('parts', 0)} model parts, "
              f"{sizes.get('pictures', 0)} pictures, "
              f"{mb:.1f} MB html")
+    if mb > 64:
+        parts += " (large inline html — --split writes a <name>.bin sidecar)"
     if sizes.get("quarantined"):
         parts += f", {len(sizes['quarantined'])} quarantined asset(s)"
     return parts
