@@ -8,7 +8,8 @@ Covers:
   * the numpy oracle (attr_cpu) with sh_degree: equal to full degree on a
     payload whose higher bands are zeroed (pure numpy, no GL);
   * GPU: the SH texture shrinks with the degree and a lower degree changes the
-    rendered picture (GL 3.3 standalone context; skipped without GL).
+    rendered picture (GL 3.3 standalone context; `gpu`-marked so only the
+    real-GPU leg runs them).
 """
 
 import json
@@ -176,6 +177,7 @@ def _render(ctx, rec):
     return img
 
 
+@pytest.mark.gpu
 def test_gpu_records_shrink_with_degree(ctx):
     from mindmap.app.shaders import FRAG_SPLAT, VERT_SPLAT
     from mindmap.render.splatgpu import SplatGpu
@@ -190,6 +192,11 @@ def test_gpu_records_shrink_with_degree(ctx):
     assert sizes[3] > sizes[2] > sizes[1] > sizes[0]
 
 
+# gpu-marked like the sibling GPU suites: on software GL (llvmpipe in CI) the
+# context CREATES fine but the indirect-draw path errors, which the skip-on-
+# create fixture cannot catch — these belong to the real-GPU leg (-m gpu,
+# e.g. inside the RunPod pod), not the headless matrix.
+@pytest.mark.gpu
 def test_lower_degree_changes_the_picture(ctx):
     from mindmap.app.shaders import FRAG_SPLAT, VERT_SPLAT
     from mindmap.render.splatgpu import SplatGpu

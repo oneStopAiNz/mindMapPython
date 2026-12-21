@@ -14,6 +14,7 @@ Rules under test:
 """
 
 import os
+import sys
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -45,8 +46,11 @@ def test_record_leave_skips_noop_moves():
     assert h.back == []
     h.record_leave("a/A.json", " a/A.json ")  # same file (abspath-normalized)
     assert h.back == []
-    h.record_leave("a/A.json", "a//A.JSON")   # case-insensitive same file
-    assert h.back == []
+    h.record_leave("a/A.json", "a//A.JSON")   # case: same file only when the
+    if sys.platform == "win32":               # OS path is case-insensitive
+        assert h.back == []                   # (normcase — Windows dedupes)
+    else:
+        assert h.back == ["a/A.json"]         # POSIX: A.JSON is another file
 
 
 def test_record_leave_bounds_the_stack():
