@@ -157,7 +157,8 @@ in the runner's live WindowServer session. The Windows leg skips the screenshot
 step (runners have no OpenGL-3.3 GPU) — check visually on a real desktop. `zip +
 shot.png + export.html` upload as artifacts; a tag additionally publishes a
 GitHub Release with the three zips and screenshots. Tick **ship_assets** in the
-dispatch form to bundle the demo GLBs into the zips (off by default).
+dispatch form to bundle the demo GLBs into the zips (off by default). Full
+setup/pending/troubleshooting handbook: **`docs/CI.md`**.
 
 **On-demand remote desktop — `scripts/verify_runpod.ps1` (2026-12-22)** — when
 you want to *click* the Linux build rather than trust a screenshot: flashes a
@@ -2447,7 +2448,7 @@ viewport keys even when the gallery is open beside the 3D view.
 | Feature | Module |
 |---|---|
 | App entry / CLI | `src/mindmap/app/main.py` |
-| Exe packaging: spec, launcher, icon, build scripts | `packaging/` (`mindmapapp.spec`, `launcher.py`, `version.txt`), `scripts/build_exe.ps1` / `build_linux.sh` / `build_mac.sh`, `scripts/make_icon.py`; CI: `.github/workflows/release.yml`, proof gate `scripts/verify_shot.py`, remote-desktop check `scripts/verify_runpod.ps1` |
+| Exe packaging: spec, launcher, icon, build scripts | `packaging/` (`mindmapapp.spec`, `launcher.py`, `version.txt`), `scripts/build_exe.ps1` / `build_linux.sh` / `build_mac.sh`, `scripts/make_icon.py`; CI: `.github/workflows/release.yml`, proof gate `scripts/verify_shot.py`, remote-desktop check `scripts/verify_runpod.ps1`, handbook `docs/CI.md` |
 | Window shell, popups, actions | `src/mindmap/app/window.py` (+ popup glue `color_popup.py`, `text_popup.py`, fullscreen mode `fullscreen.py`, Transform-menu actions `window_transform.py`) |
 | Scene Outliner dock (element tree, float/dock/maximize) | `src/mindmap/app/outliner.py` |
 | Outliner tree classes (branch-safe tree, Icon-column delegate) | `src/mindmap/app/outline_view.py` |
