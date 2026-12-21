@@ -175,7 +175,7 @@ No volume is created, so nothing persists or bills after stop.
 
 | Symptom | Cause / fix |
 |---|---|
-| macos job "cancelled" after long queue or in ~1 s with 0 steps | label availability: `macos-latest` queued forever, `macos-14` rejected instantly (retired image); **`macos-15` works** — verified green run #4 |
+| macos job "cancelled" after long queue or in ~1 s with 0 steps | label availability: `macos-latest` queued forever, `macos-14` rejected instantly (retired image); **`macos-15` works** — verified green run #4. Free-tier mac queues are also capacity-flaky: if a leg sits queued ~15 min then cancels, use **Re-run failed jobs** on the run page — only macos redoes itself, then `release` proceeds |
 | windows leg "still queued" for ages | macOS/Windows runners provision slower than Linux — wait; `fail-fast: false` keeps the other legs going |
 | linux `--screenshot` TIMEOUT | glcontext picked a backend with no GLX under Xvfb — ensure `libgl1`/`libglx` installed (workflow does) and `QT_QPA_PLATFORM=xcb` |
 | mac leg fails at context creation | runner's legacy GL unsupported/refused — fall back: keep `--check`+`--export-html` gates, use a real Mac (rented/self-hosted runner) for the visual proof |

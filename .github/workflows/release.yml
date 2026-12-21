@@ -17,6 +17,11 @@ on:
         default: false
   push:
     tags: ["v*"]
+  # NOTE: free macOS runner queues are capacity-flaky - a leg can sit queued
+  # ~15 min and get auto-cancelled (seen in runs #1 and #5) while succeeding
+  # instantly minutes later. Recovery is a re-run of the failed job, NOT a
+  # pipeline bug: Actions page -> Run -> "Re-run failed jobs" (or
+  # POST /repos/.../actions/runs/<id>/rerun-failed-jobs).
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
