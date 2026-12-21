@@ -51,7 +51,7 @@ MindMapApp v$version (Linux $target)
 - Start with: ./MindMapApp  (a scene.json path may be passed as the first
   argument). Other modes: --check, --screenshot out.png, --export-html out.html.
 - CI smoke without a desktop: xvfb-run -a ./MindMapApp --screenshot shot.png
-- First launch unpacks to a temp folder ($TMPDIR, else /tmp) and takes a few
+- First launch unpacks to a temp folder (\$TMPDIR, else /tmp) and takes a few
   seconds.
 - Built on $(lsb_release -sr 2>/dev/null || echo 'linux'); needs glibc >= that
   and OpenGL 3.3 Core. Works on llvmpipe (software GL) but a real GPU driver

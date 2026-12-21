@@ -89,8 +89,7 @@ if IS_WIN:
     exe_args["version"] = str(REPO / "packaging" / "version.txt")
 elif IS_MAC:
     exe_args["icon"] = str(REPO / "packaging" / "MindMapApp.png")  # -> .icns
-else:
-    exe_args["icon"] = str(REPO / "packaging" / "MindMapApp.ico")  # ignored on Linux
+# Linux: no icon support in PyInstaller (would only warn)
 
 exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], **exe_args)
 

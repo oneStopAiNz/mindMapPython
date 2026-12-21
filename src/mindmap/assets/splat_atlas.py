@@ -1,0 +1,82 @@
+"""Slot allocator for the splat atlas (plan phase 4, option A): pure Python, no GL.
+
+The global sort draws every visible block from ONE set of textures, so each
+drawn (block, level) record needs a contiguous range of splat slots in that
+atlas. This allocator hands out and reclaims those ranges: first fit over a
+sorted free list, adjacent free ranges merged, and least-recently-used eviction
+of records that were not used in the current frame.
+"""
+
+from __future__ import annotations
+
+
+class SlotAtlas:
+    def __init__(self, capacity: int):
+        self.capacity = int(capacity)
+        self._free = [(0, self.capacity)]          # sorted (start, length)
+        self._used = {}                            # key -> [start, length, last_frame]
+        # Bumped on every placement change (new range, eviction, free): the
+        # atlas draw's sort cache is only valid for the layout it ran on —
+        # a slot moving under a stale order buffer turns recycled texels into
+        # garbage quads (measured 185 ms/frame of NaN fill).
+        self.version = 0
+
+    def __contains__(self, key) -> bool:
+        return key in self._used
+
+    def range_of(self, key):
+        e = self._used.get(key)
+        return None if e is None else (e[0], e[1])
+
+    def used(self) -> int:
+        return sum(e[1] for e in self._used.values())
+
+    def touch(self, key, frame: int) -> None:
+        self._used[key][2] = frame
+
+    def alloc(self, key, length: int, frame: int):
+        """Range (start, length) for ``key``, evicting least-recently-used records
+        not used in ``frame`` when needed. None when it cannot fit even so."""
+        if key in self._used:
+            self.touch(key, frame)
+            return self.range_of(key)
+        length = int(length)
+        if length <= 0 or length > self.capacity:
+            return None
+        start = self._take(length)
+        while start is None:
+            victims = sorted((k for k, e in self._used.items() if e[2] < frame),
+                             key=lambda k: self._used[k][2])
+            if not victims:
+                return None
+            self.free(victims[0])
+            start = self._take(length)
+        self._used[key] = [start, length, frame]
+        self.version += 1
+        return start, length
+
+    def free(self, key) -> None:
+        e = self._used.pop(key, None)
+        if e is None:
+            return
+        self.version += 1
+        start, length = e[0], e[1]
+        self._free.append((start, length))
+        self._free.sort()
+        merged = []
+        for s, n in self._free:
+            if merged and merged[-1][0] + merged[-1][1] == s:
+                merged[-1] = (merged[-1][0], merged[-1][1] + n)
+            else:
+                merged.append((s, n))
+        self._free = merged
+
+    def _take(self, length: int):
+        for i, (s, n) in enumerate(self._free):
+            if n >= length:
+                if n == length:
+                    del self._free[i]
+                else:
+                    self._free[i] = (s + length, n - length)
+                return s
+        return None
