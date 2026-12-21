@@ -2,18 +2,26 @@
 
 The plan (mindmap.ai.distill.validate_plan output) becomes the same runtime
 dict decode_scene()/load_state() work with, so it feeds encode_scene() and
-lands in a web-compatible scene.json with no new keys:
+lands in a web-compatible scene.json with no new keys. Topic craft follows the
+session-mindmap skill's proven rules (helpers ported to mindmap.ai.topicbox):
 
-  * sections fan out around the root on one ring; subsections and points
-    continue the wedge outward — related topics sit next to each other
+  * every message is the title + note WORD-WRAPPED to stacked short lines, and
+    the box is sized to FULLY BACKDROP that block (min per-role floors keep
+    the hierarchy readable); the label anchors at the box-face centre and a
+    textHexColorOverride keeps text legible against the dark neon world
+  * sections fan out around the root in wedges whose ANGULAR SPAN and ring
+    radius grow with subtree weight (leaf-proportional sectors, widening
+    rings), so a dense long-form lecture no longer collapses onto itself
   * typed cross-links become CONNECTOR TOPICS: a small node labelled with the
     relation ("causes", "because", …) linked A -> connector -> B, so reasons,
     causalities, consequences and attributes ride the app's existing arrow
     machinery (no schema change, arrows stay draggable, undo works)
-  * one placeholder GLB entry per section, placed outside its wedge, with a
-    stable uuid5 so re-distilling the same video keeps entity identities
-  * point-light budget respected: the viewport carries ~24 per-frame lights,
-    so root/sections/subsections get them first, points/connectors never do
+  * one placeholder GLB entry per section, parked just past the point ring,
+    with a stable uuid5 so re-distilling the same video keeps entity identities
+  * point-light budget granted SHALLOWEST-FIRST and the topic file stored
+    breadth-first, so the viewport's fixed 24-entry pool awards its lights to
+    exactly the topics this scene marked lit (root/sections/subsections;
+    points/connectors never)
 
 Layout is seeded (numpy default_rng): the same plan rebuilds identically,
 which keeps save→reload diffs and re-runs honest.
@@ -28,19 +36,25 @@ import re
 import uuid
 import zlib
 
+from mindmap.ai import topicbox
 from mindmap.ai.distill import RELATION_KEYS
 from mindmap.io.scene_json import link_helper
 from mindmap.spec_constants import TOPIC
 
 _UID_NS = uuid.uuid5(uuid.NAMESPACE_URL, "mindmap-video-distill/v1")
 
+# base ring increments; the actual radii grow with the map's leaf weight
 R_SECTION, R_SUB, R_POINT = 320.0, 150.0, 108.0
+RING_GROW = 12.0                  # extra radius per sqrt(total weight)
+MAX_RING = 1150.0                 # world-radius clamp (far-clip-safe, as in the
+                                  # session-mindmap skill's generated scenes)
+PROP_PAD = 160.0                  # prop stubs park this far past the point ring
+ROOT_Y, FLOOR_Y, Y_DROP = 120.0, 64.0, 12.0   # gentle per-depth descent
 
+# minimum box per role (width, height, depth): text may grow a box beyond it
 SCALES = {"root": [64.0, 128.0, 64.0], "section": [50.0, 100.0, 50.0],
           "sub": [42.0, 72.0, 42.0], "point": [34.0, 52.0, 34.0],
           "connector": [30.0, 38.0, 30.0]}
-TEXT_SIZE = {"root": 1.15, "section": 1.0, "sub": 0.85, "point": 0.72,
-             "connector": 0.66}
 
 # reserved accents: relation connectors must read differently from any branch
 RELATION_COLORS = {
@@ -75,23 +89,26 @@ def _rgb(hue, sat, val):
     return list(colorsys.hsv_to_rgb(hue % 1.0, sat, val))
 
 
-def _topic(subject, tag, role, pos, color, message, light_off=False, time=None):
+def _topic(subject, tag, role, pos, color, message):
+    """One runtime topic dict at `pos`: text-backed box, face-centred label,
+    contrast override — the skill's craft, applied to any role."""
     p = [float(v) for v in pos]
+    floor = SCALES[role]
     t = {
         "uid": _uid(subject, tag),
         "pos": p, "spawn": list(p), "rot": [0.0, 0.0, 0.0],
-        "scale": [float(v) for v in SCALES[role]],
+        "scale": topicbox.box_scale(message, min_w=floor[0], min_h=floor[1],
+                                    depth=floor[2]),
         "color": [float(c) for c in color], "message": message,
-        "light_off": bool(light_off),
+        "light_off": True,                        # set in the BFS lighting pass
         "light_intensity": float(TOPIC.light_intensity),
-        "overrides": {},
-        "text_position": [p[0], p[1] + TOPIC.box_y_offset
-                          + 0.16 * SCALES[role][1], p[2]],
-        "text_size": TEXT_SIZE[role],
+        "overrides": {"textHexColorOverride": topicbox.text_hexc(color)},
+        # label pinned to the box-face centre so the sized box reads as a
+        # backdrop (the codec default sits in the upper third)
+        "text_position": [p[0], p[1] + TOPIC.box_y_offset, p[2]],
+        "text_size": topicbox.text_size(message),
         "text_offset": [0.0, 0.0, 0.0], "text_rotation": [0.0, 0.0, 0.0],
     }
-    if time is not None:
-        t["time"] = float(time)                 # additive: double-click seeks here
     return t
 
 
@@ -102,6 +119,76 @@ def scene_filename(subject: str) -> str:
              for w in str(subject or "").split()][:5]
     stem = "_".join(w for w in words if w) or "video_mind_map"
     return f"{stem}.json"
+
+
+def _rings(weight: int):
+    """Ring radii for sections/subs/points: base spacing widened by the map's
+    total leaf weight (more topics → more room), clamped inside the far-clip
+    radius the skill's own scenes prove safe."""
+    grow = RING_GROW * math.sqrt(max(weight, 1))
+    r1 = min(MAX_RING - 2.0 * R_SUB, R_SECTION + grow)
+    r2 = min(MAX_RING - R_POINT, r1 + R_SUB + grow)
+    r3 = min(MAX_RING, r2 + R_POINT + grow)
+    return r1, r2, r3
+
+
+def _y(depth: int) -> float:
+    """Gentle skill-style descent: the root crowns the fan, each depth steps
+    down a little (floored so deep maps never tunnel under the grid)."""
+    return ROOT_Y + Y_DROP if depth <= 0 else max(FLOOR_Y, ROOT_Y - Y_DROP * (depth - 1))
+
+
+def _slots(weights, center: float, full: float) -> list:
+    """Child slot angles: `full` arc around `center`, split into sectors
+    proportional to each child's weight (a portal/leaf counts as one)."""
+    tot = float(sum(weights)) or 1.0
+    out, cur = [], center - full / 2.0
+    for w in weights:
+        share = full * w / tot
+        out.append(cur + share / 2.0)
+        cur += share
+    return out
+
+
+def _spread_no_overlap(topics, assets, root_uid: str) -> None:
+    """Relax the freshly built fan until no two topic/prop footprints collide —
+    the Re-Arrange Map collision engine (render/relayout.py footprint/_pack/
+    _compact) reused WITHOUT its spring coordinates, so the wedge topology
+    survives and the imported map needs no manual Ctrl+R pass. Root pins the
+    centre; deeper (higher-rank, file is breadth-first) topics yield first."""
+    from mindmap.render.relayout import (DEFAULT_GAP, _asset_extent, _compact,
+                                         _pack, default_label_width, footprint)
+    by = {t["uid"]: t for t in topics}
+    rows = []
+    for rank, t in enumerate(topics):
+        rx, rz = footprint(t, default_label_width)
+        rows.append([t["pos"][0], t["pos"][2], rx, rz,
+                     0.0 if t["uid"] == root_uid else float(rank + 1),
+                     t["uid"]])
+    for i, a in enumerate(assets):
+        p = (a.get("transform") or {}).get("position") or [0.0, 0.0, 0.0]
+        ar = _asset_extent(a)
+        rows.append([float(p[0]), float(p[2]), ar, ar,
+                     float(len(topics) + 1000 + i),
+                     ("asset", a["uid"], float(p[1]))])
+    _pack(rows, DEFAULT_GAP, (0.0, 0.0))
+    _compact(rows, DEFAULT_GAP, (0.0, 0.0))
+    _pack(rows, DEFAULT_GAP, (0.0, 0.0))       # final no-overlap guarantee
+    for it in rows:
+        u = it[5]
+        if isinstance(u, tuple):               # prop stub: keep its seated Y
+            a = next(x for x in assets if x["uid"] == u[1])
+            a["transform"]["position"] = [it[0], u[2], it[1]]
+            continue
+        t = by[u]
+        dx, dz = it[0] - t["pos"][0], it[1] - t["pos"][2]
+        t["pos"] = [it[0], t["pos"][1], it[1]]
+        t["spawn"] = list(t["pos"])
+        tp = t.get("text_position")
+        if tp:
+            # keep the persisted label anchor with its box (same rule as
+            # app/viewport_relayout.rearrange_map)
+            t["text_position"] = [tp[0] + dx, tp[1], tp[2] + dz]
 
 
 def build_state(plan, *, seed: int = 0, subtitle: str = "", assets_dir: str = "assets",
@@ -120,53 +207,71 @@ def build_state(plan, *, seed: int = 0, subtitle: str = "", assets_dir: str = "a
     sections = plan.get("sections") or []
     # process-independent seed (str hash is salted) so re-runs are identical
     rng = np.random.default_rng(seed or zlib.crc32(subject.encode("utf-8")))
-    topics, links, assets = [], [], []
-    by_tag, title_tag, lights_left = {}, {}, LIGHT_BUDGET
+    records, links, assets = [], [], []       # records: (depth, role, topic)
+    by_tag, title_tag = {}, {}
 
-    def take(role, tag, pos, color, message, title="", time=None):
-        nonlocal lights_left
-        light_off = lights_left <= 0 if role in ("root", "section", "sub") else True
-        if not light_off:
-            lights_left -= 1
-        t = _topic(subject, tag, role, pos, color, message, light_off=light_off,
-                   time=time)
-        topics.append(t)
+    def add(depth, role, tag, color, title, note="", pos=None, time=None,
+            name=""):
+        t = _topic(subject, tag, role, pos or [0.0, 0.0, 0.0], color,
+                   topicbox.message(title, note))
+        if time is not None:
+            t["time"] = float(time)           # additive: double-click seeks here
+        records.append((depth, role, t))
         by_tag[tag] = t
-        if title:
-            title_tag.setdefault(title.casefold(), tag)
+        if name:
+            title_tag.setdefault(name.casefold(), tag)
         return t
 
-    root_msg = subject + (f"\n{subtitle}" if subtitle else "")
-    root = take("root", "ROOT", [0.0, 70.0, 0.0], ROOT_COLOR, root_msg)
-    n = max(len(sections), 1)
+    def sub_weight(sub):
+        return 1 + len(sub.get("points") or [])
+
+    sec_weight = [1 + sum(sub_weight(su) for su in (sec.get("subsections") or []))
+                  for sec in sections] or [1]
+    total_w = sum(sec_weight)
+    r1, r2, r3 = _rings(total_w)
+
+    # wedge spans: leaf-proportional sectors of the full circle, kept in plan
+    # order and starting at the camera-facing -90° like the old fan
+    sec_spans = [2.0 * math.pi * w / total_w for w in sec_weight]
+    sec_angles, cursor = [], -math.pi / 2.0
+    for sp in sec_spans:
+        sec_angles.append(cursor + sp / 2.0)
+        cursor += sp
+    if len(sections) <= 1:
+        sec_angles = [-math.pi / 2.0] * len(sections)
+
+    root = add(0, "root", "ROOT", ROOT_COLOR, subject, subtitle,
+               [0.0, _y(0), 0.0])
     for i, sec in enumerate(sections):
-        ang = math.radians(-90.0 + i * 360.0 / n)
-        sx, sz = R_SECTION * math.cos(ang), R_SECTION * math.sin(ang)
-        hue = _hue(i, n)
-        msg = sec["title"] + (f"\n{sec['summary']}" if sec.get("summary") else "")
-        sec_t = take("section", sec["id"], [sx, 62.0, sz],
-                     _rgb(hue, 0.60, 0.95), msg, title=sec["title"],
-                     time=sec.get("t"))
+        ang, span = sec_angles[i], sec_spans[i]
+        hue = _hue(i, len(sections))
+        sec_t = add(1, "section", sec["id"], _rgb(hue, 0.60, 0.95),
+                    sec["title"], sec.get("summary", ""),
+                    [r1 * math.cos(ang), _y(1), r1 * math.sin(ang)],
+                    time=sec.get("t"), name=sec["title"])
         links.append({"a": root["uid"], "b": sec_t["uid"], "helper": None})
-        m = max(len(sec["subsections"]), 1)
-        for j, sub in enumerate(sec["subsections"]):
-            off = (j - (m - 1) / 2.0) * 0.62
-            ang_s = ang + off
-            px = sx + R_SUB * math.cos(ang_s)
-            pz = sz + R_SUB * math.sin(ang_s)
-            sub_t = take("sub", sub["id"], [px, 54.0, pz],
-                         _rgb(hue, 0.66, 0.74), sub["title"], title=sub["title"],
-                         time=sub.get("t"))
+        subs = sec.get("subsections") or []
+        sub_ws = [sub_weight(su) for su in subs]
+        # the section's own weight stays as breathing room inside its wedge
+        arc = span * (sec_weight[i] - 1) / max(sec_weight[i], 1)
+        sub_angles = _slots(sub_ws, ang, arc)
+        for j, sub in enumerate(subs):
+            ang_s = sub_angles[j]
+            share = arc * sub_ws[j] / (sum(sub_ws) or 1)
+            sub_t = add(2, "sub", sub["id"], _rgb(hue, 0.66, 0.74),
+                        sub["title"], "",
+                        [r2 * math.cos(ang_s), _y(2), r2 * math.sin(ang_s)],
+                        time=sub.get("t"), name=sub["title"])
             links.append({"a": sec_t["uid"], "b": sub_t["uid"], "helper": None})
-            k = max(len(sub["points"]), 1)
-            for q, pt in enumerate(sub["points"]):
-                off_p = (q - (k - 1) / 2.0) * 0.34
-                ppx = px + R_POINT * math.cos(ang_s + off_p)
-                ppz = pz + R_POINT * math.sin(ang_s + off_p)
-                note = f"\n{pt['note']}" if pt.get("note") else ""
-                pt_t = take("point", pt["id"], [ppx, 48.0, ppz],
-                            _rgb(hue, 0.70, 0.58), pt["title"] + note,
-                            title=pt["title"], time=pt.get("t"))
+            pts = sub.get("points") or []
+            p_arc = share * (sub_ws[j] - 1) / max(sub_ws[j], 1)
+            for q, pt in enumerate(pts):
+                ang_p = ang_s - p_arc / 2.0 + p_arc * (q + 0.5) / max(len(pts), 1)
+                note = pt.get("note") if pt.get("note") != pt.get("title") else ""
+                pt_t = add(3, "point", pt["id"], _rgb(hue, 0.70, 0.58),
+                           pt["title"], note,
+                           [r3 * math.cos(ang_p), _y(3), r3 * math.sin(ang_p)],
+                           time=pt.get("t"), name=pt["title"])
                 links.append({"a": sub_t["uid"], "b": pt_t["uid"],
                               "helper": None})
         prop = sec.get("prop") or {}
@@ -176,18 +281,19 @@ def build_state(plan, *, seed: int = 0, subtitle: str = "", assets_dir: str = "a
             glb = os.path.join(assets_dir, slug + ".glb")
             if scene_dir:
                 glb = os.path.relpath(glb, scene_dir)
+            pr = r3 + PROP_PAD
             assets.append({
                 "uid": _uid(subject, f"ASSET:{slug}"),
                 "file": str(glb).replace(os.sep, "/"),
                 "name": slug, "kind": "glb",
                 "transform": {
-                    "position": [(R_SECTION + 225.0) * math.cos(ang), 0.0,
-                                 (R_SECTION + 225.0) * math.sin(ang)],
+                    "position": [pr * math.cos(ang), 0.0, pr * math.sin(ang)],
                     "rotation": [0.0, 0.0, 0.0], "scale": [90.0, 90.0, 90.0]},
                 "visible": True, "cullable": True,
                 "message": prop["name"], "has_light": False, "light_off": False,
                 "brightness": 1.0, "text_size": 0.8, "color": _rgb(hue, 0.30, 0.85),
             })
+
     # typed cross-links: relation connectors ride the chord, raised like arrows
     def resolve(ref):
         if ref is None:
@@ -205,15 +311,37 @@ def build_state(plan, *, seed: int = 0, subtitle: str = "", assets_dir: str = "a
         mid = link_helper(a["pos"], b["pos"], TOPIC.link_mid_raise)
         pos = [mid[0] + float(jitter[0]), max(a["pos"][1], b["pos"][1]) + 52.0,
                mid[2] + float(jitter[1])]
-        note = f"\n{rel['note']}" if rel.get("note") else ""
-        conn = take("connector", f"REL{r_i}", pos, RELATION_COLORS[kind],
-                    RELATION_LABELS[kind] + note)
+        conn = add(2, "connector", f"REL{r_i}", RELATION_COLORS[kind],
+                   RELATION_LABELS[kind], rel.get("note", ""), pos)
         links.append({"a": a["uid"], "b": conn["uid"], "helper": None})
         links.append({"a": conn["uid"], "b": b["uid"], "helper": None})
 
+    # lights: grant shallowest-first (stable sort keeps spec order within a
+    # depth) and store topics breadth-first so the viewport pool — which
+    # serves its 24 slots to the first lit topics in file order — agrees
+    records.sort(key=lambda rec: rec[0])
+    topics, lit_left = [], LIGHT_BUDGET
+    for _depth, role, t in records:
+        if role in ("root", "section", "sub") and lit_left > 0:
+            t["light_off"] = False
+            lit_left -= 1
+        topics.append(t)
+
+    # skill rule: the map must READ without a hand pass — relax the fan until
+    # every box and prop has its own ground (footprint-true, relayout engine)
+    _spread_no_overlap(topics, assets, root["uid"])
+
+    far = 320.0
+    for t in topics:
+        far = max(far, math.hypot(t["pos"][0], t["pos"][2]))
+    for a in assets:
+        p = a["transform"]["position"]
+        far = max(far, math.hypot(float(p[0]), float(p[2])))
     state = {
-        "camera": {"position": [0.0, 380.0, -560.0], "rotation": [0.0, 0.0, 0.0]},
-        "target": [0.0, 40.0, 0.0],
+        "camera": {"position": [0.0, max(220.0, far * 0.55),
+                                -max(400.0, min(1150.0, far + 350.0))],
+                   "rotation": [0.0, 0.0, 0.0]},
+        "target": [0.0, 70.0, 0.0],
         "topics": topics, "links": links,
         "fillers": fillers if fillers is not None else boot_fillers(rng=rng),
         "assets": assets,
@@ -221,7 +349,8 @@ def build_state(plan, *, seed: int = 0, subtitle: str = "", assets_dir: str = "a
     if video:
         state["video"] = str(video).replace(os.sep, "/")
     counts = {"topics": len(topics), "links": len(links), "assets": len(assets),
-              "sections": n, "lights": LIGHT_BUDGET - max(lights_left, 0)}
+              "sections": max(len(sections), 1),
+              "lights": LIGHT_BUDGET - max(lit_left, 0)}
     return state, counts
 
 

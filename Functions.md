@@ -65,8 +65,10 @@ CI/automation boot environment variables: `MINDMAP_GIZMO=translate|rotate|scale`
 self-sustaining HTML viewer after load, prints `[export-html]`, then exits —
 the env hooks above are reflected in the exported file exactly as in the
 window),
-`MINDMAP_VIDEO_IMPORT=video.mp4[;out.json]` (GUI boot runs the full video →
-mind-map distill at startup, then opens the generated scene — see §6.14),
+`MINDMAP_VIDEO_IMPORT=video.mp4[;out.json][;subtitles.vtt]` (GUI boot runs the full
+video → mind-map distill at startup, then opens the generated scene — slot 3 or
+`MINDMAP_SUBTITLES=path` supplies a caption file instead of transcribing;
+captions beside the video are auto-detected either way — see §6.14),
 `MINDMAP_FS_NATIVE=1` (F12 fullscreen uses the legacy native
 `showFullScreen()` path instead of the default borderless window),
 `MINDMAP_FS_QT=1` (forces the Qt-flags borderless backend, which recreates the
@@ -137,7 +139,7 @@ next to the exe).
   | SHADOW TOGGLE | Turns the SAO ambient-occlusion post-process on/off |
   | ADD TOPIC | Opens the Add-Topic modal |
   | ADD 3D | Multi-file picker to import GLB models and Gaussian splat captures (`.glb` `.ply` `.splat`) |
-  | IMPORT VIDEO | Transcribe a video/audio file with a local Ollama model and crystallise its topics into a brand-new mind map (§6.14) |
+  | IMPORT VIDEO | Turn a video/audio file into a brand-new mind map — reusing a matching `.vtt`/`.srt` caption file when present, otherwise transcribing with a local model (§6.14) |
   | IMAGES | Opens the standalone Image Gallery window (§6.12); if the current topic/asset selection owns images, the gallery opens pre-filtered to it |
   | SAVE | Save scene → `scene.json` file dialog |
   | LOAD | Load scene → file dialog (opens to the web corpus folder) |
@@ -191,8 +193,9 @@ next to the exe).
 - **ProgressOverlay**: floating animated wheel during scene loads **and the
   video → map distill** (§6.14), with staged labels ("Decoding scene data" →
   "Building N topics" → "Restoring skyline" → "Queueing N 3D assets" →
-  "Scene built"; video import: "Extracting audio" → "Transcribing" →
-  "Distilling topics" → "Laying out the map" → "Writing scene.json").
+  "Scene built"; video import: "Loading subtitles" **or** "Extracting audio" →
+  "Transcribing" → "Distilling topics" → "Laying out the map" →
+  "Writing scene.json").
   After the topics are built the wheel tracks the **3D asset files** (GLB and
   splat): the title reads "Loading splat assets" (or "Loading 3D assets" when
   the scene mixes kinds), the summary line reads "N of M loaded · K left" (plus
@@ -778,7 +781,30 @@ only a **local Ollama-family model** — nothing leaves the machine. Three ways 
 the File-menu item (`Ctrl+Shift+V`), the header **IMPORT VIDEO** button, or by
 dragging a `.mp4/.mkv/.mov/.webm/.avi/…` (or `.wav/.mp3/…`) onto the window. A
 settings dialog lets you pick the transcribe + distill models (auto-detected from
-the server, defaulting to auto-detect) and the output folders.
+the server, defaulting to auto-detect) and the output folders — and it **spots a
+subtitle file beside the video and skips transcription entirely** when it does.
+
+* **Subtitle shortcut (`.vtt` / `.srt`, `src/mindmap/ai/subtitles.py`).**
+  Downloads of lectures usually arrive with the real captions; those already ARE
+  a timestamped transcript, so whisper is pure waste. When the pipeline starts,
+  subtitle sources are checked in this order:
+  1. **Picked in the dialog** (tick *skip transcription — load subtitles
+     instead*; the field is pre-filled when a caption file is detected, and
+     you can browse to any `.vtt`/`.srt` even in another folder) — this even
+     outranks a stale whisper transcript cache from an earlier run;
+  2. the cached transcript (unchanged fast re-run behaviour);
+  3. **auto-detected** beside the video: exact `<video-stem>.vtt/.srt` first,
+     then a stem prefix, then a lone subtitle file in the folder (YouTube
+     names don't match the file name — `lectureJepa.mp4` shipping as
+     `Yann LeCun … [id].en-hash.vtt` is fine); with several unrelated files
+     the importer refuses to guess a language and transcribes instead;
+  4. real transcription (below).
+  Parsed cues reuse everything downstream unchanged — cache file
+  (`model = "subtitles: <file>"`), distill windows, per-topic `▶ mm:ss`
+  timestamps, double-click seek. ffmpeg and the ASR server are **never
+  touched**, so an off-line machine with captions still distills. Unticking
+  the box forces real transcription even when captions exist; a ticked box
+  with an unreadable file falls back to transcription with a status note.
 
 * **Pipeline** (runs in a background QThread; the existing floating progress
   wheel shows each stage; the result opens through the normal staged loader, so
@@ -789,6 +815,7 @@ the server, defaulting to auto-detect) and the output folders.
      overlapping words are de-duplicated. The transcript is cached to
      `<video-stem>.transcript.json` beside the scene — **re-running skips
      straight back to distill** (tick "re-extract" to force a fresh pass).
+     Steps 1–2 are skipped entirely when subtitles carry the transcript (§above).
   3. **Distill** with a chat model in two passes (per-window *map* → global
      *reduce*), producing a subject name, a section → subsection → point tree,
      typed cross-links, and one text-to-3D prop per section. The chat request
@@ -806,11 +833,19 @@ the server, defaulting to auto-detect) and the output folders.
      hierarchy and cross-links — this machine's pick on a 6 GB card is
      **`ollama pull qwen3.5:4b`**, which auto-detection prefers (the
      `qwen3` token in `ollama.pick_chat` matches it first).
-  4. **Build** the map: the root is the subject, sections fan out around it,
-     subsections and points continue each wedge outward; deterministic and
-     seeded so re-distilling gives the same layout. The fan uses fixed radii
-     that ignore label extents, so a dense long-form video arrives condensed
-     and overlapping — **Edit ▸ Re-Arrange Map** (`Ctrl+R`, §6.15) tidies it.
+  4. **Build** the map with the session-mindmap skill's topic-craft rules
+     (ported to `ai/topicbox.py` from the skill's `build_thoughtmap.py`): the
+     root is the subject; every message is the title + note **word-wrapped**
+     into stacked short lines and the box is sized to **fully backdrop its
+     text**, label anchored at the box-face centre with a contrast colour
+     (near-white on dark boxes, orange on the pale root); section wedges take
+     **leaf-proportional angular spans** and rings widen with the map's total
+     weight; the fan is then relaxed until **no two topic/prop footprints
+     overlap** (re-Arrange's own collision engine runs at import time); lights
+     are granted shallowest-first with the lit block stored as the file head,
+     and the camera frames the final extent. Deterministic and seeded so
+     re-distilling gives the same layout. **Edit ▸ Re-Arrange Map**
+     (`Ctrl+R`, §6.15) stays available to re-spring or hand-tune afterwards.
 * **Typed relations as connector topics.** The app's link record has no label
   field, so a reason/causality/consequence/attribute edge becomes **its own
   small coloured topic** (e.g. `causes`, `because`, `leads to`,
@@ -842,9 +877,10 @@ the server, defaulting to auto-detect) and the output folders.
   filename with zero scene edits.
 * **Point-light budget:** the viewport carries ~24 lights, so root/sections/
   subsections get them first and points/connectors never do.
-* **Headless / CI:** `MINDMAP_VIDEO_IMPORT=video.mp4;out.json` runs the whole
-  flow at GUI boot then opens the scene; `mindmap.ai.pipeline.run(video, …)`
-  is the Qt-free entry the tests drive directly.
+* **Headless / CI:** `MINDMAP_VIDEO_IMPORT=video.mp4;out.json[;subtitles.vtt]`
+  runs the whole flow at GUI boot then opens the scene (`MINDMAP_SUBTITLES=path`
+  is the env-only spelling of the third slot); `mindmap.ai.pipeline.run(video,
+  subtitles=…, …)` is the Qt-free entry the tests drive directly.
 
 **Transcription backends (pluggable, `src/mindmap/ai/asr.py`).** Ollama is not a
 reliable ASR host in 2026 (the official whisper entry was retired and stock
@@ -883,7 +919,9 @@ OpenAI-compatible endpoint and it works with zero code change. See §13.
 
 One command **re-lays-out the whole map** so topic **bounding boxes never
 overlap**, and re-organises neighbourhoods **by source-video time order** —
-the cure for the condensed, overlapping fan a fresh distill lands in (§6.14).
+the fresh video distill now runs this same collision engine *at import time*
+(§6.14 step 4), so Re-Arrange is for re-springing, changing tuning, or
+hand-built maps rather than fixing an overlapping arrival.
 Works on any scene, not just video maps.
 
 * **What counts as a bounding box:** each topic's ground footprint is
@@ -1864,7 +1902,7 @@ the tree forwards every press to the keymap/menu chain first (§2).
 | `Ctrl+Shift+B` | Jump to Video Point (menu twin of `v`, §6.14) |
 | `Ctrl+Shift+I` | Attach Images… (menu twin of `i`) |
 | `Ctrl+Shift+H` | Export HTML Viewer… — self-sustaining read-only viewer (§6.13) |
-| `Ctrl+Shift+V` | Import Video → Mind Map… — local Ollama transcript → new scene (§6.14) |
+| `Ctrl+Shift+V` | Import Video → Mind Map… — subtitles or local Ollama transcript → new scene (§6.14) |
 | `Ctrl+Shift+G` | Open the Image Gallery window (§6.12) |
 | `Alt+Left` / `Alt+Right` | Scene file back / forward — header pills (§6.11) |
 | `Alt+Home` | Scene file home — the session's first opened/saved scene (§6.11) |
@@ -1914,6 +1952,14 @@ viewport keys even when the gallery is open beside the 3D view.
 ---
 
 ## 13. Deliberate quirks, retired features & known gaps
+
+- **Retired quirk (2026-12-21): the overlapping arrival fan.** A fresh video
+  distill used to land condensed and overlapping (fixed radii ignored label
+  extents) and needed a manual `Ctrl+R`. The importer now applies the
+  session-mindmap skill's topic-craft rules at build time — wrapped
+  backdropped text, contrast overrides, leaf-proportional wedges, and the
+  Re-Arrange collision engine — so the map arrives readable; `Ctrl+R` remains
+  for re-springing and hand-tuning (§6.14, §6.15).
 
 - **SOG LOD bundles (phases 2–3)**: blocks sort independently (order at block seams
   can be wrong), no
@@ -2238,7 +2284,7 @@ viewport keys even when the gallery is open beside the 3D view.
 | HTML viewer export: scenes/assets/textures packing, payload, viewer | `src/mindmap/htmlexport/` (`collect.py`, `build.py`, `bake.py`, `bundle.py` — SOG LOD bake, `pack.py`, `style.py` + `static/*.js`), GUI glue `src/mindmap/app/export_html.py`, CLI `--export-html [--split] [--lod N]` / `MINDMAP_EXPORT` |
 | Image attachments: uid store, sidecar tags, search | `src/mindmap/images.py` (Qt-free), `src/mindmap/app/images_ui.py` |
 | Image Gallery window: filter, thumbnails, tag chips | `src/mindmap/app/gallery.py`, `src/mindmap/app/gallery_tags.py` |
-| **Video → Mind Map (§6.14)**: full flow + models | `src/mindmap/ai/` (`ollama.py` client, `audio.py` ffmpeg+chunking, `asr.py` pluggable transcribers, `distill.py` map/reduce+salvage, `tree2scene.py` plan→scene, `timecode.py` transcript→topic timestamps, `stubglb.py` stub GLB+prompt sidecar, `videojump.py` player seek, `pipeline.py` orchestration), GUI glue `src/mindmap/app/videoimport.py` (dialog + QThread), viewport double-click/hover seek in `src/mindmap/app/viewport.py` (`seek_source_video`, `hover_hint`), outliner **`[tree] | Icon | Label | Type | Time`** columns — orange `▶ mm:ss` Time stamp, per-family glyphs (dot / portal ring / GLB cube / splat diamond / skyline / cube) painted by the Icon-column delegate — in `src/mindmap/app/outliner.py` + `src/mindmap/app/outline_view.py` (`_GlyphDelegate`) + pure helpers `src/mindmap/app/outline_data.py` (`row_visual`, `_icon`), CLI/env `MINDMAP_VIDEO_IMPORT` |
+| **Video → Mind Map (§6.14)**: full flow + models | `src/mindmap/ai/` (`ollama.py` client, `audio.py` ffmpeg+chunking, `asr.py` pluggable transcribers, `subtitles.py` .vtt/.srt cue ingestion + beside-video discovery, `distill.py` map/reduce+salvage, `tree2scene.py` plan→scene (topic-craft via `topicbox.py` — the session-mindmap skill's wrapped/backdropped-text, contrast-override and light-budget rules — plus a build-time no-overlap pass using `render/relayout.py`'s collision engine), `timecode.py` transcript→topic timestamps, `stubglb.py` stub GLB+prompt sidecar, `videojump.py` player seek, `pipeline.py` orchestration), GUI glue `src/mindmap/app/videoimport.py` (dialog + QThread), viewport double-click/hover seek in `src/mindmap/app/viewport.py` (`seek_source_video`, `hover_hint`), outliner **`[tree] | Icon | Label | Type | Time`** columns — orange `▶ mm:ss` Time stamp, per-family glyphs (dot / portal ring / GLB cube / splat diamond / skyline / cube) painted by the Icon-column delegate — in `src/mindmap/app/outliner.py` + `src/mindmap/app/outline_view.py` (`_GlyphDelegate`) + pure helpers `src/mindmap/app/outline_data.py` (`row_visual`, `_icon`), CLI/env `MINDMAP_VIDEO_IMPORT` / `MINDMAP_SUBTITLES` |
 | Gallery zoom/pan canvas, attach tag dialog | `src/mindmap/app/image_canvas.py`, `app/dialogs.py` (`AttachImagesDialog`) |
 | Scene back/home/forward history + header pills (§6.11) | `src/mindmap/app/scenenav.py` |
 | Undo/redo snapshots | `src/mindmap/app/history.py` |

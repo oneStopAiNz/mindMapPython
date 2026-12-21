@@ -293,6 +293,102 @@ def test_pipeline_honours_cancel(tmp_path, monkeypatch):
         raise AssertionError("cancel before work must raise PipelineCancel")
 
 
+# -------------------------- session-mindmap skill topic-craft rules (2026-12-21)
+def _dense_plan():
+    sections = []
+    for i in range(1, 6):
+        subs = [{"id": f"S{i}.{j}", "title": f"Subgroup {i}-{j} mechanism",
+                 "points": [{"id": f"S{i}.{j}.{k}",
+                             "title": f"Detail concept {i}-{j}-{k} with quite a few words"}
+                            for k in range(4)]}
+                for j in range(1, 5)]
+        sections.append({"id": f"S{i}", "title": f"Section {i} overview at length",
+                         "summary": "s", "subsections": subs,
+                         "prop": {"name": f"Prop {i}", "prompt": "p"}})
+    return {"subject": "Dense Lecture Subject", "sections": sections,
+            "relations": [{"from": "S1", "to": "S3", "kind": "causes"}]}
+
+
+def test_topic_boxes_backdrop_wrapped_text():
+    from mindmap.ai import tree2scene
+    state, _ = tree2scene.build_state(_dense_plan(), fillers=[])
+    for t in state["topics"]:
+        lines = t["message"].split("\n")
+        assert all(len(ln) <= 30 for ln in lines)       # word-wrapped budget
+        assert len(lines) <= 7                          # wall-of-text guard
+        longest = max(len(ln) for ln in lines)
+        assert t["scale"][0] >= longest * 6.2           # width backs the label
+        assert t["scale"][1] >= (len(lines) - 1) * 11.6 + 9.0
+        assert t["overrides"]["textHexColorOverride"] in ("#eef3ff", "#ff9100")
+
+
+def test_root_pale_box_gets_orange_text():
+    from mindmap.ai import tree2scene
+    state, _ = tree2scene.build_state(_mini_plan(), fillers=[])
+    assert state["topics"][0]["overrides"]["textHexColorOverride"] == "#ff9100"
+    assert any(t["overrides"]["textHexColorOverride"] == "#eef3ff"
+               for t in state["topics"][1:])
+
+
+def test_label_anchor_is_box_face_centre():
+    from mindmap.ai import tree2scene
+    from mindmap.spec_constants import TOPIC
+    state, _ = tree2scene.build_state(_mini_plan(), fillers=[])
+    for t in state["topics"]:
+        assert abs(t["text_position"][0] - t["pos"][0]) < 1e-9
+        assert abs(t["text_position"][2] - t["pos"][2]) < 1e-9
+        assert abs(t["text_position"][1] - (t["pos"][1] + TOPIC.box_y_offset)) < 1e-6
+
+
+def test_topics_stored_breadth_first_and_lit_prefix_wins_pool():
+    from mindmap.ai import tree2scene
+    state, counts = tree2scene.build_state(_dense_plan(), fillers=[])
+    flags = [not t["light_off"] for t in state["topics"]]
+    assert flags == sorted(flags, reverse=True)    # lit block is the file head
+    assert sum(flags) <= tree2scene.LIGHT_BUDGET   # inside the viewport pool
+    assert counts["lights"] == sum(flags)
+
+
+def test_dense_import_has_no_overlapping_footprints():
+    from mindmap.ai import tree2scene
+    from mindmap.render.relayout import default_label_width, footprint
+    state, _ = tree2scene.build_state(_dense_plan(), fillers=[])
+    boxes = []
+    for t in state["topics"]:
+        rx, rz = footprint(t, default_label_width)
+        boxes.append((t["pos"][0], t["pos"][2], rx, rz))
+    for i in range(len(boxes)):
+        for j in range(i + 1, len(boxes)):
+            ax, az, arx, arz = boxes[i]
+            bx, bz, brx, brz = boxes[j]
+            assert abs(ax - bx) >= arx + brx or abs(az - bz) >= arz + brz, (i, j)
+
+
+def test_camera_frames_the_final_map():
+    import math
+    from mindmap.ai import tree2scene
+    state, _ = tree2scene.build_state(_dense_plan(), fillers=[])
+    far = max(
+        [math.hypot(t["pos"][0], t["pos"][2]) for t in state["topics"]] +
+        [math.hypot(a["transform"]["position"][0], a["transform"]["position"][2])
+         for a in state["assets"]])
+    cam = state["camera"]["position"]
+    assert abs(cam[1] - max(220.0, far * 0.55)) < 1e-6
+    assert abs(cam[2] - -max(400.0, min(1150.0, far + 350.0))) < 1e-6
+
+
+def test_point_message_carries_wrapped_note():
+    from mindmap.ai import tree2scene
+    plan = {"subject": "S", "sections": [
+        {"id": "S1", "title": "T", "subsections": [
+            {"id": "S1.1", "title": "u",
+             "points": [{"id": "S1.1.1", "title": "ttt", "note": "n n n"}]}],
+         "prop": {"name": "p", "prompt": "q"}}], "relations": []}
+    state, _ = tree2scene.build_state(plan, fillers=[])
+    pt = [t for t in state["topics"] if "ttt" in t["message"]][0]
+    assert "n n n" in pt["message"]
+
+
 # ------------------------------------------------ weak-model fallback guarantees
 class _WeakReduceClient(FakeClient):
     """Map returns real topics; the reduce endpoint always returns garbage JSON

@@ -7,10 +7,10 @@ Entry points (all lead to act_import_video):
   * headless env hook MINDMAP_VIDEO_IMPORT=<video>[;<out.json>] at boot
 
 Flow: a settings dialog (models + output folder + re-extract toggle) → a
-QThread runs mindmap.ai.pipeline.run (ffmpeg → whisper → distill → scene) →
-progress signals drive the existing floating ProgressOverlay → on success the
-generated scene is opened through the normal staged open_scene() path, so it
-behaves exactly like Load.
+QThread runs mindmap.ai.pipeline.run (subtitles — or ffmpeg → whisper — →
+distill → scene) → progress signals drive the existing floating
+ProgressOverlay → on success the generated scene is opened through the normal
+staged open_scene() path, so it behaves exactly like Load.
 
 Nothing about the heavy lifting lives here: this module is only Qt orchestration
 (all logic is in the Qt-free mindmap/ai/*, keeping it unit-testable headless).
@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 
 from mindmap.ai import audio as ai_audio
 from mindmap.ai import pipeline as ai_pipeline
+from mindmap.ai import subtitles as ai_subtitles
 from mindmap.ai.ollama import OllamaError
 
 VIDEO_NAME_FILTER = "Video / audio (" + " ".join("*" + e for e in ai_audio.MEDIA_EXTS) + ")"
@@ -90,7 +91,9 @@ class _VideoWorker(QObject):
 
 # --------------------------------------------------------------------- dialog
 class VideoImportDialog(QDialog):
-    """Engine + model + destination chooser. The 'Transcriber' selector swaps
+    """Engine + model + destination chooser. When a .vtt/.srt beside the video is
+    detected (or picked manually) the transcriber fields fold away and the run
+    distills straight from the cues. The 'Transcriber' selector otherwise swaps
     between the pluggable ASR backends (mindmap.ai.asr); the chat/distill model
     always comes from the local Ollama server."""
 
@@ -122,6 +125,20 @@ class VideoImportDialog(QDialog):
         form.addRow("Asset stubs:", self._with_browse(self.assets_dir, self._pick_assets))
         self.out_dir.editingFinished.connect(
             lambda: self.assets_dir.setText(str(Path(self.out_dir.text()) / "assets")))
+
+        # ---- subtitle shortcut: real captions ARE the transcript --------------
+        self.use_subs = QCheckBox("skip transcription — load subtitles instead")
+        self.sub_path = QLineEdit("")
+        self.sub_path.setPlaceholderText(
+            "no subtitle file detected — browse for a .vtt/.srt beside the video")
+        found = ai_subtitles.find(self.video)
+        if found is not None:
+            self.sub_path.setText(str(found))
+            self.sub_path.setPlaceholderText(str(found))
+            self.use_subs.setChecked(True)
+        form.addRow("Subtitles:", self.use_subs)
+        form.addRow("", self._with_browse(self.sub_path, self._pick_sub))
+        self.use_subs.toggled.connect(self._engine_changed)
 
         # ---- transcriber engine + its per-backend fields ---------------------
         from mindmap.ai.asr import FasterWhisperBackend
@@ -174,15 +191,24 @@ class VideoImportDialog(QDialog):
         form.addRow(bb)
         self._engine_changed()
 
+    def _subs_on(self):
+        """Transcription will be skipped: the box is ticked and a cue file is set
+        (ticked-but-empty lets the pipeline auto-detect again / fall back)."""
+        return self.use_subs.isChecked() and bool(self.sub_path.text().strip())
+
     def _engine_changed(self):
         key = self.engine.currentData()
-        # show only the fields relevant to the chosen engine
-        self._vis(self.fw, key == "faster-whisper")
-        self._vis(self.asr, key == "ollama")
+        subs = self._subs_on()
+        # show only the fields relevant to the chosen engine — and none of them
+        # when subtitles replace the whole transcribe hop
+        self._vis(self.engine, not subs)
+        self._vis(self.fw, (not subs) and key == "faster-whisper")
+        self._vis(self.asr, (not subs) and key == "ollama")
         for w in (self.asr_url, self.asr_key, self.asr_om):
-            self._vis(w, key == "openai-compat")
+            self._vis(w, (not subs) and key == "openai-compat")
+        self._vis(self.refresh, not subs)
         from mindmap.ai.asr import FasterWhisperBackend
-        if key == "" and not os.environ.get("MINDMAP_ASR_URL") \
+        if not subs and key == "" and not os.environ.get("MINDMAP_ASR_URL") \
                 and not FasterWhisperBackend.installed():
             self.engine.setItemText(
                 0, "auto → Ollama (no faster-whisper / server found)")
@@ -217,6 +243,15 @@ class VideoImportDialog(QDialog):
         if d:
             edit.setText(d)
 
+    def _pick_sub(self, edit):
+        start = edit.text() or str(Path(self.video).parent)
+        f, _ = QFileDialog.getOpenFileName(
+            self, "Choose subtitle file", start,
+            "Subtitles (*.vtt *.srt);;All files (*)")
+        if f:
+            edit.setText(f)
+            self.use_subs.setChecked(True)
+
     def values(self) -> dict:
         kind = self.engine.currentData()
         if kind == "ollama":
@@ -237,6 +272,10 @@ class VideoImportDialog(QDialog):
             "asr_key": self.asr_key.text().strip() or None,
             "chat_model": self.chat.currentData() or None,
             "refresh": self.refresh.isChecked(),
+            # path when ticking with a file; None = ticking but auto-detect;
+            # False = unticked, force real transcription
+            "subtitles": ((self.sub_path.text().strip() or None)
+                          if self.use_subs.isChecked() else False),
         }
 
 
@@ -310,8 +349,14 @@ class VideoImportMixin:
         self._video_frac = 0.0
         thread.finished.connect(self._clear_video_thread)
         self.loading.begin("Importing video", Path(kwargs["video"]).name)
-        self.set_status(f"importing {Path(kwargs['video']).name} — this runs "
-                        "locally via Ollama, and can take minutes")
+        subs = kwargs.get("subtitles")
+        if subs and subs is not False:
+            self.set_status(f"importing {Path(kwargs['video']).name} — transcript "
+                            f"from {Path(str(subs)).name}, distilling locally "
+                            "via Ollama")
+        else:
+            self.set_status(f"importing {Path(kwargs['video']).name} — this runs "
+                            "locally via Ollama, and can take minutes")
         thread.start()
 
     def _clear_video_thread(self):
@@ -355,9 +400,12 @@ class VideoImportMixin:
 
     # ------------------------------------------------------- headless env boot
     def _maybe_auto_import_video(self):
-        """MINDMAP_VIDEO_IMPORT=<video>[;<out.json>] runs the import at boot
-        (CI/automation). Blocking: the CLI/env path wants a finished scene, and
-        a worker thread complicates the screenshot/perf exits."""
+        """MINDMAP_VIDEO_IMPORT=<video>[;<out.json>[;<subtitles.vtt>]] runs the
+        import at boot (CI/automation). A subtitle path in slot 3 (or the
+        MINDMAP_SUBTITLES env) replaces transcription; with neither, captions
+        beside the video are still auto-detected. Blocking: the CLI/env path
+        wants a finished scene, and a worker thread complicates the
+        screenshot/perf exits."""
         env = os.environ.get("MINDMAP_VIDEO_IMPORT")
         if not env:
             return
@@ -366,8 +414,10 @@ class VideoImportMixin:
             return
         video = parts[0]
         out_scene = parts[1] if len(parts) > 1 else None
+        subs = (parts[2] if len(parts) > 2
+                else os.environ.get("MINDMAP_SUBTITLES")) or None
         try:
-            res = ai_pipeline.run(video, out_scene=out_scene,
+            res = ai_pipeline.run(video, out_scene=out_scene, subtitles=subs,
                                   log=lambda m: self.set_status(m))
         except (ai_pipeline.PipelineError, OllamaError, ai_audio.AudioError) as e:
             self.set_status(f"video import failed: {e}")

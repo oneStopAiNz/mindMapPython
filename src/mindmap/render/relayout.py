@@ -2,9 +2,12 @@
 layout (2026-12-14; networkx rewrite 2026-12-19).
 
 Pure, Qt-free and deterministic seed + relax algorithm behind Edit ▸
-*Re-Arrange Map* (``app/viewport_relayout.py``). Video-distill maps fan out on
-fixed rings (ai/tree2scene.py) whose spacing ignores box AND label extents, so
-dense maps render as an overlapping blob. This module re-places every topic:
+*Re-Arrange Map* (``app/viewport_relayout.py``). It was born because the
+video-distill fan (ai/tree2scene.py) laid out on fixed rings whose spacing
+ignored box AND label extents, so dense maps rendered as an overlapping blob
+(that gap is now closed at import time: tree2scene reuses this module's
+footprint / _pack / _compact collision engine for a final de-overlap pass).
+The full command still re-places every topic from a spring seed:
 
   * the scene's ``links`` are handed straight to networkx: a ``DiGraph``
     spanning forest gives roots / children / visit ranks and the subtree-min

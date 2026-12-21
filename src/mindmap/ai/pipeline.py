@@ -8,12 +8,15 @@ touching the viewport. The output scene is written to a temp file and handed
 back; nothing here is Qt-aware or mutates the live app.
 
 Order of operations:
-    extract wav -> whisper-transcribe slices -> cache transcript ->
+    (subtitle file beside the video, if any) -> extract wav ->
+    whisper-transcribe slices -> cache transcript ->
     distill plan -> build scene state -> write stub GLBs + prompt sidecars ->
     encode scene.json (assets paths made relative to the scene file)
 
 Re-running with the same video reuses the cached <name>.transcript.txt unless
 `refresh=True`, so you can iterate on prompts/plan cheaply after the first pass.
+When a matching .vtt/.srt sits next to the video its cues ARE the transcript
+(mindmap.ai.subtitles) — ffmpeg and the ASR backend are skipped entirely.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ import os
 from pathlib import Path
 
 from mindmap.ai import asr, audio, distill, stubglb, timecode, tree2scene
+from mindmap.ai import subtitles as subtitle_files
 from mindmap.ai.ollama import Client
 
 
@@ -105,10 +109,14 @@ def read_transcript_cache(path) -> list | None:
 def run(video, out_scene=None, *, out_dir=None, assets_dir=None, refresh=False,
         asr_model=None, chat_model=None, client: Client | None = None,
         asr_backend=None, asr_kind=None, asr_url=None, asr_key=None,
-        progress=None, cancel=None, log=None) -> dict:
+        subtitles=None, progress=None, cancel=None, log=None) -> dict:
     """Full import. Returns {scene, transcript, workdir, segments, plan,
     counts, stubs, asr_model, chat_model}. `progress(frac, label, detail)`,
     `cancel() -> bool`, `log(msg)` are optional callbacks.
+
+    `subtitles`: a .vtt/.srt path to use as the transcript instead of
+    transcribing (outranks a stale cache); None auto-detects a caption file
+    beside the video; False forces transcription.
 
     Transcription is delegated to a pluggable ASR backend (mindmap.ai.asr):
     pass `asr_backend` directly, or `asr_kind` (auto|ollama|openai-compat|
@@ -146,10 +154,44 @@ def run(video, out_scene=None, *, out_dir=None, assets_dir=None, refresh=False,
     cache = out_dir / (video.stem + ".transcript.json")
     segments = None
     asr_name = "cached"
-    if not refresh and cache.exists():
+
+    # An explicit caption file IS the transcript: no ffmpeg, no ASR backend, and
+    # it outranks any stale whisper cache from an earlier run.
+    sub = Path(subtitles) if subtitles and subtitles is not False else None
+    if sub is not None:
+        if not sub.exists():
+            raise PipelineError(f"subtitle file not found: {sub}")
+        segments = subtitle_files.load(sub)
+        if not segments:
+            raise PipelineError(f"no readable cues in subtitle file: {sub.name} "
+                                "— is it a .vtt/.srt with speech timings?")
+        asr_name = f"subtitles: {sub.name}"
+        say(f"asr={asr_name} chat={chat_model}")
+        stage(0.05, "Loading subtitles", f"{len(segments)} cues from {sub.name}")
+        write_transcript_cache(cache, segments, model=asr_name, video=video)
+
+    if segments is None and not refresh and cache.exists():
         segments = read_transcript_cache(cache)
         if segments:
             stage(0.05, "Reusing cached transcript", f"{len(segments)} segments")
+
+    if segments is None and not refresh and subtitles is not False:
+        # captions shipped with the video beat whispering it (find() refuses to
+        # guess when several unrelated subtitle files sit in the folder)
+        auto = subtitle_files.find(video)
+        if auto is not None:
+            cues = subtitle_files.load(auto)
+            if cues:
+                segments = cues
+                asr_name = f"subtitles: {auto.name}"
+                say(f"asr={asr_name} chat={chat_model}")
+                say(f"subtitles found — skipping transcription: {auto.name}")
+                stage(0.05, "Loading subtitles",
+                      f"{len(cues)} cues from {auto.name}")
+                write_transcript_cache(cache, segments, model=asr_name, video=video)
+            else:
+                say(f"subtitle file {auto.name} has no readable cues — "
+                    "falling back to transcription")
 
     if segments is None:
         # only now (we actually need audio→text) do we select + validate the ASR
