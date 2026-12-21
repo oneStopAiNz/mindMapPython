@@ -162,6 +162,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4   # gh resolves repo from the git cwd:
+                                    # without this, "failed to run git: not a
+                                    # git repository" (v0.1.0 release, attempt 2)
+
       - uses: actions/download-artifact@v4
         with:
           pattern: MindMapApp-*
