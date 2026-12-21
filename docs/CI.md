@@ -150,7 +150,11 @@ https://<pod>-6080.proxy.runpod.net/vnc.html   (password shown in output)
 https://<pod>-8081.proxy.runpod.net/boot.png
 ```
 
-Notes: first boot ≈ 3–4 min (apt + download). Proxy idle-connections drop
+Notes: first boot ≈ 3–4 min (apt + download). The pod carries a **real NVIDIA
+GPU**, so it is also the natural place to run the `-m gpu` suites that
+llvmpipe cannot (see §7) — the current bootstrap serves noVNC + the evidence
+folder only; adding `openssh-server` (port `22/tcp` + printing `portMappings`)
+is a straight-forward extension if you want a shell in the pod. Proxy idle-connections drop
 after ~100 s — reconnect. URLs are unauthenticated except the VNC password:
 treat the session as "public but obscure" and `stop` immediately after.
 No volume is created, so nothing persists or bills after stop.
@@ -159,7 +163,7 @@ No volume is created, so nothing persists or bills after stop.
 
 | # | Item | Why / state |
 |---|---|---|
-| 1 | **Watch the second dispatch run** ([run 50839931109](https://github.com/oneStopAiNz/mindMapPython/actions/runs/50839931109)) | Run #1 (50835706863) did its job: linux died on a shell quoting bug in `build_linux.sh`, win64 on a **repo gap** (see 2a), macos queued to nowhere on the `macos-latest` label. All three fixed in `87c9df8`. Remaining unknown: the macOS `--screenshot` leg on a real runner. |
+| 1 | **Watch dispatch run #3** ([50842118226](https://github.com/oneStopAiNz/mindMapPython/actions/runs/50842118226)) | Run #1 → three fixes (`87c9df8`). Run #2: **win64 fully green**; linux 980 passed / 2 failed (both CI-side, fixed in `630bc53`: the scene-nav test hardcoded Windows case-insensitivity; the sh_degree GPU tests need a real GPU, now `gpu`-marked per sibling-suite convention); macos job cancelled by the dispatcher within seconds on `macos-14` with zero steps — if run #3 repeats that, next probe is the `macos-15` label / org runner settings. |
 | 2a | ~~Demo-asset gap~~ **DECIDED 2026-12-22: keep local-only** | `.gitignore`'s unanchored `assets/` had shadowed 9 source modules (now committed — that was a bug) **and** the extra demo GLBs + `assets/images/` (that part was effectively policy). Policy is now explicit: `/assets/*.glb` + `/assets/images/` ignored with the five tracked corpus files negated. CI `ship_assets` zips therefore contain the **five committed GLBs**, nothing else from that folder. |
 | 2 | **RunPod key + credit** | `RUNPOD_API_KEY` is not set anywhere yet — section 5 can't run until you create the account/key (~$5 lasts a year of checks). |
 | 3 | **Decide on a release tag** | Nothing is "released" until `v*` is pushed. Suggested: after run #1 is green, `git tag v0.1.0 && git push origin v0.1.0`. |
@@ -179,4 +183,6 @@ No volume is created, so nothing persists or bills after stop.
 | zip huge / artifact upload fails | you used `ship_assets=true`; artifact storage is ~500 MB/account — tag a Release instead (no cap on public repos) |
 | frozen mac can't find `assets/images` | assets must sit **beside `MindMapApp.app`**, not inside it (`images.py::images_dir` bundle logic, unit-tested) |
 | Gatekeeper blocks the app on your Mac | expected (ad-hoc signed): right-click ▸ Open once, or `xattr -dr com.apple.quarantine MindMapApp.app` |
+| `pytest -m gpu` fails on CI linux | expected — llvmpipe creates a 4.5 context but rejects parts of the indirect-draw path (`GL_INVALID_OPERATION`); GPU suites are deselected in CI, run them inside the RunPod pod (real NVIDIA) instead |
+| test green locally, red on linux CI | platform assumption in the test (path case, separators) — gate on `sys.platform` like `test_record_leave_skips_noop_moves` |
 | RunPod pod never RUNNING | region/GPU stock — pass `-GpuTypeId 'NVIDIA GeForce RTX 4090'` (or A6000) and retry; check credit balance |
