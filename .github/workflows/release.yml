@@ -32,8 +32,9 @@ jobs:
             target: win64
           - os: ubuntu-22.04            # glibc 2.35 baseline (Ubuntu 22.04+)
             target: linux
-          - os: macos-14                # explicit standard M1 runner: the
-            target: macos               # macos-latest label queued forever
+          - os: macos-15                # run #1 macos-latest: queued, never
+            target: macos               # started; run #2-3 macos-14: cancelled
+                                        # in 1 s with zero steps (retired label)
     name: build (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     env:
@@ -50,10 +51,17 @@ jobs:
         if: matrix.os == 'ubuntu-22.04'
         run: |
           sudo apt-get update
+          # libxcb-cursor0 is what the bundled Qt xcb plugin refuses to load
+          # without ("xcb-cursor0 or libxcb-cursor0 is needed", run #3);
+          # --no-install-recommends does NOT pull it transitively.
           sudo apt-get install -y --no-install-recommends \
-            xvfb zip libxkbcommon0 libgl1 libegl1 \
-            libxcb-cursor0 libxcb-xinerama0 libxcb-icccm4 libxcb-keysyms1 \
-            libxcb-shape0 libdbus-1-3
+            xvfb zip libxkbcommon0 libxkbcommon-x11-0 libgl1 libegl1 \
+            libxcb1 libxcb-cursor0 libxcb-xinerama0 libxcb-xkb1 \
+            libxcb-icccm4 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 \
+            libxcb-randr0 libxcb-shm0 libxcb-sync1 libxcb-xfixes0 \
+            libdbus-1-3
+          ldd .venv/lib/python3.12/site-packages/PySide6/Qt/plugins/platforms/libqxcb.so \
+            | grep 'not found' && { echo 'missing xcb deps above'; exit 1; } || true
 
       - name: Venv + dependencies
         shell: bash

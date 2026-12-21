@@ -56,9 +56,9 @@ MindMapApp v$version (Linux $target)
 - Built on $(lsb_release -sr 2>/dev/null || echo 'linux'); needs glibc >= that
   and OpenGL 3.3 Core. Works on llvmpipe (software GL) but a real GPU driver
   is recommended for splat scenes.
-- Minimal Qt/xcb packages on Debian/Ubuntu: libxkbcommon0 libgl1 libegl1
-  libxcb-cursor0 libxcb-xinerama0. Under Wayland force X11 with
-  QT_QPA_PLATFORM=xcb if the window misbehaves.
+- Minimal Qt/xcb packages on Debian/Ubuntu: libxkbcommon0 libxkbcommon-x11-0
+  libgl1 libegl1 libxcb-cursor0 libxcb-xinerama0 libxcb-xkb1. Under Wayland
+  force X11 with QT_QPA_PLATFORM=xcb if the window misbehaves.
 - assets/ holds the demo GLBs (drag them into the window) and the image
   attachment library (assets/images). This folder is plain data: edit freely.
 EOF

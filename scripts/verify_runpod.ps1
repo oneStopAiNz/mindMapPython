@@ -46,7 +46,7 @@ function Get-Bootstrap {
 set -ux
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends xvfb x11vnc novnc websockify unzip curl libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-xinerama0 >/tmp/apt.log 2>&1
+apt-get install -y -qq --no-install-recommends xvfb x11vnc novnc websockify unzip curl libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-xinerama0 libxcb-xkb1 >/tmp/apt.log 2>&1
 mkdir -p /app /opt/evidence
 cd /app
 curl -fsSL '$Url' -o app.zip && unzip -q app.zip || echo "BOOTSTRAP: download/unzip FAILED" >&2
