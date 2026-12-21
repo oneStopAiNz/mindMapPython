@@ -31,6 +31,9 @@ rm -rf "$stage"
 mkdir -p "$stage/assets"
 cp "$bin" "$stage/MindMapApp"
 chmod +x "$stage/MindMapApp"
+# splat/LOD config beside the binary (frozen mindmap.config reads
+# <launcher>/config/mindmap.json; without it lod_bundles stays off).
+[[ -d config ]] && cp -r config "$stage/config"
 if [[ "${SKIP_ASSETS:-0}" != "1" ]]; then
     # Ship the demo GLBs + image library only; splats/ and tmp/ are working
     # data and must never leak into the staging folder or the zip.
@@ -61,6 +64,8 @@ MindMapApp v$version (Linux $target)
   force X11 with QT_QPA_PLATFORM=xcb if the window misbehaves.
 - assets/ holds the demo GLBs (drag them into the window) and the image
   attachment library (assets/images). This folder is plain data: edit freely.
+- config/mindmap.json sets splat behaviour (lod_bundles, sh_degree, budgets);
+  a frozen binary reads only this beside-the-binary copy. Edit and restart.
 EOF
 
 zipname="dist/MindMapApp-$version-$target.zip"

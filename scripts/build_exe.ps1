@@ -29,6 +29,9 @@ $stage = "dist\MindMapApp-$version-win64"
 Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path "$stage\assets" | Out-Null
 Copy-Item $exe "$stage\MindMapApp.exe" -Force
+# splat/LOD config beside the exe: frozen mindmap.config looks for
+# <exe>\config\mindmap.json (defaults would otherwise disable lod_bundles).
+if (Test-Path config) { Copy-Item config "$stage\config" -Recurse -Force }
 if (-not $SkipAssets) {
     # Ship the demo GLBs + image library only; splats/ and tmp/ are working
     # data and must never be duplicated into the staging folder or the zip.
@@ -51,6 +54,9 @@ MindMapApp v$version
 - Requires a GPU driver with OpenGL 3.3 Core (any standard Win10/11 desktop).
 - assets\ holds the demo GLBs (drag them into the window) and the image
   attachment library (assets\images). This folder is plain data: edit freely.
+- config\mindmap.json sets splat behaviour (lod_bundles, sh_degree, budgets).
+  A packaged exe reads ONLY this beside-the-exe copy - edit and restart;
+  without it, LOD splat bundles stay off.
 "@
 
 $zip = "dist\MindMapApp-$version-win64.zip"

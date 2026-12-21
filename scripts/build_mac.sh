@@ -37,6 +37,9 @@ stage="dist/MindMapApp-$version-$target"
 rm -rf "$stage"
 mkdir -p "$stage/assets"
 cp -R "$app" "$stage/MindMapApp.app"
+# splat/LOD config beside the bundle (frozen mindmap.config reads
+# <dir-of-.app>/config/mindmap.json).
+[[ -d config ]] && cp -r config "$stage/config"
 if [[ "${SKIP_ASSETS:-0}" != "1" ]]; then
     echo "[build] copying assets/ (GLBs + image library; splats/tmp excluded) ..."
     (cd assets && for f in *; do
@@ -64,6 +67,8 @@ MindMapApp v$version ($target)
   GL layer — no extra driver needed).
 - assets/ holds the demo GLBs (drag them into the window) and the image
   attachment library (assets/images). This folder is plain data: edit freely.
+- config/mindmap.json sets splat behaviour (lod_bundles, sh_degree, budgets);
+  the frozen app reads only this copy beside MindMapApp.app. Edit and restart.
 EOF
 
 zipname="dist/MindMapApp-$version-$target.zip"

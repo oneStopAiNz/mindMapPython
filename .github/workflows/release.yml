@@ -180,8 +180,19 @@ jobs:
           NOTES="Automated build from tag $TAG. Binaries are onefile but need
           the repo's assets/ folder beside them for the demo GLBs (run the
           dispatch workflow with 'ship_assets' to bundle them into the zips).
-          Screenshots prove the UI booted on each OS."
-          gh release create "$TAG" \
-            drop/**/*.zip drop/*/shot.png \
-            --title "$TITLE" --notes "$NOTES" || \
-          gh release upload "$TAG" drop/**/*.zip drop/*/shot.png --clobber
+          Screenshots prove the UI booted on each OS. Windows zips from this
+          release include config/mindmap.json with LOD bundles enabled."
+          # create/upload/edit as SEPARATE steps: a failed gh release create
+          # rolled its release back and the retry then saw "release not found"
+          # (v0.1.0, 2026-12-22). Idempotent for rerun-failed-jobs.
+          gh release view "$TAG" >/dev/null 2>&1 || \
+            gh release create "$TAG" --draft --title "$TITLE" --notes "$NOTES"
+          # unique asset names: two proof artifacts each carry shot.png and the
+          # duplicate upload raced into a 404
+          for a in drop/*/; do
+            if [ -f "$a/shot.png" ]; then
+              mv "$a/shot.png" "drop/$(basename "$a")-shot.png"
+            fi
+          done
+          gh release upload "$TAG" drop/**/*.zip drop/*.png --clobber
+          gh release edit "$TAG" --draft=false --latest

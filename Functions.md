@@ -55,7 +55,11 @@ repo sets it to `true`. `splat.atlas` (`"auto"|"off"|"draw"|"check"`, default
 bundles are on — one shared texture set, one dense survivor sort and one
 attribute-baked draw for all bundle chunks, no per-record copies — `"check"`
 mirrors + verifies while the classic path draws, `"off"` is the classic path.
-`MINDMAP_CONFIG=path.json` loads a different file.
+`MINDMAP_CONFIG=path.json` loads a different file. **Frozen (packaged) builds**
+read `config/mindmap.json` **beside the exe / beside `MindMapApp.app`** instead
+of any repo layout — the build scripts ship the repo's copy there (2026-12-22;
+before that a packaged exe silently ran on defaults, which kept `lod_bundles`
+off and broke LOD splat scenes).
 CI/automation boot environment variables: `MINDMAP_GIZMO=translate|rotate|scale`,
 `MINDMAP_SAO=0|1`, `MINDMAP_GLITCH=<uid>`, `MINDMAP_LIGHTOFF=all|uid,uid`,
 `MINDMAP_ADDGLB=a.glb;b.glb`, `MINDMAP_ASSET_LABEL=text`, `MINDMAP_SELECTASSET=i`,
@@ -2249,6 +2253,15 @@ viewport keys even when the gallery is open beside the 3D view.
   have no OpenGL 3.3 GPU, so `--screenshot` would time out there); the first
   real GUI screenshots from CI are Linux (Xvfb/Mesa llvmpipe — correct pixels,
   slow) and macOS (WindowServer session).
+- **Packaged builds lost their config (fixed 2026-12-22, §1/§0)**: a frozen
+  build resolved `config/mindmap.json` through `__file__`, which in a onefile
+  exe points into the `%TEMP%` extraction dir — so downloads from CI ran on
+  hard defaults (`splat.lod_bundles` false) and LOD splat scenes like
+  `heavySplatsLOD.json` silently dropped their splats. Now: beside-the-launcher
+  resolution (beside the `.app` on macOS), the build scripts ship `config/`
+  inside every zip, and the distribution READMEs document it. Until you rebuild,
+  the old artifact exe can still be rescued with
+  `$env:MINDMAP_CONFIG = '<repo>\config\mindmap.json'`.
 - **Image attachments are file-side, not scene-side (§6.12)**: importing,
   tagging and re-attaching edit files under `assets/images/` and are **not**
   part of the undo timeline — `Ctrl+Z` never removes a picture or reverts a

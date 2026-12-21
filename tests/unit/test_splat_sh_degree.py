@@ -90,6 +90,28 @@ def test_shipped_config_is_valid():
     assert cfgmod.splat_sh_degree(cfgmod.load_config(cfgmod.DEFAULT_PATH)) in cfgmod.SH_DEGREES
 
 
+def test_frozen_config_resolves_beside_launcher(tmp_path, monkeypatch):
+    """Packaged exes read config/mindmap.json beside the binary — regression
+    for the onefile build silently losing lod_bundles (2026-12-22)."""
+    import sys
+    exe = tmp_path / "MindMapApp"
+    exe.write_text("")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(exe))
+    assert cfgmod._default_path() == tmp_path / "config" / "mindmap.json"
+
+
+def test_frozen_config_resolves_beside_mac_app(tmp_path, monkeypatch):
+    import sys
+    mac = tmp_path / "MindMapApp.app" / "Contents" / "MacOS"
+    mac.mkdir(parents=True)
+    exe = mac / "MindMapApp"
+    exe.write_text("")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(exe))
+    assert cfgmod._default_path() == tmp_path / "config" / "mindmap.json"
+
+
 # ------------------------------------------------------------------ packer
 @pytest.mark.parametrize("deg,stride", [(0, 1), (1, 4), (2, 9), (3, 16)])
 def test_stride_per_degree(deg, stride):

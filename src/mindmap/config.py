@@ -5,6 +5,13 @@ Read once at startup; edit the file and restart the app to apply a change.
 defaults; a present file with an invalid value raises ``ValueError`` so a typo
 is never silently ignored.
 
+Path resolution (2026-12-22): a **frozen** (PyInstaller) build reads
+``config/mindmap.json`` beside the launcher (beside ``MindMapApp.app`` on
+macOS), because its own ``__file__`` lives in the temp extraction dir — without
+this the packaged exe silently ran on defaults and `splat.lod_bundles` (off by
+default) made LOD splat scenes fail to load. Dev/source runs read the repo's
+``config/mindmap.json``.
+
 Keys (all optional):
     splat.sh_degree   0..3  spherical-harmonic bands uploaded to the GPU for
                             Gaussian splats. 0 = DC colour only, 1 = 3 coeffs,
@@ -42,9 +49,24 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 
-DEFAULT_PATH = Path(__file__).resolve().parents[2] / "config" / "mindmap.json"
+
+def _default_path() -> Path:
+    """config/mindmap.json beside the repo root (dev) or the launcher
+    (frozen). A frozen ``__file__`` lives in the temp extraction dir, so the
+    parents[2] hop there silently loses the user's splat/LOD config — the
+    onefile exe shipped without ``lod_bundles`` until 2026-12-22."""
+    if getattr(sys, "frozen", False):
+        exe = Path(sys.executable).resolve()
+        if exe.parent.parent.name == "Contents":      # macOS .app bundle:
+            return exe.parents[3] / "config" / "mindmap.json"   # beside the app
+        return exe.parent / "config" / "mindmap.json"
+    return Path(__file__).resolve().parents[2] / "config" / "mindmap.json"
+
+
+DEFAULT_PATH = _default_path()
 SH_DEGREES = (0, 1, 2, 3)
 GPU_CACHE_GB_RANGE = (0.5, 64.0)
 LOD_BUDGET_RANGE = (100_000, 20_000_000)

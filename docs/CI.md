@@ -37,6 +37,7 @@ the UI actually launches, and doing interactive remote checks. Landed
 | `scripts/verify_shot.py` | Screenshot sanity gate: exists, ≥640 px wide, has contrast (flat or dark-with-no-contrast frames fail) |
 | `scripts/verify_runpod.ps1` | On-demand cloud desktop for the Linux build (section 5) |
 | `src/mindmap/images.py` | Frozen `images_dir()` → `assets/images` beside the exe **or beside the `.app`** on macOS |
+| `src/mindmap/config.py` | Frozen config → `config/mindmap.json` beside the exe/app (all three build scripts stage `config/` into the zips) |
 
 Contract that holds on every OS: onefile binary, demo assets **next to** the
 binary (replaceable without rebuilding), `assets/splats` + `assets/tmp` never
@@ -175,6 +176,9 @@ No volume is created, so nothing persists or bills after stop.
 
 | Symptom | Cause / fix |
 |---|---|
+| LOD splat scene loads fine from source but the **distributed exe** shows no splats | the packaged app reads `config/mindmap.json` **beside the exe/app** (`lod_bundles` etc. default off). Build scripts ≥ 2026-12-22 ship `config/` in every zip; for an old exe: set `MINDMAP_CONFIG` or drop the folder next to it |
+| release job: `failed to run git: not a git repository` | `gh` resolves the repo from the git cwd — the release job needs `actions/checkout` first |
+| release job: `HTTP 404 …assets?name=shot.png` then `release not found` | duplicate asset basenames from two proof artifacts + one-shot `gh release create`; now draft → unique names (`<artifact>-shot.png`) → upload --clobber → publish |
 | macos job "cancelled" after long queue or in ~1 s with 0 steps | label availability: `macos-latest` queued forever, `macos-14` rejected instantly (retired image); **`macos-15` works** — verified green run #4. Free-tier mac queues are also capacity-flaky: if a leg sits queued ~15 min then cancels, use **Re-run failed jobs** on the run page — only macos redoes itself, then `release` proceeds |
 | windows leg "still queued" for ages | macOS/Windows runners provision slower than Linux — wait; `fail-fast: false` keeps the other legs going |
 | linux `--screenshot` TIMEOUT | glcontext picked a backend with no GLX under Xvfb — ensure `libgl1`/`libglx` installed (workflow does) and `QT_QPA_PLATFORM=xcb` |
