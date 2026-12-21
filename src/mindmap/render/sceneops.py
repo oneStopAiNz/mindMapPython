@@ -1,9 +1,9 @@
 """Pure scene operations: camera pose history, child-link tour, placement markers.
 
 Faithful ports of the web handler snippets (docs/parity-spec.md §4 & §7) —
-kept GL-free and Qt-free so they can be unit-tested directly. Also hosts
-LinkHelperAdapter, the gizmo-target view of a draggable link arrow anchor
-(sits with TransformAdapter's sibling logic; keeps gizmo.py under the size cap).
+kept GL-free and Qt-free so they can be unit-tested directly. Also hosts the
+two gizmo-target adapters, LinkHelperAdapter (draggable link arrow anchor) and
+TransformAdapter (asset node), keeping gizmo.py under the size cap.
 """
 
 from __future__ import annotations
@@ -11,6 +11,49 @@ from __future__ import annotations
 import numpy as np
 
 from mindmap.spec_constants import TOPIC
+
+
+class TransformAdapter:
+    """Dict-style view of an asset node's {'transform': {position, rotation,
+    scale}} so the gizmo's pos/rot/scale protocol works unmodified."""
+
+    __slots__ = ("_node",)
+
+    def __init__(self, node):
+        self._node = node
+
+    def _tr(self):
+        return self._node["transform"]
+
+    def __getitem__(self, k):
+        tr = self._tr()
+        if k == "pos":
+            return list(tr["position"])
+        if k == "rot":
+            return list(tr["rotation"])
+        if k == "scale":
+            return list(tr["scale"])
+        if k == "_box_y":
+            return 0.0
+        raise KeyError(k)
+
+    def __setitem__(self, k, v):
+        tr = self._tr()
+        vals = [float(x) for x in v]
+        if k == "pos":
+            tr["position"] = vals
+        elif k == "rot":
+            tr["rotation"] = vals
+        elif k == "scale":
+            tr["scale"] = vals
+        else:
+            raise KeyError(k)
+
+    def get(self, k, default=None):
+        try:
+            return self[k]
+        except KeyError:
+            return default
 
 
 class LinkHelperAdapter:

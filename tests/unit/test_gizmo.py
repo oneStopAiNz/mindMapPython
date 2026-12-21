@@ -25,7 +25,7 @@ def test_pick_x_axis():
     g = make_gizmo()
     c = g.center()                     # (0,50,0)
     eye = np.array([300.0, 260.0, -300.0])
-    L = g.size(eye)                    # respects the (smallest) default factor
+    L = g.size(eye)                    # respects the 0.4 default factor
     mid = c + np.array([L * 0.5, 0.0, 0.0])   # halfway along X arrow
     d = ray_between(eye, mid)
     hit = g.pick(eye, d, eye)
@@ -163,11 +163,23 @@ def test_trackball_no_snap_in():
 
 
 # ------------------------------------------------- gizmo size shortcut (D25)
-def test_default_size_is_smallest():
+def test_default_size_and_shrink_floor():
+    """Default stays at a usable 0.4; '-' can shrink far below it (2026-12-22:
+    zoomed to the pivot the screen-size gizmo towers over the object, so the
+    floor moved from 0.4 to 0.001)."""
     from mindmap.render.gizmo import SIZE_DEFAULT, SIZE_MIN
     g = make_gizmo()
     assert math.isclose(g.size_factor, SIZE_DEFAULT)
-    assert math.isclose(SIZE_DEFAULT, SIZE_MIN)
+    assert math.isclose(SIZE_DEFAULT, 0.4)
+    assert math.isclose(SIZE_MIN, 0.001)
+
+
+def test_size_can_shrink_to_floor():
+    from mindmap.render.gizmo import SIZE_MIN
+    g = make_gizmo()
+    for _ in range(200):
+        g.bump_size(False)
+    assert math.isclose(g.size_factor, SIZE_MIN)
 
 
 def test_bump_size_scales_and_clamps():
@@ -197,4 +209,52 @@ def test_size_factor_moves_the_pick_envelope():
     assert g.pick(eye, d, eye) is None
     # ...but does after scaling the gizmo up (geometry + tolerances derive from size())
     g.bump_size(True)
+    assert g.pick(eye, d, eye) == ("axis", "x")
+
+
+# ------------------------------------------------- look primitives (2026-12-22)
+def test_scale_boxes_are_solid_primitives():
+    """Scale handles render as filled boxes, not wireframe edge lines."""
+    g = make_gizmo(mode="scale")
+    eye = np.array([300.0, 260.0, -300.0])
+    scubes = [p for p in g.primitives(eye) if p[1] == "scube"]
+    # 4 boxes (x, y, z, center-all) × 6 shaded faces, 6 verts per quad face
+    assert len(scubes) == 24
+    assert all(p[3] == "tris" and len(p[0]) == 6 for p in scubes)
+
+
+def test_rotate_rings_flagged_for_thicker_lines():
+    """The paint pass thickens 'circle' primitives via the rotate line width."""
+    from mindmap.render.gizmo import LINE_WIDTH_DEFAULT, LINE_WIDTH_ROTATE
+    assert math.isclose(LINE_WIDTH_ROTATE, 9.0)
+    assert LINE_WIDTH_ROTATE > LINE_WIDTH_DEFAULT
+    g = make_gizmo(mode="rotate")
+    eye = np.array([300.0, 260.0, -300.0])
+    rings = [p for p in g.primitives(eye) if p[1] == "circle"]
+    assert len(rings) == 3 and all(p[3] == "lines" for p in rings)
+
+
+def test_auto_shrink_near_pivot():
+    """2026-12-22: inside LEN the gizmo tracks camera distance (SIZE_AUTO_CAP)
+    instead of keeping its world-unit floor — zooming to the pivot shrinks it
+    with the view instead of engulfing it."""
+    g = make_gizmo()
+    c = g.center()
+    f = g.size_factor
+    far = g.size(c + np.array([0.0, 0.0, -400.0]))
+    assert math.isclose(far, g.LEN * f)          # old regime untouched
+    for dd in (120.0, 60.0, 30.0, 10.0, 3.0):    # near: L = dist * factor
+        assert math.isclose(g.size(c + np.array([0.0, 0.0, -dd])), dd * f)
+    assert g.size(c + np.array([0.0, 0.0, -10.0])) < far   # monotonic squeeze
+
+
+def test_pick_envelope_follows_auto_shrink():
+    """Geometry/picking stay in sync: a point past the shrunk tip misses."""
+    g = make_gizmo()
+    c = g.center()
+    eye = c + np.array([80.0, 0.0, -80.0])       # ~113 from the pivot
+    L = g.size(eye)
+    d = ray_between(eye, c + np.array([L * 1.3, 0.0, 0.0]))
+    assert g.pick(eye, d, eye) is None
+    d = ray_between(eye, c + np.array([L * 0.5, 0.0, 0.0]))
     assert g.pick(eye, d, eye) == ("axis", "x")

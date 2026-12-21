@@ -60,8 +60,10 @@ additive `assets` key the old web ignores harmlessly.
   toggle now genuinely pans along the camera plane. Exponential.InOut tweens,
   100–800 clamps, polar ≤90°.
 - **Gizmo size shortcut:** `+`/`-` (also `=`/`_`) scale the whole transform gizmo
-  (×1.25 steps, clamped 0.4–3.0, `Ctrl+0` or View→Transform resets) — geometry,
-  pick tolerances and drag math all derive from the factor. In the keymap as
+  (×1.25 steps, clamped 0.001–3.0, default 0.4, `Ctrl+0` or View→Transform resets) —
+  geometry, pick tolerances and drag math all derive from the factor; and the
+  gizmo **auto-shrinks near the pivot** (its world floor is capped at the camera
+  distance) so zooming in never engulfs the view. In the keymap as
   `gizmo_grow`/`gizmo_shrink`; in the menu bar under **Transform**.
 - scene.json LOAD works against the real web corpus (camera pose, topics, links,
   rotation); SAVE writes preview-format JSON — byte-perfect web schema at Phase 11.

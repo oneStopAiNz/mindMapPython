@@ -46,4 +46,4 @@ class TransformActionsMixin:
 
     def act_gizmo_size_reset(self):
         f = self.viewport.gizmo_reset_size()
-        self.set_status(f"gizmo size: reset to x{f:.2f} (default = smallest)")
+        self.set_status(f"gizmo size: reset to x{f:.2f} (default)")

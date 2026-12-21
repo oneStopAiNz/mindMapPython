@@ -6,7 +6,10 @@ Behaviours follow the original web app (docs/parity-spec.md §4, §4.1 last row)
   orbit disabled while dragging (handled by viewport).
 App extension (parity constraint lifted, PLAN §12 D25): the whole gizmo can be
 scaled via size_factor — shortcut keys +/- (gizmo_grow / gizmo_shrink). Default
-size is the smallest allowed (SIZE_DEFAULT = SIZE_MIN); + grows, reset returns.
+is SIZE_DEFAULT; '-' shrinks all the way to SIZE_MIN (0.001) so the gizmo can
+be made vanishing when zoomed into the pivot, Ctrl+0/reset returns to default.
+On top of that the size auto-shrinks when the camera closes in on the pivot
+(SIZE_AUTO_CAP), so the gizmo shrinks with the view instead of engulfing it.
 
 This module is pure math + vertex soup; rendering happens in the viewport's
 basic program (fog-defeated by passing the gizmo center as camera position,
@@ -23,54 +26,31 @@ AXES = {"x": 0, "y": 1, "z": 2}
 
 # shortcut-step scaling of the gizmo (Gizmo.bump_size)
 SIZE_STEP = 1.25
-SIZE_MIN = 0.4
+# floor: the gizmo size is constant-screen-ish (world floor LEN), so zoomed into
+# the pivot it can tower over the object; '-' may shrink it to a sliver.
+SIZE_MIN = 0.001
 SIZE_MAX = 3.0
-# default = smallest usable gizmo (all geometry/tolerances scale with it);
-# +/- grow from there, Ctrl+0/reset returns to this default
-SIZE_DEFAULT = SIZE_MIN
+# default size +/- grow from (Ctrl+0/reset returns here); all geometry and
+# pick tolerances scale with the factor
+SIZE_DEFAULT = 0.4
+
+# GL line widths used by the viewport's gizmo pass (p_basic.line_width)
+LINE_WIDTH_DEFAULT = 1.0
+LINE_WIDTH_ROTATE = 9.0   # rotate rings read too thin at the default width
+
+# auto-shrink (2026-12-22): the LEN world floor makes the gizmo balloon when
+# the camera moves closer to the pivot than LEN. The floor is therefore capped
+# at SIZE_AUTO_CAP x camera distance, so near the pivot the gizmo shrinks in
+# proportion to the view instead of towering over the object. Set to 0 to keep
+# the old constant-LEN-when-close behaviour; +/- (size_factor) stack on top.
+SIZE_AUTO_CAP = 1.0
+
+# TransformAdapter (the asset-node gizmo target) lives in sceneops.py next to
+# its LinkHelperAdapter sibling — moved 2026-12-22 to keep gizmo.py under the
+# 500-line module cap; re-exported here so existing imports keep working.
+from mindmap.render.sceneops import TransformAdapter  # noqa: F401,E402
 
 
-class TransformAdapter:
-    """Dict-style view of an asset node's {'transform': {position, rotation,
-    scale}} so the gizmo's pos/rot/scale protocol works unmodified."""
-
-    __slots__ = ("_node",)
-
-    def __init__(self, node):
-        self._node = node
-
-    def _tr(self):
-        return self._node["transform"]
-
-    def __getitem__(self, k):
-        tr = self._tr()
-        if k == "pos":
-            return list(tr["position"])
-        if k == "rot":
-            return list(tr["rotation"])
-        if k == "scale":
-            return list(tr["scale"])
-        if k == "_box_y":
-            return 0.0
-        raise KeyError(k)
-
-    def __setitem__(self, k, v):
-        tr = self._tr()
-        vals = [float(x) for x in v]
-        if k == "pos":
-            tr["position"] = vals
-        elif k == "rot":
-            tr["rotation"] = vals
-        elif k == "scale":
-            tr["scale"] = vals
-        else:
-            raise KeyError(k)
-
-    def get(self, k, default=None):
-        try:
-            return self[k]
-        except KeyError:
-            return default
 AXIS_DIRS = {
     "x": np.array([1.0, 0.0, 0.0]),
     "y": np.array([0.0, 1.0, 0.0]),
@@ -133,7 +113,7 @@ class Gizmo:
         self.space = "local"
         self.visible = False
         self.enabled = True
-        self.size_factor = SIZE_DEFAULT  # shortcut-scaled gizmo size (+/-), starts at minimum
+        self.size_factor = SIZE_DEFAULT  # shortcut-scaled gizmo size (+/-), starts at default
         self.target = None
         self.hover = None            # (kind, axis) or None
         self._drag = None
@@ -159,8 +139,12 @@ class Gizmo:
         return {a: R @ AXIS_DIRS[a] for a in "xyz"}
 
     def size(self, cam_eye) -> float:
+        """Gizmo arm length in world units: constant-screen (0.24*dist) far
+        out, LEN floor when moderately close — but auto-shrunk near the pivot
+        (floor capped at SIZE_AUTO_CAP * dist) so it never engulfs the view."""
         dist = float(np.linalg.norm(cam_eye - self.center()))
-        return max(self.LEN, 0.24 * dist) * self.size_factor
+        floor = self.LEN if not SIZE_AUTO_CAP else min(self.LEN, dist * SIZE_AUTO_CAP)
+        return max(floor, 0.24 * dist) * self.size_factor
 
     def bump_size(self, up: bool) -> float:
         """Scale the whole gizmo (geometry AND pick tolerances, since everything
@@ -233,28 +217,32 @@ class Gizmo:
                 prims.append((np.array(pts, "f4"), "circle", a, "lines", AXIS_COLORS[a]))
             line(c, c + b * L * 0.15, "trackball", "c", (0.9, 0.9, 0.9))
         else:  # scale
-            pts_dir = np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
-            edges = [(0, 1), (0, 2), (0, 4), (1, 3), (1, 5), (2, 3), (2, 6),
-                     (3, 7), (4, 5), (4, 6), (5, 7), (6, 7)]
             corners = [(i, j, k) for i in (0, 1) for j in (0, 1) for k in (0, 1)]
+            # solid boxes (was wireframe): 6 quad faces, index = i*4 + j*2 + k
+            faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1),
+                     (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+            shade = (1.0, 0.72, 0.92, 0.62, 0.84, 0.5)  # per-face brightness
+
+            def box(mid, half, axis, col):
+                """Solid cube centered at `mid`, half-extent `half`, one flat
+                shaded 'tris' primitive per face (p_basic has no normals, so
+                the brightness differences fake the 3D read)."""
+                base = np.array(col, "f8")
+                for f, k in zip(faces, shade):
+                    q = [mid + (np.array(corners[i], "f8") - 0.5) * 2.0 * half
+                         for i in f]
+                    tris = [q[0].tolist(), q[1].tolist(), q[2].tolist(),
+                            q[0].tolist(), q[2].tolist(), q[3].tolist()]
+                    prims.append((np.array(tris, "f4"), "scube", axis,
+                                  "tris", tuple(base * k)))
             s = L * 0.07
             for a in "xyz":
                 b = basis[a]
                 end = c + b * L
                 line(c, end, "saxis", a, AXIS_COLORS[a])
-                pts = []
-                for i1, i2 in edges:
-                    a1 = end + (np.array(corners[i1], "f8") - 0.5) * s * 2
-                    a2 = end + (np.array(corners[i2], "f8") - 0.5) * s * 2
-                    pts += [a1.tolist(), a2.tolist()]
-                prims.append((np.array(pts, "f4"), "scube", a, "lines", AXIS_COLORS[a]))
+                box(end, s, a, AXIS_COLORS[a])
             # center cube = uniform scale
-            pts = []
-            for i1, i2 in edges:
-                a1 = c + (np.array(corners[i1], "f8") - 0.5) * s * 2.4
-                a2 = c + (np.array(corners[i2], "f8") - 0.5) * s * 2.4
-                pts += [a1.tolist(), a2.tolist()]
-            prims.append((np.array(pts, "f4"), "scube", "all", "lines", (0.9, 0.9, 0.9)))
+            box(c, s * 1.2, "all", (0.9, 0.9, 0.9))
         return prims
 
     # ------------------------------------------------------------------ picking

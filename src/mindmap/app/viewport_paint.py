@@ -18,7 +18,8 @@ import numpy as np
 
 from mindmap.entities import AssetEntity, TopicEntity
 from mindmap.io.scene_json import component_colors
-from mindmap.render.gizmo import HOVER_COLOR
+from mindmap.render.gizmo import (HOVER_COLOR, LINE_WIDTH_DEFAULT,
+                                  LINE_WIDTH_ROTATE)
 from mindmap.render.matrix import look_at, mb, perspective, trs
 from mindmap.render.procedural import arrow as _arrow, box_edges as _box_edges
 from mindmap.render.procedural import catmull as _catmull, cube_geometry as _cube_geometry
@@ -451,6 +452,10 @@ class PaintMixin:
             self.p_basic["u_camera_pos"].write(np.array(gc, "f4").tobytes())
             ctx.disable(moderngl.DEPTH_TEST)
             for verts, kind, axis, mode, col in prims:
+                # rotate rings get their own thickness (p_basic is shared with
+                # the link-line passes, so restore below)
+                self.p_basic.line_width = (LINE_WIDTH_ROTATE if kind == "circle"
+                                           else LINE_WIDTH_DEFAULT)
                 if self.gizmo.hover == (kind, axis) or active == (kind, axis):
                     col = HOVER_COLOR
                 self.p_basic["u_color"].write(np.array(col, "f4").tobytes())
@@ -459,4 +464,5 @@ class PaintMixin:
                 gvao.render(moderngl.LINES if mode == "lines" else moderngl.TRIANGLES,
                             vertices=len(verts))
                 gvao.release(); gbuf.release()
+            self.p_basic.line_width = LINE_WIDTH_DEFAULT
             ctx.enable(moderngl.DEPTH_TEST)

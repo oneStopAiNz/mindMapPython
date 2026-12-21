@@ -534,6 +534,10 @@ restores the exact pre-open state. Works for both topics and GLB assets.
   now: **Transform ▸ Toggle Local/World Space**, `Ctrl+Shift+Q`.
 - Constant screen-size arrows/cones/plane quads, rotation rings, scale cubes;
   hover highlight; analytic ray picking of handles; constrained drag.
+- **Look (2026-12-22)**: the rotate rings draw **9 px thick** (other gizmo
+  lines stay 1 px), and the scale cubes (axis-end + center uniform box) are
+  **solid shaded boxes** instead of wireframes — per-face brightness on flat
+  colours fakes the 3D read (the gizmo program has no lighting).
 - Dragging a topic live-rebuilds its link curves and arrow cones; orbit is
   suppressed while dragging; each drag gesture = exactly one undo step.
 - **Drag feel**: the move is measured from where you *grabbed* the handle
@@ -543,10 +547,16 @@ restores the exact pre-open state. Works for both topics and GLB assets.
   position makes the numbers diverge anymore.
 - Dragging a **link arrow** (translate modes) pins its anchor and re-bends the
   curve live; rotate/scale modes are guaranteed no-ops on arrows (§5).
-- **Size**: `+`/`=` and `-`/`_` scale the whole gizmo ×1.25 per press
-  (clamped 0.4–3.0), `Ctrl+0` resets — geometry, pick tolerance and drag math
-  all follow the factor. While **walk mode** is active these four keys belong
-  to the walker (they step walk speed, §8); `Ctrl++`/`Ctrl+-` resize anyway.
+- **Size**: the gizmo **auto-shrinks near the pivot** (2026-12-22): its
+  world-unit floor (120) is capped at the camera distance (`SIZE_AUTO_CAP`),
+  so once you are closer than the floor the gizmo shrinks in step with the
+  view instead of engulfing it — far out nothing changes. On top of that
+  `+`/`=` and `-`/`_` scale the whole gizmo ×1.25 per press (clamped
+  **0.001–3.0**, default 0.4), `Ctrl+0` resets — geometry, pick tolerance and
+  drag math all follow the factor, and the manual floor still lets you
+  collapse it to a sliver at any distance. While **walk mode** is active these
+  four keys belong to the walker (they step walk speed, §8);
+  `Ctrl++`/`Ctrl+-` resize anyway.
 
 ### 6.6 Text labels (TextPanel, key `t`)
 
@@ -2038,7 +2048,7 @@ the tree forwards every press to the keymap/menu chain first (§2).
 |---|---|
 | `w` / `e` / `r` | Gizmo translate / rotate / scale (enables gizmo, leaves pure selection) |
 | `q` | **Pure selection** — hide/show the transform gizmo (no gizmo, selection stays live; §6.5. The old local ⇄ world space flip moved to `Ctrl+Shift+Q` on the Transform menu) |
-| `+` `=` / `-` `_` | Scale transform gizmo up / down (×1.25, clamp 0.4–3.0) — **while walking these step the walk speed instead** (§8) |
+| `+` `=` / `-` `_` | Scale transform gizmo up / down (×1.25, clamp 0.001–3.0, default 0.4) — **while walking these step the walk speed instead** (§8) |
 | `d` | Duplicate selected topic / filler cube / asset |
 | `Delete` | Delete selected topic (+ its links) / asset / filler cube |
 | `s` | Toggle select/edit mode (gizmo + widget visibility) |
@@ -2474,7 +2484,7 @@ viewport keys even when the gallery is open beside the 3D view.
 | Keyboard registry | `src/mindmap/app/keymap.py` |
 | Mouse, picking, selection | `src/mindmap/app/viewport.py`, `viewport_pick.py` (splat-vs-topic overlap rule §4, twin `htmlexport/static/mm-pick.js`, tests `tests/unit/test_pick_splat_overlap.py`) |
 | Selection stroke (silhouette mask + post edge) | `src/mindmap/app/viewport_outline.py`, `app/shaders.py` (`FRAG_SEL_OUTLINE`), `viewport_postfx.py` |
-| Link curves + draggable arrow anchors | `src/mindmap/render/procedural.py` (`link_anchor`), `src/mindmap/render/sceneops.py` (`LinkHelperAdapter`), `viewport_paint.py` (`_rebuild_dynamic`) |
+| Link curves + draggable arrow anchors | `src/mindmap/render/procedural.py` (`link_anchor`), `src/mindmap/render/sceneops.py` (`LinkHelperAdapter`, `TransformAdapter` — asset gizmo target, re-exported from `render/gizmo.py`), `viewport_paint.py` (`_rebuild_dynamic`) |
 | Edits: add/delete/duplicate, **links**, tours, camera api | `src/mindmap/app/viewport_actions.py` |
 | **Transform gizmo api + pure selection (`q`, §6.5)** | viewport mixin `src/mindmap/app/viewport_gizmo.py` (`GizmoMixin`: `toggle_pure_select`, `gizmo_set_mode`, space + size), handle geometry/drag `src/mindmap/render/gizmo.py`, bare-key rows `app/keymap.py`, menu/status actions `app/menubar.py`/`app/window_transform.py`, visibility gates in `viewport.py`/`viewport_actions.py`/`viewport_pick.py`, tests `tests/unit/test_pure_select.py` |
 | **Re-Arrange Map (§6.15)**: timestamp order + no-overlap layout | pure algorithm `src/mindmap/render/relayout.py` (networkx forest + `spring_layout` seed → AABB relax → compact → scale-out; deps `networkx`+`numpy`), tuning knobs + clamp `src/mindmap/render/spring_tuning.py`, sliders popup `src/mindmap/app/relayout_tuning.py`, viewport action + window helper `src/mindmap/app/viewport_relayout.py`, tests `tests/unit/test_relayout.py` + `tests/unit/test_relayout_tuning.py` |
