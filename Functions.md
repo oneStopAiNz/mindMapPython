@@ -173,7 +173,9 @@ password) plus an evidence folder URL (`boot.png`, `check.log`). `stop -PodId
 <id>` terminates it; nothing persists (no volume). Needs `RUNPOD_API_KEY` and
 a few dollars of credit. The proxy URLs are public-but-obscure — VNC is
 passworded, the evidence folder is not — and idle proxy connections drop after
-~100 s (just reconnect).
+~100 s (just reconnect). First all-green run 2026-12-22: UI-launch frames from
+CI live in `docs/captures/2026-12-22_ci_linux_xvfb.png` and
+`docs/captures/2026-12-22_ci_macos_m1.png`.
 
 ---
 

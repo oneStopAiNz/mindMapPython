@@ -163,7 +163,7 @@ No volume is created, so nothing persists or bills after stop.
 
 | # | Item | Why / state |
 |---|---|---|
-| 1 | **Watch dispatch run #3** ([50842118226](https://github.com/oneStopAiNz/mindMapPython/actions/runs/50842118226)) | Run #1 → three fixes (`87c9df8`). Run #2: **win64 fully green**; linux 980 passed / 2 failed (both CI-side, fixed in `630bc53`: the scene-nav test hardcoded Windows case-insensitivity; the sh_degree GPU tests need a real GPU, now `gpu`-marked per sibling-suite convention); macos job cancelled by the dispatcher within seconds on `macos-14` with zero steps — if run #3 repeats that, next probe is the `macos-15` label / org runner settings. |
+| 1 | ~~Watch dispatch runs~~ **DONE — run #4 all-green** ([50843697264](https://github.com/oneStopAiNz/mindMapPython/actions/runs/50843697264)) | win64, linux **and** macOS all passed build → pytest → `--check` → `--export-html`, and both GUI legs produced real rendered frames (gates green). Evidence stored in-repo: `docs/captures/2026-12-22_ci_linux_xvfb.png`, `docs/captures/2026-12-22_ci_macos_m1.png`. Fixes along the way: run-1 repo gap + linux script bug (`87c9df8`), run-2 test platform bugs (`630bc53`), run-3 xcb deps + `macos-15` label (`dbd5247`). |
 | 2a | ~~Demo-asset gap~~ **DECIDED 2026-12-22: keep local-only** | `.gitignore`'s unanchored `assets/` had shadowed 9 source modules (now committed — that was a bug) **and** the extra demo GLBs + `assets/images/` (that part was effectively policy). Policy is now explicit: `/assets/*.glb` + `/assets/images/` ignored with the five tracked corpus files negated. CI `ship_assets` zips therefore contain the **five committed GLBs**, nothing else from that folder. |
 | 2 | **RunPod key + credit** | `RUNPOD_API_KEY` is not set anywhere yet — section 5 can't run until you create the account/key (~$5 lasts a year of checks). |
 | 3 | **Decide on a release tag** | Nothing is "released" until `v*` is pushed. Suggested: after run #1 is green, `git tag v0.1.0 && git push origin v0.1.0`. |
@@ -175,7 +175,7 @@ No volume is created, so nothing persists or bills after stop.
 
 | Symptom | Cause / fix |
 |---|---|
-| macos job "cancelled" after long queue, 0 steps | `macos-latest` can map to the larger-runner tier (needs Team/Enterprise) — pinned `macos-14` (standard M1) instead |
+| macos job "cancelled" after long queue or in ~1 s with 0 steps | label availability: `macos-latest` queued forever, `macos-14` rejected instantly (retired image); **`macos-15` works** — verified green run #4 |
 | windows leg "still queued" for ages | macOS/Windows runners provision slower than Linux — wait; `fail-fast: false` keeps the other legs going |
 | linux `--screenshot` TIMEOUT | glcontext picked a backend with no GLX under Xvfb — ensure `libgl1`/`libglx` installed (workflow does) and `QT_QPA_PLATFORM=xcb` |
 | mac leg fails at context creation | runner's legacy GL unsupported/refused — fall back: keep `--check`+`--export-html` gates, use a real Mac (rented/self-hosted runner) for the visual proof |
