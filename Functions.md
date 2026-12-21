@@ -100,10 +100,11 @@ When a scene file is given on the command line, the default boot map is never
 built; the file streams in through a floating **progress wheel** instead, and a
 failed load falls back to the default map.
 
-### Distribution build — MindMapApp.exe
+### Distribution build — MindMapApp.exe (and Linux / macOS binaries)
 
 (`packaging/mindmapapp.spec` + `packaging/launcher.py`, build with
-`.\scripts\build_exe.ps1` — 2026-12-12 addition)
+`.\scripts\build_exe.ps1` — 2026-12-12 addition; cross-platform specs + CI
+pipeline — 2026-12-22, §1)
 
 `build_exe.ps1` regenerates the app icon (`scripts\make_icon.py`), runs
 PyInstaller **onefile** (`console=False`, versioned metadata, `packaging\version.txt`),
@@ -127,6 +128,48 @@ unsigned-exe warnings (SmartScreen / antivirus) are expected — see §13. In a
 frozen build the image-attachment library defaults to `assets\images` **beside
 the exe**, and File ▸ Load Scene starts in the home folder (no test corpus
 next to the exe).
+
+**Linux & macOS builds (2026-12-22, §1)** — the same spec is now platform-aware;
+PyInstaller cannot cross-compile, so each OS builds on its own runner (or box):
+
+| Target | Script | Output | Notes |
+|---|---|---|---|
+| Linux | `scripts/build_linux.sh` (`SKIP_ASSETS=1` to omit GLBs) | `dist/MindMapApp-<ver>-linux-<arch>.zip` | onefile binary + `assets/` beside it; needs glibc ≥ build host, `xcb` Qt libs listed in the bundled README |
+| macOS (Apple Silicon) | `scripts/build_mac.sh` | `dist/MindMapApp-<ver>-macos-<arch>.zip` | a real **`MindMapApp.app` bundle** (ad-hoc `codesign`), `assets/` beside the bundle; other Macs need right-click ▸ Open once |
+
+The spec picks `.ico`+version metadata on Windows, the regenerated
+`packaging/MindMapApp.png` (PyInstaller converts it to `.icns`) inside a
+`BUNDLE(...)` on macOS, and plain onefile elsewhere; `make_icon.py` now writes
+the png next to the ico. `mindmap.images.images_dir()` in a frozen macOS build
+resolves to `assets/images` **beside the .app** (the exe itself lives in
+`Contents/MacOS`). All CLI modes (`--check`, `--screenshot`, `--export-html`,
+scene.json arg) work identically on every OS.
+
+**CI pipeline — `.github/workflows/release.yml` (2026-12-22)** — the Actions ▸
+"Run workflow" button (or pushing a `v*` tag) builds **all three OSes** (public
+repo ⇒ GitHub-hosted runners, incl. macOS, cost nothing). Per leg: venv →
+PyInstaller → `pytest -m "not gpu and not slow"` → frozen binary `--check` →
+headless `--export-html` smoke → **UI-launch proof**: the frozen binary boots a
+real Qt window and writes `--screenshot shot.png`, sanity-checked by
+`scripts/verify_shot.py` (rejects missing/tiny/flat/black frames). On Linux the
+screenshot runs under Xvfb (`QT_QPA_PLATFORM=xcb`, Mesa software GL); on macOS
+in the runner's live WindowServer session. The Windows leg skips the screenshot
+step (runners have no OpenGL-3.3 GPU) — check visually on a real desktop. `zip +
+shot.png + export.html` upload as artifacts; a tag additionally publishes a
+GitHub Release with the three zips and screenshots. Tick **ship_assets** in the
+dispatch form to bundle the demo GLBs into the zips (off by default).
+
+**On-demand remote desktop — `scripts/verify_runpod.ps1` (2026-12-22)** — when
+you want to *click* the Linux build rather than trust a screenshot: flashes a
+cheap RunPod Secure GPU pod (default RTX A5000, ~$0.27/h, billed per second),
+installs Xvfb + x11vnc + noVNC, downloads the latest release zip (or
+`-AppUrl <zip>`), boots the app under a real NVIDIA GL context, and prints a
+browser **desktop URL** (`https://<pod>-6080.proxy.runpod.net/vnc.html` +
+password) plus an evidence folder URL (`boot.png`, `check.log`). `stop -PodId
+<id>` terminates it; nothing persists (no volume). Needs `RUNPOD_API_KEY` and
+a few dollars of credit. The proxy URLs are public-but-obscure — VNC is
+passworded, the evidence folder is not — and idle proxy connections drop after
+~100 s (just reconnect).
 
 ---
 
@@ -2190,6 +2233,16 @@ viewport keys even when the gallery is open beside the 3D view.
   terminal. In frozen builds the image library lives in `assets\images` next to
   the exe and the Load-scene dialog starts at the user's home folder instead of
   the test corpus.
+- **Cross-platform packaging quirks (2026-12-22, §1)**: the macOS build is
+  ad-hoc signed only — Gatekeeper quarantines it on other machines (right-click
+  ▸ Open, or `xattr -dr com.apple.quarantine`); notarization would need an
+  Apple Developer ID. The Linux onefile is built on Ubuntu 22.04, so glibc ≥
+  2.35 is the floor on target machines. `console=False` only silences output on
+  Windows — the linux/mac binaries print CLI mode output normally. The CI
+  Windows leg verifies with `--check` + `--export-html` only (GitHub runners
+  have no OpenGL 3.3 GPU, so `--screenshot` would time out there); the first
+  real GUI screenshots from CI are Linux (Xvfb/Mesa llvmpipe — correct pixels,
+  slow) and macOS (WindowServer session).
 - **Image attachments are file-side, not scene-side (§6.12)**: importing,
   tagging and re-attaching edit files under `assets/images/` and are **not**
   part of the undo timeline — `Ctrl+Z` never removes a picture or reverts a
@@ -2394,7 +2447,7 @@ viewport keys even when the gallery is open beside the 3D view.
 | Feature | Module |
 |---|---|
 | App entry / CLI | `src/mindmap/app/main.py` |
-| Exe packaging: spec, launcher, icon, build script | `packaging/` (`mindmapapp.spec`, `launcher.py`, `version.txt`), `scripts/build_exe.ps1`, `scripts/make_icon.py` |
+| Exe packaging: spec, launcher, icon, build scripts | `packaging/` (`mindmapapp.spec`, `launcher.py`, `version.txt`), `scripts/build_exe.ps1` / `build_linux.sh` / `build_mac.sh`, `scripts/make_icon.py`; CI: `.github/workflows/release.yml`, proof gate `scripts/verify_shot.py`, remote-desktop check `scripts/verify_runpod.ps1` |
 | Window shell, popups, actions | `src/mindmap/app/window.py` (+ popup glue `color_popup.py`, `text_popup.py`, fullscreen mode `fullscreen.py`, Transform-menu actions `window_transform.py`) |
 | Scene Outliner dock (element tree, float/dock/maximize) | `src/mindmap/app/outliner.py` |
 | Outliner tree classes (branch-safe tree, Icon-column delegate) | `src/mindmap/app/outline_view.py` |

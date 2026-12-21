@@ -5,6 +5,7 @@ copies with <uid>.json tag sidecars; the gallery searches/filters on those.
 """
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -216,3 +217,24 @@ def test_images_dir_env_override(tmp_path, monkeypatch):
 def test_images_dir_default_is_repo_assets_images():
     root = Path(images.__file__).resolve().parents[2]
     assert images.images_dir() == root / "assets" / "images"
+
+
+# ------------------------------------------------------------ frozen builds
+def test_images_dir_frozen_plain_binary(tmp_path, monkeypatch):
+    """win/linux onefile: assets/images sit beside the extracted launcher."""
+    exe = tmp_path / "MindMapApp"
+    exe.write_text("")                      # parent dir exists -> resolve() clean
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(exe))
+    assert images.images_dir() == exe.resolve().parent / "assets" / "images"
+
+
+def test_images_dir_frozen_mac_app_bundle(tmp_path, monkeypatch):
+    """macOS BUNDLE: the exe lives in Contents/MacOS; assets ship beside the .app."""
+    mac = tmp_path / "MindMapApp.app" / "Contents" / "MacOS"
+    mac.mkdir(parents=True)
+    exe = mac / "MindMapApp"
+    exe.write_text("")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(exe))
+    assert images.images_dir() == tmp_path / "assets" / "images"

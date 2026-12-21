@@ -1,4 +1,4 @@
-"""Generate the placeholder app icon: packaging/MindMapApp.ico.
+"""Generate the placeholder app icon: packaging/MindMapApp.ico (+ .png).
 
 A mind-map motif on a dark rounded tile — one glowing hub node with satellite
 nodes joined by edges (echoing the app's 3D topic map). Drawn 4x supersampled
@@ -16,6 +16,7 @@ from PIL import Image, ImageDraw
 
 S = 1024           # working canvas (4x the largest ico size)
 OUT = Path(__file__).resolve().parents[1] / "packaging" / "MindMapApp.ico"
+OUT_PNG = Path(__file__).resolve().parents[1] / "packaging" / "MindMapApp.png"
 
 BG_TOP = (24, 28, 48)
 BG_BOT = (14, 16, 30)
@@ -106,11 +107,15 @@ def build(size: int = S) -> Image.Image:
 
 def main() -> None:
     img = build()
-    img = img.resize((256, 256), Image.LANCZOS)
     OUT.parent.mkdir(exist_ok=True)
-    img.save(OUT, format="ICO", sizes=[(16, 16), (24, 24), (32, 32), (48, 48),
+    png = img.resize((1024, 1024), Image.LANCZOS)
+    png.save(OUT_PNG, format="PNG")        # macOS icon source (spec passes it
+                                           # to PyInstaller, which makes the .icns)
+    ico = img.resize((256, 256), Image.LANCZOS)
+    ico.save(OUT, format="ICO", sizes=[(16, 16), (24, 24), (32, 32), (48, 48),
                                        (64, 64), (128, 128), (256, 256)])
     print(f"[icon] wrote {OUT}")
+    print(f"[icon] wrote {OUT_PNG}")
 
 
 if __name__ == "__main__":

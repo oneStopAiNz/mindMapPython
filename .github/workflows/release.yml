@@ -1,0 +1,170 @@
+name: Build & verify (win / linux / mac)
+
+# One trigger to make all three portable builds: the Actions "Run workflow"
+# button (workflow_dispatch), or pushing a v* tag which additionally publishes
+# a GitHub Release with the zips + screenshots attached.
+#
+# Verification chain per OS: build -> pytest (no gpu/slow marks) -> binary
+# --check -> --export-html headless smoke -> --screenshot (real GUI frame,
+# linux/mac) -> scripts/verify_shot.py sanity gate -> artifacts.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ship_assets:
+        description: "Include assets/ (demo GLBs + image library) in the zips"
+        type: boolean
+        default: false
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: win64
+          - os: ubuntu-22.04            # glibc 2.35 baseline (Ubuntu 22.04+)
+            target: linux
+          - os: macos-latest            # Apple Silicon runner -> arm64 bundle
+            target: macos
+    name: build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    env:
+      SKIP_ASSETS: ${{ github.event.inputs.ship_assets == 'true' && '0' || '1' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: System packages (linux)
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xvfb zip libxkbcommon0 libgl1 libegl1 \
+            libxcb-cursor0 libxcb-xinerama0 libxcb-icccm4 libxcb-keysyms1 \
+            libxcb-shape0 libdbus-1-3
+
+      - name: Venv + dependencies
+        shell: bash
+        run: |
+          python -m venv .venv
+          if [ "$RUNNER_OS" = "Windows" ]; then PY=.venv/Scripts/python; else PY=.venv/bin/python; fi
+          "$PY" -m pip install --upgrade pip
+          # av/ctranslate2/onnxruntime are undeclared-but-bundled backends
+          # (video import + faster-whisper ASR are lazy-imported at runtime);
+          # installing them keeps CI binaries feature-identical to the local
+          # Windows build.
+          "$PY" -m pip install -e ".[test]" pyinstaller av faster-whisper onnxruntime
+          echo "PY=$PY" >> "$GITHUB_ENV"
+
+      - name: PyInstaller build
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Windows) pwsh scripts/build_exe.ps1 $( [ "$SKIP_ASSETS" = 1 ] && echo -SkipAssets ) ;;
+            Linux)   bash scripts/build_linux.sh ;;
+            macOS)   bash scripts/build_mac.sh ;;
+          esac
+
+      - name: Test suite (headless-safe marks)
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) xvfb-run -a "$PY" -m pytest tests -q -m "not gpu and not slow" ;;
+            *)     "$PY" -m pytest tests -q -m "not gpu and not slow" ;;
+          esac
+
+      - name: Frozen binary --check
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            # console=False exe = GUI subsystem: bash wouldn't wait for it,
+            # so Start-Process -Wait and propagate the real exit code.
+            Windows) powershell -NoProfile -Command "\$p = Start-Process -FilePath 'dist\MindMapApp.exe' -ArgumentList '--check' -Wait -PassThru; exit \$p.ExitCode" ;;
+            Linux)   dist/MindMapApp --check ;;
+            macOS)   dist/MindMapApp.app/Contents/MacOS/MindMapApp --check ;;
+          esac
+          echo "[check] frozen binary OK"
+
+      - name: Frozen binary --export-html (headless smoke)
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Windows) powershell -NoProfile -Command "exit (Start-Process -FilePath 'dist\MindMapApp.exe' -ArgumentList '--export-html','export.html' -Wait -PassThru).ExitCode" ;;
+            Linux)   dist/MindMapApp --export-html export.html ;;
+            macOS)   dist/MindMapApp.app/Contents/MacOS/MindMapApp --export-html export.html ;;
+          esac
+          test -s export.html
+          echo "[export-html] wrote $(wc -c < export.html) bytes"
+
+      # The Windows runner has no OpenGL 3.3-capable GPU (basic display
+      # driver), so the GUI screenshot leg is linux+mac only; the local
+      # build machine covers the Windows visual check.
+      - name: UI launch proof (--screenshot)
+        if: matrix.os != 'windows-latest'
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            QT_QPA_PLATFORM=xcb xvfb-run -a -s "-screen 0 1600x900x24" \
+              dist/MindMapApp --screenshot shot.png
+          else
+            dist/MindMapApp.app/Contents/MacOS/MindMapApp --screenshot shot.png
+          fi
+          "$PY" scripts/verify_shot.py shot.png
+
+      - name: Upload build zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: MindMapApp-${{ matrix.target }}
+          path: dist/MindMapApp-*-*.zip
+          retention-days: ${{ github.event_name == 'workflow_dispatch' && 14 || 3 }}
+          if-no-files-found: error
+
+      - name: Upload proof (screenshot + export)
+        uses: actions/upload-artifact@v4
+        with:
+          name: MindMapApp-${{ matrix.target }}-proof
+          path: |
+            shot.png
+            export.html
+          retention-days: ${{ github.event_name == 'workflow_dispatch' && 14 || 3 }}
+          if-no-files-found: ignore
+
+  release:
+    # Only a v* tag publishes a GitHub Release; dispatch runs leave artifacts.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: MindMapApp-*
+          path: drop
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          TITLE="MindMapApp $TAG"
+          NOTES="Automated build from tag $TAG. Binaries are onefile but need
+          the repo's assets/ folder beside them for the demo GLBs (run the
+          dispatch workflow with 'ship_assets' to bundle them into the zips).
+          Screenshots prove the UI booted on each OS."
+          gh release create "$TAG" \
+            drop/**/*.zip drop/*/shot.png \
+            --title "$TITLE" --notes "$NOTES" || \
+          gh release upload "$TAG" drop/**/*.zip drop/*/shot.png --clobber

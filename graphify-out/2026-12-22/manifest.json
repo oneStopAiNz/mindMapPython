@@ -108,21 +108,21 @@
     "semantic_hash": ""
   },
   "src/mindmap/app/viewport.py": {
-    "mtime": 1797846779.8710055,
-    "seen": 1797847851.2798293,
-    "ast_hash": "666944fc997a936202836ffe247d1980",
+    "mtime": 1797860736.327493,
+    "seen": 1797861114.2985227,
+    "ast_hash": "68157f0ab18b590d1d6e3a6d85597267",
     "semantic_hash": ""
   },
   "src/mindmap/app/viewport_actions.py": {
-    "mtime": 1797855942.182724,
-    "seen": 1797856616.42787,
-    "ast_hash": "8d49d0a30427c29ea680136b17b298fb",
+    "mtime": 1797860741.6109607,
+    "seen": 1797861114.2985227,
+    "ast_hash": "f08b549351475d984da66cbd0e08f6d0",
     "semantic_hash": ""
   },
   "src/mindmap/app/viewport_assets.py": {
-    "mtime": 1797846673.1739423,
-    "seen": 1797847851.2798293,
-    "ast_hash": "9274eeae1ca86590f22517cfe583ccbe",
+    "mtime": 1797860719.643719,
+    "seen": 1797861114.2985227,
+    "ast_hash": "f965f8bb711d75b3ee54bf8502224e06",
     "semantic_hash": ""
   },
   "src/mindmap/app/viewport_paint.py": {
@@ -168,9 +168,9 @@
     "semantic_hash": ""
   },
   "src/mindmap/assets/gpu_cache.py": {
-    "mtime": 1797482000.1496537,
-    "seen": 1797482983.1919365,
-    "ast_hash": "e27ca65b16b40408b6c2c498921e76ed",
+    "mtime": 1797860537.1450884,
+    "seen": 1797861114.2985227,
+    "ast_hash": "79a00703a894d7088cfdf2098a46fc2a",
     "semantic_hash": ""
   },
   "src/mindmap/assets/manifest.py": {
@@ -610,9 +610,9 @@
     "semantic_hash": ""
   },
   "Functions.md": {
-    "mtime": 1797856407.9611676,
-    "seen": 1797856616.42787,
-    "ast_hash": "62c326da3e8f2157dee885f9762352d8",
+    "mtime": 1797861030.584622,
+    "seen": 1797861114.2985227,
+    "ast_hash": "814f4052b9b813a8926cf85c95454c6c",
     "semantic_hash": ""
   },
   "src/mindmap/app/subscene.py": {
@@ -2629,6 +2629,12 @@
     "mtime": 1797856256.4996123,
     "seen": 1797856616.42787,
     "ast_hash": "77750018f4f00576872e145563bd8232",
+    "semantic_hash": ""
+  },
+  "src/mindmap/app/viewport_asset_job.py": {
+    "mtime": 1797860668.2749407,
+    "seen": 1797861114.2985227,
+    "ast_hash": "1b2cd878338ef4aa194da6c70f3e33c5",
     "semantic_hash": ""
   }
 }

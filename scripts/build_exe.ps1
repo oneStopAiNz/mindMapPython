@@ -26,6 +26,7 @@ if (-not (Test-Path $exe)) { throw "expected $exe missing" }
 
 # Staging folder: exe + external demo assets (replaceable without a rebuild).
 $stage = "dist\MindMapApp-$version-win64"
+Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path "$stage\assets" | Out-Null
 Copy-Item $exe "$stage\MindMapApp.exe" -Force
 if (-not $SkipAssets) {
@@ -53,8 +54,10 @@ MindMapApp v$version
 "@
 
 $zip = "dist\MindMapApp-$version-win64.zip"
-Remove-Item $zip -ErrorAction SilentlyContinue
-Compress-Archive -Path "$stage\*" -DestinationPath $zip
+Remove-Item $zip -Force -ErrorAction SilentlyContinue
+# -Force: Compress-Archive UPDATES an existing zip otherwise, so a stale full
+# zip from a previous run would leak its assets/ entries into a -SkipAssets build.
+Compress-Archive -Path "$stage\*" -DestinationPath $zip -Force
 
 $mb = { param($p) [math]::Round((Get-Item $p).Length / 1MB, 1) }
 Write-Host ("[build] exe: {0} MB | zip: {1} MB -> {2}" -f (& $mb $exe), (& $mb $zip), $zip)

@@ -1,21 +1,32 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec: MindMapApp.exe (onefile, windowed, win64).
+"""PyInstaller spec: MindMapApp one-file binary (win64 / linux-x86_64 / macos-arm64).
 
-Build via scripts/build_exe.ps1 (runs: pyinstaller --noconfirm packaging/mindmapapp.spec).
+Build via the per-OS scripts (PyInstaller cannot cross-compile — each target
+builds on its own OS):
+    Windows : scripts/build_exe.ps1   -> dist\\MindMapApp.exe
+    Linux   : scripts/build_linux.sh  -> dist/MindMapApp
+    macOS   : scripts/build_mac.sh    -> dist/MindMapApp.app  (ad-hoc signed)
 Design notes:
-  * onefile self-extracts to %TEMP% per launch; first run is slower.
-  * Demo GLBs in <repo>/assets are deliberately NOT bundled: the build script
-    copies them next to the exe (replaceable without rebuilding), and
-    mindmap.images.images_dir() resolves to <exe>/assets/images when frozen.
+  * onefile self-extracts per launch (%TEMP% on win, $TMPDIR//tmp on unix);
+    first run is slower.
+  * Demo GLBs in <repo>/assets are deliberately NOT bundled: the build scripts
+    copy them next to the exe/app (replaceable without rebuilding), and
+    mindmap.images.images_dir() resolves to <launcher>/assets/images when
+    frozen (for the .app bundle: beside the bundle itself).
   * The app only imports QtCore/QtGui/QtWidgets/QtOpenGLWidgets (+ QtSvg for
-    svg pixmaps); everything else Qt is excluded to keep the exe small.
+    svg pixmaps); everything else Qt is excluded to keep the binary small.
   * glcontext selects its backend with a runtime importlib.import_module — it
-    must be collected explicitly or moderngl dies with "no backend".
+    must be collected explicitly or moderngl dies with "no backend". The same
+    collect_submodules covers win (wgl), linux (egl/glx) and mac (cgl).
 """
 
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_submodules
+
+IS_WIN = sys.platform == "win32"
+IS_MAC = sys.platform == "darwin"
 
 REPO = Path(SPECPATH).parent          # spec lives in packaging/
 SRC = REPO / "src"
@@ -26,7 +37,7 @@ datas = [
 ]
 
 hiddenimports = []
-hiddenimports += collect_submodules("glcontext")    # dynamic wgl/opengl backends
+hiddenimports += collect_submodules("glcontext")    # dynamic wgl/egl/glx/cgl backends
 hiddenimports += collect_submodules("trimesh")      # lazy exchange/export plugins
 hiddenimports += collect_submodules("networkx")     # relayout spring_layout imports lazily
 
@@ -64,12 +75,7 @@ a = Analysis(
 
 pyz = PYZ(a.pure)
 
-exe = EXE(
-    pyz,
-    a.scripts,
-    a.binaries,
-    a.datas,
-    [],
+exe_args = dict(
     name="MindMapApp",
     debug=False,
     bootloader_ignore_signals=False,
@@ -77,6 +83,31 @@ exe = EXE(
     upx=False,
     console=False,                     # windowed app; CLI modes print to a dead pipe
     disable_windowed_traceback=False,  # keep tracebacks in a dialog if main() raises
-    icon=str(REPO / "packaging" / "MindMapApp.ico"),
-    version=str(REPO / "packaging" / "version.txt"),
 )
+if IS_WIN:
+    exe_args["icon"] = str(REPO / "packaging" / "MindMapApp.ico")
+    exe_args["version"] = str(REPO / "packaging" / "version.txt")
+elif IS_MAC:
+    exe_args["icon"] = str(REPO / "packaging" / "MindMapApp.png")  # -> .icns
+else:
+    exe_args["icon"] = str(REPO / "packaging" / "MindMapApp.ico")  # ignored on Linux
+
+exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], **exe_args)
+
+if IS_MAC:
+    # Proper .app so LaunchServices/GPU bring-up behave; the raw unix exe
+    # inside it also runs from a terminal (CLI modes, CI screenshots).
+    app = BUNDLE(
+        exe,
+        name="MindMapApp.app",
+        icon=str(REPO / "packaging" / "MindMapApp.png"),
+        bundle_identifier="nz.onestopai.mindmapapp",
+        info_plist={
+            "CFBundleShortVersionString": "0.1.0",
+            "CFBundleVersion": "0.1.0",
+            "NSHighResolutionCapable": True,
+            # Apple Silicon still serves legacy GL through the Metal layer;
+            # no GL "deprecated" warning popup wanted:
+            "NSSupportsAutomaticGraphicsSwitching": True,
+        },
+    )

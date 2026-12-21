@@ -46,7 +46,11 @@ def images_dir() -> Path:
     if env:
         return Path(env)
     if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent / "assets" / "images"
+        exe = Path(sys.executable).resolve()
+        if exe.parent.parent.name == "Contents":      # macOS .app bundle:
+            # assets ship beside MindMapApp.app, not in Contents/MacOS
+            return exe.parents[3] / "assets" / "images"
+        return exe.parent / "assets" / "images"
     return Path(__file__).resolve().parents[2] / "assets" / "images"
 
 
