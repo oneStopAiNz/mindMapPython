@@ -11,6 +11,15 @@ packaging/MindMapApp.png
 # "assets/" silently ignored nine source modules until 2026-12-22 CI run)
 /assets/splats/
 /assets/tmp/
+# local-only demo models + image library (decision 2026-12-22: never commit;
+# CI zips ship only the five tracked corpus GLBs listed as exceptions below)
+/assets/*.glb
+/assets/images/
+!assets/cemetery_00001.glb
+!assets/entrance-hall_00001.glb
+!assets/lonely-road_00001.glb
+!assets/mrWhite.glb
+!assets/parlour_00001.glb
 monkeyPaw/
 .pytest_cache/
 .coverage
@@ -19,6 +28,7 @@ monkeyPaw/
 *.exe
 # scene drafts & scratch; the compat corpus under tests/compat/corpus IS tracked
 tmp/
+graphify-out/.rebuild.lock
 # agent reasoning maps (session-mindmap skill output) — local visual record, not repo state
 sessions/
 # transient SAVE outputs from manual testing (default filename scene.json);

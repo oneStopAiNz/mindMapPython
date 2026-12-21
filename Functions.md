@@ -157,8 +157,11 @@ in the runner's live WindowServer session. The Windows leg skips the screenshot
 step (runners have no OpenGL-3.3 GPU) — check visually on a real desktop. `zip +
 shot.png + export.html` upload as artifacts; a tag additionally publishes a
 GitHub Release with the three zips and screenshots. Tick **ship_assets** in the
-dispatch form to bundle the demo GLBs into the zips (off by default). Full
-setup/pending/troubleshooting handbook: **`docs/CI.md`**.
+dispatch form to bundle the demo GLBs into the zips (off by default; a CI zip
+carries the five **committed** corpus GLBs — the extra local demo models and
+`assets/images/` are deliberately never pushed, so they ship only from
+builds made on this machine). Full setup/pending/troubleshooting handbook:
+**`docs/CI.md`**.
 
 **On-demand remote desktop — `scripts/verify_runpod.ps1` (2026-12-22)** — when
 you want to *click* the Linux build rather than trust a screenshot: flashes a
