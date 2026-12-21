@@ -58,7 +58,7 @@ def map_windows(windows, client, model, log=None, progress=None):
         try:
             doc = salvage_json(client.chat_json(
                 model, MAP_SYS, MAP_USER + render_window(win),
-                max_tokens=900, temperature=0.3))
+                max_tokens=1400, temperature=0.3))
             topics = _MAP_TOPICS(doc)
             if isinstance(doc, dict) and not topics:
                 # some models answer the map prompt with the final-plan schema
@@ -87,21 +87,31 @@ def map_windows(windows, client, model, log=None, progress=None):
 def _plan_from_candidates(candidates) -> dict:
     """Guaranteed fallback: turn the raw map topics/relations/props into a
     valid plan without the reduce model. Groups topics into sections so the
-    map is never empty when at least one window yielded anything."""
+    map is never empty when at least one window yielded anything.
+
+    2026-12-22: topics are collected ROUND-ROBIN across the window candidates
+    (one from each window, then another…), so when validate_plan clamps to
+    MAX_SECTIONS the surviving head still samples the WHOLE lecture — a
+    flat fallback must never starve the tail just because it came first."""
     topics, rels, props = [], [], []
     for c in candidates:
-        topics.extend(c.get("topics") or [])
         rels.extend(c.get("relations") or [])
         props.extend(c.get("props") or [])
+    docs = [c.get("topics") or [] for c in candidates]
+    longest = max((len(d) for d in docs), default=0)
     seen, uniq = set(), []
-    for t in topics:
-        title = _real_title(t.get("title"), 48)          # drop echoed schema text
-        if not title:
-            continue
-        key = title.casefold()
-        if key not in seen:
-            seen.add(key)
-            uniq.append({**t, "title": title})
+    for pick in range(longest):
+        for d in docs:
+            if pick >= len(d):
+                continue
+            t = d[pick]
+            title = _real_title(t.get("title"), 48)          # drop echoed schema text
+            if not title:
+                continue
+            key = title.casefold()
+            if key not in seen:
+                seen.add(key)
+                uniq.append({**t, "title": title})
     if not uniq:
         return {}
     # first topic names each section; the rest become its subsections so no
@@ -146,7 +156,7 @@ def build_outline(digest, items, client, model, log=None) -> list:
     try:
         raw = salvage_json(client.chat_json(
             model, OUTLINE_SYS, OUTLINE_USER + digest,
-            max_tokens=900, temperature=0.2))
+            max_tokens=2000, temperature=0.2))
         outline = validate_outline(raw, len(items))
         if outline:
             say("modules: " + " | ".join(m["title"] for m in outline))
@@ -228,7 +238,7 @@ def refine_relations(plan, client, model, log=None):
     try:
         raw = salvage_json(client.chat_json(
             model, LINK_SYS, LINK_USER + hint + "\n".join(lines),
-            max_tokens=700, temperature=0.2))
+            max_tokens=1200, temperature=0.2))
         new = validate_links(raw, ids)
     except Cancelled:
         raise
@@ -268,7 +278,7 @@ def fill_notes(plan, client, model, log=None):
     try:
         raw = salvage_json(client.chat_json(
             model, NOTES_SYS, NOTES_USER + body,
-            max_tokens=900, temperature=0.2))
+            max_tokens=1600, temperature=0.2))
         notes = validate_notes(raw, set(missing))
     except Cancelled:
         raise
@@ -321,7 +331,7 @@ def build_plan(candidates, client, model, log=None, attempts: int = 2) -> dict:
             raw = salvage_json(client.chat_json(
                 model, REDUCE_SYS,
                 REDUCE_USER + skeleton + "\nNumbered topics:\n" + digest + extra,
-                max_tokens=3200, temperature=0.1))
+                max_tokens=5000, temperature=0.1))
             cand_plan = validate_plan(raw, warn=say)
             # a 1-2 section reduce over dozens of topics means the model flaked
             if _plan_is_weak(cand_plan, len(items)) and n + 1 < attempts:

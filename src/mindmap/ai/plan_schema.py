@@ -1,11 +1,12 @@
-"""Mind-map PLAN schema: JSON salvage + validation + prompt templates.
+"""Mind-map PLAN schema: validation + digest + pass-output validators.
 
 Split out of ``distill.py`` (which is the map/reduce ORCHESTRATION) to keep each
 module under the 500-line cap and separate the two responsibilities:
 
-  * this module — pure data shaping: salvaging broken model JSON, validating &
-    clamping a plan, filtering echoed schema placeholders, and the prompt text
-  * distill.py — the two chat passes (map_windows / build_plan / distill)
+  * this module — pure data shaping: validating & clamping a plan, filtering
+    echoed schema placeholders, the topic digest, and (since 2026-12-22, via
+    re-export from ``mindmap.ai.salvage``) the JSON salvage entry point
+  * distill.py — the chat passes (map_windows / build_plan / distill)
 
 Everything here is Qt-free and network-free (unit-testable in isolation).
 """
@@ -38,58 +39,11 @@ RELATION_KEYS = ("causes", "because", "leads_to", "contrasts_with",
 MAX_SECTIONS, MAX_SUBS, MAX_POINTS = 8, 6, 5
 MAX_RELATIONS, MAX_POINTS_TOTAL = 30, 120
 
-_TRAILING_COMMA = re.compile(r",\s*([}\]])")
-
-
-class DistillError(RuntimeError):
-    pass
-
-
-# ------------------------------------------------------------------ json salvage
-def salvage_json(text: str):
-    """Best-effort extraction of the first usable JSON value from a chat
-    completion. Raises DistillError when nothing parses."""
-    raw = str(text or "").strip()
-    if not raw:
-        raise DistillError("empty model output")
-    if raw.startswith("```"):
-        raw = re.sub(r"^```[a-zA-Z]*\s*", "", raw)
-        raw = re.sub(r"\s*```\s*$", "", raw)
-    for candidate in _candidates(raw):
-        for attempt in (candidate, _TRAILING_COMMA.sub(r"\1", candidate)):
-            try:
-                return json.loads(attempt)
-            except ValueError:
-                continue
-    raise DistillError(f"no JSON found in model output: {raw[:120]!r}")
-
-
-def _candidates(raw: str):
-    yield raw
-    for opener, closer in (("{", "}"), ("[", "]")):
-        start = raw.find(opener)
-        while start != -1:
-            depth, in_str, esc = 0, False, False
-            for i in range(start, len(raw)):
-                ch = raw[i]
-                if in_str:
-                    if esc:
-                        esc = False
-                    elif ch == "\\":
-                        esc = True
-                    elif ch == '"':
-                        in_str = False
-                    continue
-                if ch == '"':
-                    in_str = True
-                elif ch == opener:
-                    depth += 1
-                elif ch == closer:
-                    depth -= 1
-                    if depth == 0:
-                        yield raw[start:i + 1]
-                        break
-            start = raw.find(opener, start + 1)
+# ------------------------------------------------- json salvage (re-exports)
+# The salvage machinery lives in ai/salvage.py (module-size split, 2026-12-22);
+# re-exported here so distill, tests and plugins keep importing it from
+# plan_schema unchanged.
+from mindmap.ai.salvage import DistillError, salvage_json    # noqa: E402,F401
 
 
 def normalize_relation_kind(value) -> str:

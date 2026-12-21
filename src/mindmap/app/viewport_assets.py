@@ -1,6 +1,7 @@
 """GLB asset subsystem of the viewport (Phase 12 / decisions D20-D23).
 
-Manifest handling, incremental payload pumping, derived ground seating,
+Manifest handling, threaded payload pumping (decode runs on a QThreadPool,
+ingest + GPU upload are frame-budgeted), derived ground seating,
 legacy-lift healing, VRAM-budgeted GPU caching and the culled asset draw pass.
 Composed into Viewport (mindmap.app.viewport) — attributes are documented
 there; keeping the subsystem here respects the 500-line module limit.
@@ -15,10 +16,10 @@ import moderngl
 import numpy as np
 
 from mindmap.assets.culler import aabb_visible, bounds_from_parts, frustum_planes
-from mindmap.assets.glb import AssetError, load_payload
 from mindmap.assets.manifest import normalize as normalize_assets
 from mindmap.app.history import record_edit
 from mindmap.entities import AssetEntity
+from mindmap.io import entity_meta
 from mindmap.render.matrix import mb, trs
 
 ASSET_IMPORT_SCALE = 100.0      # entry transform for user imports (GLB & splat);
@@ -26,7 +27,8 @@ ASSET_IMPORT_SCALE = 100.0      # entry transform for user imports (GLB & splat)
 
 
 class AssetMixin:
-    """Viewport asset pipeline; needs self.asset_* attrs + self.p_tex/_asset_gpu."""
+    """Viewport asset pipeline; needs self.asset_* attrs + self.p_tex/_asset_gpu,
+    plus the decode pump from AssetJobMixin (app/viewport_asset_job.py)."""
 
     # ------------------------------------------------------------------ GLB assets
     def _new_asset_node(self, entry) -> AssetEntity:
@@ -106,6 +108,10 @@ class AssetMixin:
                     status, frac = "loading", bundle.progress()   # chunks ready / total
                 elif dec is not None:
                     status, frac = "loading", dec.file_fraction
+                elif self._asset_jobs.get(file) is not None:
+                    # GLB decode in flight on the pool thread: no byte
+                    # granularity, so a steady half tells "working" honestly
+                    status, frac = "loading", 0.5
                 else:
                     status, frac = "queued", 0.0
             elif "error" in g["states"]:
@@ -120,8 +126,9 @@ class AssetMixin:
 
     def _asset_pending_sync(self):
         """Progress reporting (loading.py wheel, status line) counts both
-        loader queues plus in-flight splat decoders."""
+        loader queues, in-flight GLB decode jobs and splat decoders."""
         self.asset_stats["pending"] = (len(self._asset_queue)
+                                       + len(self._asset_jobs)
                                        + len(self._splat_queue)
                                        + len(self._splat_decoders))
 
@@ -172,7 +179,7 @@ class AssetMixin:
                 self._asset_mark_ready(node, files_cache[entry["file"]])
             elif node["kind"] == "splat":
                 self._splat_enqueue(entry["file"])
-            elif entry["file"] not in queued:
+            elif entry["file"] not in queued and entry["file"] not in self._asset_jobs:
                 self._asset_queue.append(entry["file"])
                 queued.add(entry["file"])
         self._asset_pending_sync()
@@ -196,43 +203,6 @@ class AssetMixin:
             if cand.exists():
                 return str(cand)
         return path
-
-    def _asset_pump(self, budget=2):
-        """Drain up to `budget` file loads per frame (keeps UI interactive)."""
-        n = 0
-        while self._asset_queue and n < budget:
-            path = self._asset_queue.pop(0)
-            n += 1
-            if path in self._asset_files:                    # already parsed
-                sha = self._asset_files[path]
-                for node in self.asset_nodes:
-                    if node["file"] == path and node["state"] == "pending":
-                        self._asset_mark_ready(node, sha)
-                continue
-            try:
-                payload = load_payload(self._asset_source(path))
-            except AssetError as e:
-                self.asset_stats["quarantined"].append(str(e))
-                for node in self.asset_nodes:
-                    if node["file"] == path and node["state"] == "pending":
-                        node["state"] = "error"
-                continue
-            sha = payload["sha"]
-            self._asset_files[path] = sha
-            if sha not in self._asset_payloads:
-                payload["seat_min_y"] = min(float(p["bbox_min"][1]) for p in payload["parts"])
-                for part in payload["parts"]:
-                    gpu_bytes = (part["position"].nbytes + part["normal"].nbytes +
-                                 part["uv"].nbytes + part["indices"].nbytes +
-                                 (part["texture"]["w"] * part["texture"]["h"] * 4
-                                  if part["texture"] else 0))
-                    part["gpu_bytes"] = gpu_bytes
-                self._asset_payloads[sha] = payload
-                self.asset_stats["loaded"] += 1
-            for node in self.asset_nodes:
-                if node["file"] == path and node["state"] == "pending":
-                    self._asset_mark_ready(node, sha)
-        self._asset_pending_sync()
 
     def _asset_mark_ready(self, node, sha):
         """D22: seating is DERIVED (never stored/stamped) from the payload's
@@ -332,7 +302,11 @@ class AssetMixin:
                         "color": [float(v) for v in x.get("color", (1.0, 1.0, 1.0))],
                         "overrides": dict(x.get("overrides") or {}),
                         # 'o' sub-scene link (additive, web ignores assets)
-                        "subscene": str(x.get("subscene") or "")})
+                        "subscene": str(x.get("subscene") or ""),
+                        # knowledge fields (io/entity_meta; additive, web ignores)
+                        "notes": entity_meta.read_notes(x),
+                        "tags": entity_meta.read_tags(x),
+                        "documents": entity_meta.read_documents(x)})
         return out
 
     # ------------------------------------------------- Phase 13 text / light / tint
@@ -394,6 +368,7 @@ class AssetMixin:
             rec["tex"].release()
 
     def _paint_assets(self, mvp, eye):
+        import time as _t
         self._asset_pump()
         nodes = [x for x in self.asset_nodes if x["state"] == "ready"
                  and x["visible"] and x.get("kind", "glb") != "splat"]
@@ -414,6 +389,12 @@ class AssetMixin:
             prog["uPlPos"].value = self._pl_pos
             prog["uPlCol"].value = self._pl_col
         drawn = culled = 0
+        # GPU churn: first-draw uploads (VB/IB/textures+mipmaps) also stay
+        # inside the frame budget — a scene of fresh 12 MB GLBs would else pay
+        # every upload in the one frame they first appear. Grab frames upload
+        # everything at once (a capture must not show half a model).
+        deadline = self._asset_upload_deadline()
+        skipped_any = False
         for node, v in zip(nodes, vis):
             if not v:
                 culled += 1
@@ -425,8 +406,11 @@ class AssetMixin:
             self.p_tex["u_model"].write(mb(M))
             tint = self._asset_effective_tint(node)     # Box colour x brightness
             for pi, part in enumerate(payload["parts"]):
-                rec = self._asset_gpu.touch(f"{node['sha']}:{pi}", part, self._frame_no)
+                rec = self._asset_gpu.touch(f"{node['sha']}:{pi}", part,
+                                           self._frame_no,
+                                           allow=lambda: _t.perf_counter() < deadline)
                 if rec is None:
+                    skipped_any = True
                     continue
                 pc = part["color"]
                 self.p_tex["u_color"].value = tuple(
@@ -440,3 +424,5 @@ class AssetMixin:
                 drawn += 1
         self.asset_stats["drawn_parts"] = drawn
         self.asset_stats["culled_nodes"] = culled
+        if skipped_any:
+            self.update()        # keep painting so the budgeted uploads finish

@@ -284,6 +284,14 @@ class Client:
             "messages": [{"role": "system", "content": system},
                          {"role": "user", "content": user}],
         }
+        # MINDMAP_NUM_CTX pins the context budget PER REQUEST (Ollama's server
+        # default used to be a silent 4096, truncating distill prompts). Sent
+        # ONLY when set, so a server already configured with OLLAMA_CONTEXT_*
+        # is never overridden downward — and never raised beyond the model's
+        # own window.
+        ctx = os.environ.get("MINDMAP_NUM_CTX", "").strip()
+        if ctx.isdigit() and int(ctx) > 0:
+            payload["options"]["num_ctx"] = int(ctx)
         # Hybrid-thinking models (qwen3/qwen3.5, deepseek-r1) would spend the
         # num_predict budget on reasoning tokens and truncate the JSON, so
         # opt out explicitly. Servers that predate the field ignore it; if

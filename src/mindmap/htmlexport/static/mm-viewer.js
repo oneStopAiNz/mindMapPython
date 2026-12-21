@@ -198,6 +198,16 @@
       this.updateStrip();
     }
 
+    metaSuffix(r) {
+      /* io/entity_meta badge for a node's knowledge fields (exported additive). */
+      const bits = [];
+      const notes = r.notes || [], tags = r.tags || [], docs = r.documents || [];
+      if (notes.length) bits.push(notes.length + ' note' + (notes.length === 1 ? '' : 's'));
+      if (tags.length) bits.push(tags.slice(0, 3).map(t => '#' + t).join(' ') + (tags.length > 3 ? ' …' : ''));
+      if (docs.length) bits.push(docs.length + ' doc' + (docs.length === 1 ? '' : 's'));
+      return bits.length ? '  |  ' + bits.join(' · ') : '';
+    }
+
     selectionLabel(sel) {
       if (!sel) return 'deselected';
       const r = sel.ref;
@@ -206,11 +216,11 @@
       const hint = imgs.length ? '  [i ' + imgs.length + ']' : '';
       if (sel.kind === 'topic') {
         return 'selected ' + ((r.message || '').split('\n')[0] || r.uid) +
-          (r.subKey ? '  [o -> ' + r.subKey + ']' : '') + hint;
+          (r.subKey ? '  [o -> ' + r.subKey + ']' : '') + hint + this.metaSuffix(r);
       }
       if (sel.kind === 'asset') return 'selected ' +
         (r.kind === 'splat' ? 'splat ' : 'asset ') + r.name +
-        (r.subKey ? '  [o -> ' + r.subKey + ']' : '') + hint;
+        (r.subKey ? '  [o -> ' + r.subKey + ']' : '') + hint + this.metaSuffix(r);
       if (sel.kind === 'link') return 'selected link arrow ' + r.a + ' -> ' + r.b;
       return 'selected filler cube';
     }

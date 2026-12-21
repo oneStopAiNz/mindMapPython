@@ -282,8 +282,24 @@ def test_hover_hint_reports_seekable_once(qapp, monkeypatch):
     monkeypatch.setattr(vp, "_topic", lambda uid: node)
     first = vp.hover_hint(10, 10)
     assert first is not None and "1:30" in first
-    assert vp.hover_hint(10, 10) is None              # same uid -> de-duped
-    # non-stamped topic yields nothing and clears the marker
+    assert vp.hover_hint(10, 10) is None              # same text -> de-duped
+    # non-stamped, meta-less topic yields nothing and clears the marker
     monkeypatch.setattr(vp, "_topic", lambda uid: {"uid": "s1"})
     assert vp.hover_hint(10, 10) is None
-    assert vp._hover_seek_uid is None
+    assert vp._hover_seek_hint == ""
+
+
+def test_hover_hint_badges_knowledge_fields(qapp, monkeypatch):
+    """io/entity_meta: a node with notes/tags/documents gets a status badge,
+    combined with the seekable hint when it is also a video topic."""
+    from mindmap.app.viewport import Viewport
+    vp = Viewport(); vp.resize(400, 300)
+    node = {"uid": "m1", "message": "Latent", "time": 125.0,
+            "notes": ["predicts in latent space", "avoids pixel reconstruction"],
+            "tags": ["jepa", "world-models"],
+            "documents": [{"name": "lecture.mp4", "file": "lecture.mp4"}]}
+    monkeypatch.setattr(vp, "pick", lambda x, y: ("topic", "m1"))
+    monkeypatch.setattr(vp, "_topic", lambda uid: node)
+    hint = vp.hover_hint(10, 10)
+    assert "2:05" in hint                          # seek part preserved
+    assert "2 notes" in hint and "#jepa" in hint and "1 doc" in hint

@@ -26,6 +26,10 @@ from mindmap.render.procedural import link_control
 from mindmap.render.textgeom import build_text_mesh
 from mindmap.spec_constants import CAMERA, TOPIC, WORLD
 
+# Max milliseconds _paint_text_labels will spend building NEW label meshes in
+# one frame before streaming the rest into later frames (see that method).
+TEXT_BUILD_BUDGET_MS = 60.0
+
 
 class PaintMixin:
     """Viewport draw passes; needs self.ctx, self.p_* programs and self._geo."""
@@ -160,8 +164,10 @@ class PaintMixin:
 
     def grab_next(self, path, on_done):
         """Save the next painted frame (GL-side; grabFramebuffer() is unreliable
-        for QOpenGLWidget from timers)."""
+        for QOpenGLWidget from timers). Text labels bypass the streaming budget
+        for this paint so a capture can never show labels mid-pop-in."""
         self._grab = (path, on_done)
+        self._text_build_all = True
         self.update()
 
     def paintGL(self):
@@ -374,6 +380,13 @@ class PaintMixin:
 
     def _paint_text_labels(self, ctx, mvp, cam_np):
         # ---- 3D text labels (Phase 4; shared by topics + assets in Phase 13) --
+        # A cold cache would build every label INSIDE this paint: ~180 ms per
+        # label, so opening a 110-topic scene froze the whole UI for tens of
+        # seconds inside one paintGL (the loading wheel stalled mid-frame,
+        # app/loading.py). Build only within a per-frame time budget and let
+        # later frames stream the rest in; labels replace a stale message (a
+        # user edit) are never deferred — one build is already responsive.
+        import time as _t
         live = self._live_text_keys()
         for k in [k for k in self._text_cache if k not in live]:
             _m0, vb, nb = self._text_cache.pop(k)
@@ -386,15 +399,23 @@ class PaintMixin:
         self.p_text["uEm"].value = 0.55          # same emissive level as topic boxes
         self.p_text["uSpec"].value = 1.0         # bevel highlight strength
         self.p_text["uShin"].value = 42.0        # tight-ish glint along the fillet
+        built_ms = 0.0
+        streaming = False
+        full = getattr(self, "_text_build_all", False)
         for e in self._text_entities():
             msg = e.message()
             key = e.text_key()
             entry = self._text_cache.get(key)
             if entry is None or entry[0] != msg:
+                if entry is None and not full and built_ms > TEXT_BUILD_BUDGET_MS:
+                    streaming = True             # no label this frame; next paints it
+                    continue
                 if entry is not None:
                     _m0, vb, nb = entry
                     vb.release(); nb.release()
+                _b0 = _t.perf_counter()
                 mesh = build_text_mesh(self.face, msg)
+                built_ms += (_t.perf_counter() - _b0) * 1000.0
                 if mesh is None:
                     continue
                 vb = ctx.buffer(mesh["position"].tobytes())
@@ -414,6 +435,11 @@ class PaintMixin:
                                                       (nb, "3f", "in_normal")])
             tvao.render(moderngl.TRIANGLES)
             tvao.release()
+        if streaming:
+            # labels left for the budget: ask for another frame to stream them in
+            self.update()
+        elif full:
+            self._text_build_all = False
 
     def _paint_gizmo(self, ctx, eye, mvp):
         # ---- transform gizmo (Phase 6) --------------------------------------

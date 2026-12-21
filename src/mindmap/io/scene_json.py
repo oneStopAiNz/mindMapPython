@@ -28,12 +28,19 @@ Verified against the real corpus (tests/compat/corpus):
     "video" (path string) carry the video-distill seek point (§6.14) — a
     double-click on a stamped topic opens the source video there. The web
     ignores both; the frozen topic key order holds when "time" is absent.
+  * Additive-only extension: entity "notes" ([str]) / "tags" ([str]) /
+    "documents" ([{name, file|url}]) — knowledge fields every entity kind
+    (topic + asset/splat) shares through SceneEntity (io/entity_meta shapes the
+    values, only writes them when non-empty). The web never reads them; the
+    frozen topic key order holds when all three are absent.
 """
 
 from __future__ import annotations
 
 import json
 import math
+
+from mindmap.io import entity_meta
 
 BOX_Y_OFFSET = -20.0
 
@@ -189,6 +196,10 @@ def decode_scene(d: dict) -> dict:
             # additive: source-video timestamp in seconds (video distill, §6.14);
             # the web ignores it entirely — double-click here seeks the player.
             "time": _num_or_none(t.get("time")),
+            # additive: knowledge fields (io/entity_meta) — the web ignores them.
+            "notes": entity_meta.read_notes(t),
+            "tags": entity_meta.read_tags(t),
+            "documents": entity_meta.read_documents(t),
         })
         for l in t.get("links", []) or []:
             hp = l.get("helperPosition")
@@ -269,6 +280,17 @@ def encode_scene(state: dict) -> dict:
         if t.get("time") is not None:
             # additive-only (video distill seek point, §6.14)
             entry["time"] = float(t["time"])
+        # additive-only knowledge fields (io/entity_meta); the frozen web key
+        # order above holds while all three are absent / empty.
+        notes = entity_meta.read_notes(t)
+        if notes:
+            entry["notes"] = notes
+        tags = entity_meta.read_tags(t)
+        if tags:
+            entry["tags"] = tags
+        docs = entity_meta.read_documents(t)
+        if docs:
+            entry["documents"] = docs
         topic_payload.append(entry)
     out = {
         "fillers": [{"gridPoint": c["gridPoint"], "colors": list(c["colors"]),

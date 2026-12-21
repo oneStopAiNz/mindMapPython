@@ -89,9 +89,13 @@ def _rgb(hue, sat, val):
     return list(colorsys.hsv_to_rgb(hue % 1.0, sat, val))
 
 
-def _topic(subject, tag, role, pos, color, message):
+def _topic(subject, tag, role, pos, color, message, notes=(), tags=(),
+           documents=()):
     """One runtime topic dict at `pos`: text-backed box, face-centred label,
-    contrast override — the skill's craft, applied to any role."""
+    contrast override — the skill's craft, applied to any role. The knowledge
+    fields (io/entity_meta) are written only when non-empty so untouched
+    entities keep their exact shape."""
+    from mindmap.io import entity_meta
     p = [float(v) for v in pos]
     floor = SCALES[role]
     t = {
@@ -109,6 +113,9 @@ def _topic(subject, tag, role, pos, color, message):
         "text_size": topicbox.text_size(message),
         "text_offset": [0.0, 0.0, 0.0], "text_rotation": [0.0, 0.0, 0.0],
     }
+    entity_meta.write_notes(t, notes)
+    entity_meta.write_tags(t, tags)
+    entity_meta.write_documents(t, documents)
     return t
 
 
@@ -193,12 +200,14 @@ def _spread_no_overlap(topics, assets, root_uid: str) -> None:
 
 def build_state(plan, *, seed: int = 0, subtitle: str = "", assets_dir: str = "assets",
                 scene_dir: str | None = None, fillers: list | None = None,
-                video: str = ""):
+                video: str = "", docs: list | None = None):
     """Return (runtime_state, counts). state matches the decode_scene shape;
     fillers defaults to the standard boot skyline; assets_dir/scene_dir only
     influence the stored asset file paths (posix, scene-relative). ``subtitle``
     is a second root-label line (e.g. the source video name). ``video`` is the
-    source path stored scene-level for double-click seeking. Per-node ``t``
+    source path stored scene-level for double-click seeking; ``docs`` are extra
+    document references (e.g. the transcript/subtitle files) attached to the
+    root topic's ``documents`` (io/entity_meta). Per-node ``t``
     seconds (from ai.timecode.attach_timestamps) become each topic's ``time``."""
     import numpy as np
     from mindmap.app.bootscene import boot_fillers
@@ -211,9 +220,10 @@ def build_state(plan, *, seed: int = 0, subtitle: str = "", assets_dir: str = "a
     by_tag, title_tag = {}, {}
 
     def add(depth, role, tag, color, title, note="", pos=None, time=None,
-            name=""):
+            name="", notes=(), tags=(), documents=()):
         t = _topic(subject, tag, role, pos or [0.0, 0.0, 0.0], color,
-                   topicbox.message(title, note))
+                   topicbox.message(title, note), notes=notes, tags=tags,
+                   documents=documents)
         if time is not None:
             t["time"] = float(time)           # additive: double-click seeks here
         records.append((depth, role, t))
@@ -240,15 +250,34 @@ def build_state(plan, *, seed: int = 0, subtitle: str = "", assets_dir: str = "a
     if len(sections) <= 1:
         sec_angles = [-math.pi / 2.0] * len(sections)
 
+    root_docs = list(docs or [])
+    if video and not any((d.get("file") or d.get("url")) == video
+                         for d in root_docs if isinstance(d, dict)):
+        root_docs.append({"name": str(video).replace("\\", "/").rsplit("/", 1)[-1],
+                          "file": str(video).replace(os.sep, "/")})
+    root_notes = [subtitle] if subtitle and subtitle != subject else []
     root = add(0, "root", "ROOT", ROOT_COLOR, subject, subtitle,
-               [0.0, _y(0), 0.0])
+               [0.0, _y(0), 0.0], notes=root_notes, documents=root_docs)
+
+    # tags: the relation kinds that touch each node — a section that "causes"
+    # and "contrasts with" others wears both, so interlinking is visible offline
+    kind_tags = {}
+    for rel in plan.get("relations") or []:
+        k = rel.get("kind") if rel.get("kind") in RELATION_KEYS else "relates_to"
+        for end in (rel.get("from"), rel.get("to")):
+            top = str(end).split(".")[0]
+            kind_tags.setdefault(top, set()).add(k)
+
     for i, sec in enumerate(sections):
         ang, span = sec_angles[i], sec_spans[i]
         hue = _hue(i, len(sections))
+        sec_id = str(sec["id"]).split(".")[0]
+        sec_notes = [sec["summary"]] if sec.get("summary") else []
         sec_t = add(1, "section", sec["id"], _rgb(hue, 0.60, 0.95),
                     sec["title"], sec.get("summary", ""),
                     [r1 * math.cos(ang), _y(1), r1 * math.sin(ang)],
-                    time=sec.get("t"), name=sec["title"])
+                    time=sec.get("t"), name=sec["title"],
+                    notes=sec_notes, tags=sorted(kind_tags.get(sec_id, ())))
         links.append({"a": root["uid"], "b": sec_t["uid"], "helper": None})
         subs = sec.get("subsections") or []
         sub_ws = [sub_weight(su) for su in subs]
@@ -261,7 +290,9 @@ def build_state(plan, *, seed: int = 0, subtitle: str = "", assets_dir: str = "a
             sub_t = add(2, "sub", sub["id"], _rgb(hue, 0.66, 0.74),
                         sub["title"], sub.get("note") or "",
                         [r2 * math.cos(ang_s), _y(2), r2 * math.sin(ang_s)],
-                        time=sub.get("t"), name=sub["title"])
+                        time=sub.get("t"), name=sub["title"],
+                        notes=[sub["note"]] if sub.get("note") else [],
+                        tags=sorted(kind_tags.get(sec_id, ())))
             links.append({"a": sec_t["uid"], "b": sub_t["uid"], "helper": None})
             pts = sub.get("points") or []
             p_arc = share * (sub_ws[j] - 1) / max(sub_ws[j], 1)
@@ -271,7 +302,10 @@ def build_state(plan, *, seed: int = 0, subtitle: str = "", assets_dir: str = "a
                 pt_t = add(3, "point", pt["id"], _rgb(hue, 0.70, 0.58),
                            pt["title"], note,
                            [r3 * math.cos(ang_p), _y(3), r3 * math.sin(ang_p)],
-                           time=pt.get("t"), name=pt["title"])
+                           time=pt.get("t"), name=pt["title"],
+                           notes=[note] if note else [],
+                           tags=sorted(kind_tags.get(str(pt["id"]),
+                                                     kind_tags.get(sec_id, ()))))
                 links.append({"a": sub_t["uid"], "b": pt_t["uid"],
                               "helper": None})
         prop = sec.get("prop") or {}
@@ -292,6 +326,9 @@ def build_state(plan, *, seed: int = 0, subtitle: str = "", assets_dir: str = "a
                 "visible": True, "cullable": True,
                 "message": prop["name"], "has_light": False, "light_off": False,
                 "brightness": 1.0, "text_size": 0.8, "color": _rgb(hue, 0.30, 0.85),
+                # the text-to-3D prompt travels as a note (io/entity_meta):
+                # regenerate the real model later straight from the asset
+                "notes": [prop["prompt"]] if prop.get("prompt") else [],
             })
 
     # typed cross-links: relation connectors ride the chord, raised like arrows

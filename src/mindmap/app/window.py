@@ -38,6 +38,7 @@ from mindmap.app.menubar import install_menus, show_controls_dialog
 from mindmap.app.outliner import OutlinerDock
 from mindmap.app.scenenav import NAV_QSS, SceneNavMixin
 from mindmap.app.slides import PanelSlider
+from mindmap.app.entity_panel import EntityPanelMixin
 from mindmap.app.subscene import SubSceneMixin
 from mindmap.app.text_popup import TextPopupMixin
 from mindmap.app.videoimport import VideoImportMixin, is_video_path
@@ -63,7 +64,7 @@ QStatusBar { background: #1e1e1e; color: #9ab; }
 
 
 class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
-                 TextPopupMixin,
+                 TextPopupMixin, EntityPanelMixin,
                  ColorPopupMixin, SubSceneMixin, ImageUIMixin, ExportHtmlMixin,
                  VideoImportMixin, RelayoutUIMixin, FullscreenMixin,
                  TransformActionsMixin):
@@ -259,6 +260,7 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
             "light_or_link": self.act_light_or_link,
             "open_color_popup": self.act_color,
             "open_text_popup": self.act_text,
+            "open_meta_panel": self.act_meta,
             "apply_animated_shader": self.act_glitch,
             "open_or_create_subscene": self.act_subscene,
             "attach_images": self.act_attach_images,

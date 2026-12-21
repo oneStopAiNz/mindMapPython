@@ -16,6 +16,8 @@ import os
 import uuid
 from pathlib import Path
 
+from mindmap.io import entity_meta
+
 # fixed namespace for deterministic legacy uid derivation
 _UID_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "mindmap-asset-uid/v1")
 
@@ -88,6 +90,10 @@ def _annotation(e: dict) -> dict:
         "overrides": dict(e.get("overrides") or {}),
         # 'o' sub-scene link (app only; the web never reads the assets list)
         "subscene": str(e.get("subscene") or ""),
+        # knowledge fields (io/entity_meta): topics and assets share them
+        "notes": entity_meta.read_notes(e),
+        "tags": entity_meta.read_tags(e),
+        "documents": entity_meta.read_documents(e),
     }
 
 

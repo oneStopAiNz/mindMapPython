@@ -60,6 +60,8 @@ def _action_labels() -> dict:
         "light_or_link": "1 topic: toggle light / 2 topics: link",
         "open_color_popup": "color popup",
         "open_text_popup": "text popup",
+        "open_meta_panel": "edit notes · tags · documents on the selected "
+                           "topic/asset/splat",
         "apply_animated_shader": "glitch shader on selected topic",
         "open_or_create_subscene": "sub-scene: open linked scene or create one "
                                    "for the selected topic/asset",
@@ -166,6 +168,7 @@ def install_menus(window) -> dict:
     m.addSeparator()
     add(m, "Edit &Text\t t", window.act_text)
     add(m, "Topic &Color\t c", window.act_color)
+    add(m, "&Notes · Tags · Documents…\t k", window.act_meta)
     m.addSeparator()
     add(m, "&Attach Images…\t i", window.act_attach_images,
         shortcut="Ctrl+Shift+I")

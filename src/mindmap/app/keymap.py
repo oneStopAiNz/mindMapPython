@@ -60,6 +60,9 @@ SPEC_BINDINGS: tuple[Binding, ...] = (
             note="1 node: toggle light; 2 nodes: create link"),
     Binding("c", "open_color_popup", when=("gizmo_enabled",)),
     Binding("t", "open_text_popup", when=("gizmo_enabled",)),
+    Binding("k", "open_meta_panel", when=("gizmo_enabled",),
+            note="app addition (2026-12-21): edit the selected topic/asset/splat "
+                 "notes · tags · documents (io/entity_meta; §6.16)"),
     Binding("m", "apply_animated_shader", when=("selection_is_topic",)),
     Binding("o", "open_or_create_subscene",
             note="app addition: sub-scene for the selected topic/asset — "

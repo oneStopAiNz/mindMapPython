@@ -19,8 +19,11 @@ Design notes:
   * One QTimer drives rotation, easing and the fade; exponential approach for
     everything, no QPropertyAnimation. The timer stops when the card hides,
     so an idle app pays nothing.
-  * The flow never blocks longer than one build chunk (~tens of ms), which is
-    what lets the wheel actually animate while the scene is created.
+  * The flow never blocks longer than one build chunk (~tens of ms). Label
+    meshes are NOT part of the chunks: _paint_text_labels builds them under a
+    per-frame time budget (viewport_paint.py), so the cold-cache rebuild after
+    a scene switch streams across frames instead of freezing one paintGL for
+    ~180 ms × labels — which is what lets the wheel actually animate.
 """
 
 from __future__ import annotations

@@ -53,6 +53,10 @@ def _topic_payload(t: dict, tb: TextBaker, subkey) -> dict:
         "lightPos": _f3(ent.light_position()),
         "lightCol": _f3(ent.light_color()),
         "glitch": bool(t.get("glitch", False)),
+        # knowledge fields (io/entity_meta) so the viewer card can show them
+        "notes": list(t.get("notes") or []),
+        "tags": list(t.get("tags") or []),
+        "documents": list(t.get("documents") or []),
         "subKey": subkey,
         "textKey": text_key, "textModel": text_model,
     }
@@ -135,6 +139,9 @@ def _asset_payloads(entries, baker: AssetBaker, scene_dir: Path,
             "hasLight": bool(node["hasLight"]),
             "lightPos": _f3(node["lightPos"]), "lightCol": _f3(node["lightColor"]),
             "glitch": bool(node.get("glitch", False)),
+            "notes": list(node.get("notes") or []),
+            "tags": list(node.get("tags") or []),
+            "documents": list(node.get("documents") or []),
         })
         stats["parts"] += len(baker.exported.get(node["sha"], {}).get("parts", []))
         if (node.get("kind") or "glb") == "splat":

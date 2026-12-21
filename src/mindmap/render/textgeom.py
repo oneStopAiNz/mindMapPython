@@ -100,41 +100,46 @@ def _ensure_winding(ring, want_cw: bool):
     return list(reversed(ring)) if cw != want_cw else list(ring)
 
 
-def _band(rA, rB, zA, zB):
-    """Smooth-shaded surface strip between two consecutive rings.
+def _band_chain(rings, zs):
+    """Smooth-shaded skin of ONE outline ring across all consecutive levels.
 
-    Emits two triangles per ring edge with per-corner normals: the normal at
-    each ring vertex is the normalized sum of the adjacent two quad normals
-    (circumferential smoothing -> continuous highlights along curves), while
-    each band owns its vertices, so rims between bands stay creased.
-    Orientation follows three's sidewall winding (valid for canonical ring
-    windings: outer CW -> outward, holes CCW -> into counter).
+    rings: the same ring (identical point count and winding) offset per bevel
+    level, bottom -> top; zs: that level's z. Same math and per-band triangle
+    layout as calling _band() on every consecutive pair — each ring vertex
+    carries the normalized sum of its two adjacent quad normals (circumferential
+    smoothing), bands stay creased at rims — but every numpy op spans the whole
+    (levels-1) × points block. A label pays ~40 vectorized calls instead of
+    ~500 micro-batches, which is why cold scene paints used to freeze for
+    seconds (build_text_mesh was ~180 ms per label, all inside paintGL).
+
+    Returns (position, normal) as (6·n·(L-1), 3) f4, band-major: each band
+    emits the [a,b,e] triangles then the [b,c,e] triangles, ring-edge order.
     """
-    n = len(rA)
-    if n < 3:
+    n = len(rings[0]) if rings else 0
+    if len(rings) < 2 or n < 3:
         return np.zeros((0, 3)), np.zeros((0, 3))
-    A = np.asarray(rA, dtype="f8")
-    B = np.asarray(rB, dtype="f8")
-    lo = np.column_stack([A, np.full(n, zA, "f8")])
-    hi = np.column_stack([B, np.full(n, zB, "f8")])
-    a = lo                     # vertex i, lower ring
-    b = np.roll(lo, 1, axis=0)  # vertex i-1, lower ring
-    c = np.roll(hi, 1, axis=0)  # vertex i-1, upper ring
+    P = np.empty((len(rings), n, 3), "f8")
+    P[:, :, :2] = np.asarray(rings, "f8")
+    P[:, :, 2] = np.asarray(zs, "f8")[:, None]
+    lo, hi = P[:-1], P[1:]
+    a = lo                      # vertex i, lower ring
+    b = np.roll(lo, 1, axis=1)  # vertex i-1, lower ring
+    c = np.roll(hi, 1, axis=1)  # vertex i-1, upper ring
     e = hi                      # vertex i, upper ring
     fn1 = np.cross(b - a, e - a)
     fn2 = np.cross(c - b, e - b)
     fseg = fn1 + fn2
-    lf = np.linalg.norm(fseg, axis=1)
-    fseg = fseg / np.maximum(lf, 1e-12)[:, None]
-    vn = fseg + np.roll(fseg, -1, axis=0)     # segments (i-1,i) and (i,i+1)
-    lv = np.linalg.norm(vn, axis=1)
-    vn = np.where(lv[:, None] > 1e-12, vn / np.maximum(lv, 1e-12)[:, None], fseg)
-    vi = vn
-    vim = np.roll(vn, 1, axis=0)               # vertex i-1
-    pos = np.concatenate([np.stack([a, b, e], axis=1),
-                          np.stack([b, c, e], axis=1)], axis=0)
-    nor = np.concatenate([np.stack([vi, vim, vi], axis=1),
-                          np.stack([vim, vim, vi], axis=1)], axis=0)
+    lf = np.linalg.norm(fseg, axis=2)
+    fseg = fseg / np.maximum(lf, 1e-12)[..., None]
+    vn = fseg + np.roll(fseg, -1, axis=1)     # segments (i-1,i) and (i,i+1)
+    lv = np.linalg.norm(vn, axis=2)
+    vi = np.where(lv[..., None] > 1e-12,
+                  vn / np.maximum(lv, 1e-12)[..., None], fseg)
+    vim = np.roll(vi, 1, axis=1)              # vertex i-1
+    pos = np.concatenate([np.stack([a, b, e], axis=2),
+                          np.stack([b, c, e], axis=2)], axis=1)
+    nor = np.concatenate([np.stack([vi, vim, vi], axis=2),
+                          np.stack([vim, vim, vi], axis=2)], axis=1)
     return pos.reshape(-1, 3).astype("f4"), nor.reshape(-1, 3).astype("f4")
 
 
@@ -228,14 +233,17 @@ def build_text_mesh(face: TypeFace, message: str) -> dict | None:
     chunks_p: list[np.ndarray] = []
     chunks_n: list[np.ndarray] = []
 
-    # skin: every consecutive level pair, outer ring + each hole ring
-    for lvl in range(len(levels) - 1):
-        za, zb = levels[lvl][0], levels[lvl + 1][0]
-        for ga, gb in zip(ring_sets[lvl], ring_sets[lvl + 1]):
-            for ring_a, ring_b in [(ga.outer, gb.outer)] + list(zip(ga.holes, gb.holes)):
-                p, nr = _band(ring_a, ring_b, za, zb)
-                if len(p):
-                    chunks_p.append(p); chunks_n.append(nr)
+    # skin: per ring chain (outer + each hole), all consecutive level bands
+    # batched in one _band_chain call (see its docstring for the layout)
+    zs = [z for z, _off in levels]
+    for gi, g0 in enumerate(ring_sets[0]):
+        chains = [[rs[gi].outer for rs in ring_sets]]
+        chains += [[rs[gi].holes[hj] for rs in ring_sets]
+                   for hj in range(len(g0.holes))]
+        for ch in chains:
+            p, nr = _band_chain(ch, zs)
+            if len(p):
+                chunks_p.append(p); chunks_n.append(nr)
 
     # flat caps on the nominal outline rings (z=-bt, z=depth+bt), crisp ±z
     def cap(level_idx: int):

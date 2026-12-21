@@ -158,6 +158,7 @@ def run(video, out_scene=None, *, out_dir=None, assets_dir=None, refresh=False,
     # An explicit caption file IS the transcript: no ffmpeg, no ASR backend, and
     # it outranks any stale whisper cache from an earlier run.
     sub = Path(subtitles) if subtitles and subtitles is not False else None
+    sub_used = sub
     if sub is not None:
         if not sub.exists():
             raise PipelineError(f"subtitle file not found: {sub}")
@@ -183,6 +184,7 @@ def run(video, out_scene=None, *, out_dir=None, assets_dir=None, refresh=False,
             cues = subtitle_files.load(auto)
             if cues:
                 segments = cues
+                sub_used = auto
                 asr_name = f"subtitles: {auto.name}"
                 say(f"asr={asr_name} chat={chat_model}")
                 say(f"subtitles found — skipping transcription: {auto.name}")
@@ -238,9 +240,16 @@ def run(video, out_scene=None, *, out_dir=None, assets_dir=None, refresh=False,
     stubs = stubglb.ensure_plan_assets(assets_dir, plan, scene_dir=out_dir,
                                        source=video.name, log=say)
     rel_video = _rel_video(video, out_dir)
+    # source files travel as root-topic documents (§6.16): the transcript cache
+    # + the caption file when it was the transcript, scene-relative like video
+    docs = [{"name": cache.name, "file": _rel_video(cache, out_dir)}]
+    if sub_used is not None and sub_used.exists():
+        docs.append({"name": sub_used.name,
+                     "file": _rel_video(sub_used, out_dir)})
     state, counts = tree2scene.build_state(
         plan, subtitle=video.name,
-        assets_dir=str(assets_dir), scene_dir=str(out_dir), video=rel_video)
+        assets_dir=str(assets_dir), scene_dir=str(out_dir), video=rel_video,
+        docs=docs)
     stage(0.92, "Writing scene.json")
     if out_scene is None:
         out_scene = out_dir / tree2scene.scene_filename(plan["subject"])

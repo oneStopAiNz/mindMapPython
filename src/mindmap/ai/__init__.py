@@ -9,7 +9,8 @@ of the feature is the thin orchestration mixin in ``app/videoimport.py``.
     asr.py        pluggable transcribers (faster-whisper / OpenAI-compat / ollama)
     subtitles.py  .vtt/.srt cue ingestion + beside-video discovery (skips ASR)
     prompts.py    the distiller's chat prompt templates (per-pass markers)
-    plan_schema.py JSON salvage, plan validation/clamping, digest validators
+    salvage.py    JSON salvage + truncation repair for cut-off replies
+    plan_schema.py plan validation/clamping, digest + pass-output validators
     distill.py    transcript -> structured mind-map plan (map -> digest ->
                   outline -> detail -> links -> notes, with fallbacks)
     tree2scene.py plan -> runtime scene state (topics/links/assets/layout)

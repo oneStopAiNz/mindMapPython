@@ -36,10 +36,12 @@ HISTORY_LIMIT = 64
 # deliberately absent — undo must not see pump traffic as an edit.
 _TOPIC_FP = ("uid", "pos", "rot", "scale", "message", "color", "overrides",
              "light_off", "glitch", "text_size", "text_offset", "text_rotation",
-             "_box_y", "spawn", "light_intensity", "subscene")
+             "_box_y", "spawn", "light_intensity", "subscene",
+             "notes", "tags", "documents")
 _ASSET_FP = ("uid", "file", "name", "transform", "visible", "cullable",
              "message", "has_light", "light_off", "brightness", "text_size",
-             "text_offset", "text_rotation", "color", "overrides", "subscene")
+             "text_offset", "text_rotation", "color", "overrides", "subscene",
+             "notes", "tags", "documents")
 _CUBE_FP = ("pos", "rot", "scale", "_box_y")
 
 

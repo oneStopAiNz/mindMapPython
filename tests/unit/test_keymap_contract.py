@@ -17,6 +17,7 @@ EXPECTED_ACTIONS = {
     "gizmo_grow", "gizmo_shrink",
     "duplicate_selected", "delete_selected", "toggle_select_mode",
     "focus_selection", "light_or_link", "open_color_popup", "open_text_popup",
+    "open_meta_panel",
     "apply_animated_shader", "open_or_create_subscene", "attach_images",
     "jump_video",
     "tour_child_back", "tour_child_forward",
@@ -48,6 +49,20 @@ def test_jump_video_key_bound():
     rows = [b for b in SPEC_BINDINGS if b.action == "jump_video"]
     assert [b.key for b in rows] == ["v"]
     assert "v" in GLOBAL_KEYS               # suppressed while a popup is open
+
+
+def test_meta_panel_key_bound():
+    """App addition (2026-12-21): bare 'k' edits notes · tags · documents on the
+    selected entity (§6.16)."""
+    rows = [b for b in SPEC_BINDINGS if b.action == "open_meta_panel"]
+    assert [b.key for b in rows] == ["k"]
+    assert rows[0].when == ("gizmo_enabled",)   # like the 't'/'c' popups
+    assert "k" in GLOBAL_KEYS
+    km = Keymap()
+    hits = []
+    km.handlers["open_meta_panel"] = lambda: hits.append("k")
+    assert km.dispatch("k") == "open_meta_panel"
+    assert hits == ["k"]
 
 
 def test_q_is_pure_select_not_space():

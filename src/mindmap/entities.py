@@ -29,6 +29,7 @@ from abc import ABC, abstractmethod
 
 import numpy as np
 
+from mindmap.io import entity_meta
 from mindmap.io.scene_json import component_colors, set_component_color
 from mindmap.render.matrix import trs
 from mindmap.spec_constants import TOPIC
@@ -310,6 +311,66 @@ class SceneEntity(dict, ABC):
 
     def glitch(self) -> bool:
         return bool(self.get("glitch", False))
+
+    # ------------------------------------------- notes / tags / documents
+    # Additive knowledge fields (io/entity_meta.py owns shapes + caps). Every
+    # entity kind inherits them: topics, GLB assets AND splat records.
+    def notes(self) -> list:
+        return entity_meta.read_notes(self)
+
+    def set_notes(self, lines) -> None:
+        entity_meta.write_notes(self, lines)
+
+    def append_note(self, line: str) -> bool:
+        """Add one explanation line (ignored when blank/duplicate/full)."""
+        clean = entity_meta.norm_lines([line], 1, entity_meta.NOTE_MAX_CHARS)
+        if not clean or clean[0] in self.notes():
+            return False
+        if len(self) and len(self.notes()) >= entity_meta.NOTES_MAX:
+            return False
+        self.set_notes(self.notes() + [clean[0]])
+        return True
+
+    def tags(self) -> list:
+        return entity_meta.read_tags(self)
+
+    def set_tags(self, tags) -> None:
+        entity_meta.write_tags(self, tags)
+
+    def add_tag(self, tag: str) -> bool:
+        t = entity_meta._line(tag, entity_meta.TAG_MAX_CHARS).lstrip("#")
+        if not t or t.casefold() in {x.casefold() for x in self.tags()}:
+            return False
+        if len(self.tags()) >= entity_meta.TAGS_MAX:
+            return False
+        self.set_tags(self.tags() + [t])
+        return True
+
+    def documents(self) -> list:
+        return entity_meta.read_documents(self)
+
+    def set_documents(self, docs) -> None:
+        entity_meta.write_documents(self, docs)
+
+    def attach_document(self, ref: str, name: str = "") -> bool:
+        doc = entity_meta.norm_doc({"url" if "://" in str(ref) else "file": ref,
+                                    "name": name} if name else ref)
+        if not doc:
+            return False
+        got = self.documents()
+        key = doc.get("url") or doc.get("file")
+        if any((d.get("url") or d.get("file")) == key for d in got):
+            return False
+        self.set_documents(got + [doc])
+        return True
+
+    def detach_document(self, index: int) -> bool:
+        got = self.documents()
+        if not (0 <= index < len(got)):
+            return False
+        got.pop(index)
+        self.set_documents(got)
+        return True
 
 
 class TopicEntity(SceneEntity):

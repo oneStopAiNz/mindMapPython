@@ -40,8 +40,8 @@ class ActionsMixin:
         if any(t.get("glitch") for t in self.topics):
             self._u_time += TOPIC.animated_shader_u_time_step   # web: u_time += .01/frame
             anim = True
-        if (self._asset_queue or self.perf_frames or self._splat_queue
-                or self._splat_decoders or self.bundles_busy()):
+        if (self._asset_queue or self._asset_jobs or self.perf_frames
+                or self._splat_queue or self._splat_decoders or self.bundles_busy()):
             anim = True            # keep the pump / perf loop running
         if anim:
             self.tweens.tick(dt)
@@ -410,7 +410,7 @@ class ActionsMixin:
         to exhaustion leaves exactly the state load_state() produces."""
         st = decode_scene(d)
         self.source_video = st.get("video", "") or ""   # §6.14 seek target
-        self._hover_seek_uid = None
+        self._hover_seek_hint = None
         self.camera.set_state(st["camera"]["position"], st["target"])
         yield (0.15, "Decoding scene data")
 
@@ -448,17 +448,16 @@ class ActionsMixin:
                      "filler": None, "adapter": None}
         yield (0.80, "Arming selection")
 
-        # GL object churn (release + rebuild) must run with the widget context
-        # current — Qt only guarantees it inside GL callbacks (D24: outside,
-        # filler/link rebuilds silently produced nothing).
-        old_texts = list(self._text_cache.values())
-        self._text_cache.clear()
+        # GL churn (release + rebuild) needs the widget context current (D24:
+        # outside GL callbacks it silently produced nothing). Evict only DEAD-uid
+        # text entries (a stale message is replaced in-paint); the old blanket
+        # clear made every open rebuild all label meshes (~180 ms × labels) twice.
+        for k in [k for k in self._text_cache if k not in self._live_text_keys()]:
+            self._text_gc.append(self._text_cache.pop(k)[1:])
         if self.ctx:
             self.makeCurrent()
             self._gl_current = True
             try:
-                for _m0, vb, nb in old_texts:
-                    vb.release(); nb.release()
                 self._text_gc_drain()
                 self._rebuild_dynamic()
                 self._rebuild_filler_gpu("all")

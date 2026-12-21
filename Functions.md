@@ -69,6 +69,9 @@ window),
 video → mind-map distill at startup, then opens the generated scene — slot 3 or
 `MINDMAP_SUBTITLES=path` supplies a caption file instead of transcribing;
 captions beside the video are auto-detected either way — see §6.14),
+`MINDMAP_NUM_CTX=<tokens>` (distiller chat calls: pin Ollama's context budget
+per request; unset = use the server's own default — the app never overrides a
+server configured with a larger window, §6.14),
 `MINDMAP_FS_NATIVE=1` (F12 fullscreen uses the legacy native
 `showFullScreen()` path instead of the default borderless window),
 `MINDMAP_FS_QT=1` (forces the Qt-flags borderless backend, which recreates the
@@ -204,6 +207,13 @@ next to the exe).
   Pending files lead the list; up to 5 rows show, then "+N more". The ring
   follows the overall fraction. Only a load that makes no progress for 90 s is
   abandoned; a slow big capture keeps the wheel up until it finishes.
+  The wheel now really animates through an open: the build never runs a
+  multi-second step, and the 3D **text labels stream in over the following
+  frames** after "Scene ready" (≈1 label per paint, §10 LOAD) instead of being
+  built for every topic inside one blocking paintGL — opening a 110-topic
+  scene used to freeze the whole UI for ~40 s there, twice. Frame grabs
+  (`--screenshot`, perf shots) still build every label in one go, so captured
+  images never miss text.
 - **Drag & drop**: drop `.glb`/`.ply`/`.splat` files anywhere on the window to import them (§7); drop a **video/audio** file (mp4/mkv/mov/webm/…, wav/mp3/…) to start the Video → Mind Map import (§6.14); drop **image** files (png/jpg/jpeg/gif/bmp/webp/tif) to attach them to the selected topic/asset with tags (§6.12).
 - **Image Gallery** (`app/gallery.py`) — the standalone picture viewer; full
   description in §6.12. Opened via the IMAGES header button or
@@ -832,13 +842,23 @@ subtitle file beside the video and skips transcription entirely** when it does.
      the token budget on reasoning and truncating the JSON; servers that reject
      the field are retried without it. Local models emit broken JSON constantly,
      so all output goes through a salvage parser (fence-stripping,
-     balanced-brace scan, trailing-comma repair) and a validator that **clamps
-     sizes, refuses invented node ids and drops unusable parts** rather than
-     failing the run. Every extra pass may fail alone: outline/links/notes
+     **truncation repair** — a reply cut off at the `num_predict` wall is
+     closed back to its last complete element so the sections already written
+     survive, balanced-brace scan, trailing-comma repair — repaired
+     wholes are preferred over interior fragments) and a validator that
+     **clamps sizes, refuses invented node ids and drops unusable parts**
+     rather than failing the run. The passes budget their OUTPUT generously
+     (map 1400, outline 2000, detail 5000 tokens) — which needs the server
+     to actually see the whole INPUT: Ollama's historic silent default was
+     4096 `num_ctx`, so raise it server-side (`OLLAMA_CONTEXT_LENGTH`) or
+     pin it per request with `MINDMAP_NUM_CTX` (§6.14; the app never lowers
+     a configured server default). Every extra pass may fail alone: outline/links/notes
      degrade to ‘keep what we had’, and if the *detail* pass yields nothing
      usable (common with ≤1.5B models) the importer assembles the map
      deterministically **from the module outline** — or, without one, straight
-     from the surviving map-pass topics — a long video always yields a scene,
+     from the surviving map-pass topics, collected **round-robin across the
+     windows** so even that last resort samples the whole lecture instead of
+     its first third — a long video always yields a scene,
      never silent nothing. The refinement costs four extra chat calls (roughly
      +30–90 s on a 4B model). Prefer a **larger chat model** (3–8B) for richer
      hierarchy and cross-links — this machine’s pick on a 6 GB card is
@@ -857,6 +877,10 @@ subtitle file beside the video and skips transcription entirely** when it does.
      and the camera frames the final extent. Deterministic and seeded so
      re-distilling gives the same layout. **Edit ▸ Re-Arrange Map**
      (`Ctrl+R`, §6.15) stays available to re-spring or hand-tune afterwards.
+     Every node also arrives with its **knowledge fields pre-filled** (§6.17):
+     the summary/explanation lines as `notes`, the section's relation kinds as
+     `tags`, and the root documenting the **source video + transcript +
+     caption file** it was distilled from.
 * **Typed relations as connector topics.** The app's link record has no label
   field, so a reason/causality/consequence/attribute edge becomes **its own
   small coloured topic** (e.g. `causes`, `because`, `leads to`,
@@ -1046,11 +1070,64 @@ adjustable **live** through a small modeless dialog (`app/clipping.py`).
   in `scene.json` — each launch starts from the spec defaults. The
   exported HTML viewer (§6.13) also always ships the spec values.
 
+### 6.17 Notes · Tags · Documents (key `k` · Edit ▸ *Notes · Tags · Documents…*)
+
+(added 2026-12-21 — `io/entity_meta.py` shapes, `SceneEntity` methods,
+`app/entity_panel.py` UI)
+
+Every scene entity — **topics, GLB assets and splats alike** (they all inherit
+`SceneEntity`, so one architecture serves the three) — can carry three
+structured knowledge fields:
+
+* **`notes`** — a **list of plain strings**: one explanation line per entry.
+  This is where a node's summary/why-lives: e.g. a video-distilled section
+  keeps its one-line gist here, a point keeps its supporting sentence, and a
+  prop stub keeps its full **text-to-3D prompt** as a note (regenerate the
+  real model later straight from the asset). Up to 24 lines × 240 chars;
+  blank/duplicate lines are dropped.
+* **`tags`** — keyword list (≤32, case-insensitive dedupe, first spelling
+  wins; a leading `#` is stripped). A distilled map auto-tags each section —
+  and its whole wedge — with the **relation kinds it participates in**
+  (`causes`, `contrasts_with`, …), so the interlinking of the lecture reads
+  off the node even with the arrows hidden.
+* **`documents`** — references, each `{"name", "file"}` or
+  `{"name", "url"}`; `file` paths are **scene-relative posix** (same rule as
+  assets and the `"video"` key) so a whole lecture folder moves as a unit.
+  **No inline long-form text** — that is what notes are for. The root of a
+  video-distilled map auto-collects the source documents: **the video, the
+  transcript cache and the caption file** it was distilled from.
+
+* **Editing (`k`)** selects the entity under the gizmo and opens the meta
+  panel: add note lines (Enter to append, double-click a row to fix it,
+  Remove to delete), type tags comma-separated (quote multi-word tags), and
+  attach files (native picker) or URLs (paste dialog). **Apply** writes all
+  three lists through `Viewport.set_entity_meta` — one **undo step** for the
+  whole gesture (`record_edit` + the history fingerprints now include these
+  keys), for topics *and* asset/splat records (an asset edit also refreshes
+  the asset manifest so a save keeps it). The 3D box text is unchanged — the
+  label still shows title + explanation exactly as before.
+* **Seeing them:** hovering a node with knowledge fields adds a status-bar
+  badge (`2 notes · #jepa #world-models · 1 doc`; also reports the seekable
+  video time when stamped, §6.14). The **HTML viewer** (§6.13) carries all
+  three fields in its payload and shows the same badge in the selection
+  status.
+* **Persistence:** three more additive `scene.json` keys —
+  `"notes": [str]`, `"tags": [str]`, `"documents": [{name, file|url}]` —
+  written after `uid` **only when non-empty**, so the frozen web topic key
+  order and every old scene's bytes are untouched; the web loader ignores
+  them. Malformed/foreign values decode to clean lists (caps applied), empty
+  lists drop the key again. `graphify query "entity notes tags documents"`
+  finds the stack: normalisers `io/entity_meta.py`, methods on the base
+  `entities.py`, codec `io/scene_json.py`, asset whitelist
+  `assets/manifest.py::_annotation` + `viewport_assets.py::nodes_to_manifest`,
+  viewport ops `app/viewport_meta.py::MetaMixin`, panel
+  `app/entity_panel.py`, binding `app/keymap.py` (`k`).
+
 ---
 
 ## 7. GLB assets & Gaussian splats
 
-(`viewport_assets.py`, `viewport_splats.py`, `assets/`, `AssetImportDialog`)
+(`viewport_assets.py`, `viewport_asset_job.py`, `viewport_splats.py`, `assets/`, `AssetImportDialog`)
 
 - **Import**: `ADD 3D` button (multi-select) · drag-and-drop `.glb`/`.ply`/`.splat`
   onto the window · `--assets DIR` CLI · `"assets"` manifest inside `scene.json` ·
@@ -1064,6 +1141,18 @@ adjustable **live** through a small modeless dialog (`app/clipping.py`).
   per-frame camera-frustum culling (200-asset scene ≈16 ms/frame, 41 drawn /
   159 culled). Bad/Draco files — and un-replaced text-to-3D **stubs** (§7.2,
   `assets.glb.STUB_SHA1`) — are **quarantined**, reported in the status bar.
+- **Threaded decode** (2026-12-22, `app/viewport_asset_job.py`): a GLB parse
+  (~0.1 s per 12 MB model, plus a one-time ~1.6 s `import trimesh`) no longer
+  runs inside `paintGL` — it runs on a 2-thread `QThreadPool`; each frame only
+  *starts* jobs and *ingests* finished ones, so opening `monkeyPaw.json`
+  (4 × 10-13 MB GLBs) streams the models in over ~2 s with the UI fully
+  live (was a ~2 s hard freeze). First-draw GPU **uploads are frame-budgeted**
+  too (`GLB_UPLOAD_BUDGET_MS = 50`): a freshly-ready model appears over the
+  next few frames instead of one stuttering frame. `--screenshot`/grab frames
+  upload everything at once, so captures never catch a half-uploaded asset;
+  HTML export and CI drains (`_asset_pump(budget=N)`, N>2) keep the old
+  synchronous start-all-and-wait semantics. The progress wheel now lists an
+  in-flight GLB as `loading` (was `queued` until the whole decode finished).
 - **Interactive** (D20): click-select (silhouette stroke, §4/§9), gizmo move/
   rotate/scale, double-click fly-to, `d` duplicate, `Delete` remove, `c`
   colors, `t` label, `l` light — everything a topic can do.
@@ -1806,7 +1895,15 @@ drop-in survives a re-import.
 - **LOAD** (File menu, LOAD button, CLI argument): staged, timer-driven
   rebuild with the floating progress wheel; detach gizmo → decode → topics →
   links → fillers → asset queue → selection re-arm → GL-safe rebuild
-  (makeCurrent discipline, D24). Asset manifest paths that are **relative**
+  (makeCurrent discipline, D24). Beveled **label meshes are budgeted per paint**
+  (`viewport_paint.py TEXT_BUILD_BUDGET_MS`): a cold cache streams them in one
+  frame at a time after the scene is already live (they visibly pop in over a
+  few seconds on big maps), so no scene open can lock the UI inside a single
+  frame any more; the load-time text-cache eviction only drops entries whose
+  uid died, so between-chunk work is never rebuilt (2026-12-22, was a ~20 s
+  double freeze on 110-topic scenes). The same budget makes undo/redo after a
+  big scene repaint smoothly instead of stalling.
+  Asset manifest paths that are **relative**
   (web saves use `assets/x.glb`) resolve against the **opened scene file's
   folder** first, then the process cwd — same rule as `subscene` links, HTML
   export and video seek — so a scene folder moved anywhere on disk still
@@ -1822,6 +1919,12 @@ drop-in survives a re-import.
   (relative to the scene). Both are emitted ONLY when present, so the frozen web
   top-level order (`fillers, topics, camera, target`) and topic key order are
   preserved for every non-distill scene; the old web app ignores them harmlessly.
+- **Knowledge fields** (§6.17): topics AND asset/splat manifest entries may
+  carry additive `"notes"` (list of strings), `"tags"` (list of strings) and
+  `"documents"` (`[{"name", "file"|"url"}]`, scene-relative posix paths),
+  emitted only when non-empty and always after the frozen key run — the web
+  ignores all three. `io/entity_meta.py` normalises hostile/missing values on
+  every read, so old saves and foreign manifests stay valid.
 - **Image attachments** (§6.12) do NOT live in `scene.json`: the pictures are
   files under `assets/images/` (the GLB folder's sibling; `MINDMAP_IMAGES_DIR`
   relocates) named by uid, and each uid has a matching `<uid>.json` sidecar
@@ -1890,6 +1993,7 @@ the tree forwards every press to the keymap/menu chain first (§2).
 | `l` | 1 node → toggle light · **2 topics → create link** |
 | `c` | Color popup (Light/Text/Box overrides) |
 | `t` | Text popup (label + transform) |
+| `k` | Notes · Tags · Documents panel on the selected topic/asset/splat (§6.17) |
 | `m` | Apply animated glitch shader to selected topic |
 | `o` | Sub-scene: open linked scene of selected topic/asset, or create one (asks name) |
 | `i` | Attach image file(s) + tags to the selected topic/asset (assets/images uid + sidecar; §6.12) |
@@ -1963,6 +2067,21 @@ viewport keys even when the gallery is open beside the 3D view.
 ---
 
 ## 13. Deliberate quirks, retired features & known gaps
+
+- **Retired bug (2026-12-22): distilled maps starved the tail of the video.**
+  Three stacked causes: the detail prompt overflowed Ollama's silent
+  4096-token `num_ctx` default (the model answered instructions it could only
+  partly see); the per-pass `num_predict` caps truncated long plan outputs;
+  and `salvage_json` preferred a tiny *balanced interior fragment* over the
+  cut-off outer document, so half-written plans salvaged as junk and the run
+  fell to the flat fallback — which grouped candidates in creation order and
+  clamped to the first sections, hard-capping stamps at ~40% of the runtime.
+  Fixed by per-pass output budgets, truncation repair ahead of fragment
+  scanning (`ai/salvage.py`), round-robin fallback sampling, and the opt-in
+  `MINDMAP_NUM_CTX`. The user's own 64k-context confirmation ruled out the
+  server default alone — the output caps and salvage precedence were still
+  biting. Proof: full 68-min lecture distill now stamps through the final
+  third (§6.14).
 
 - **Retired quirk (2026-12-21): the overlapping arrival fan.** A fresh video
   distill used to land condensed and overlapping (fixed radii ignored label
@@ -2295,15 +2414,16 @@ viewport keys even when the gallery is open beside the 3D view.
 | HTML viewer export: scenes/assets/textures packing, payload, viewer | `src/mindmap/htmlexport/` (`collect.py`, `build.py`, `bake.py`, `bundle.py` — SOG LOD bake, `pack.py`, `style.py` + `static/*.js`), GUI glue `src/mindmap/app/export_html.py`, CLI `--export-html [--split] [--lod N]` / `MINDMAP_EXPORT` |
 | Image attachments: uid store, sidecar tags, search | `src/mindmap/images.py` (Qt-free), `src/mindmap/app/images_ui.py` |
 | Image Gallery window: filter, thumbnails, tag chips | `src/mindmap/app/gallery.py`, `src/mindmap/app/gallery_tags.py` |
-| **Video → Mind Map (§6.14)**: full flow + models | `src/mindmap/ai/` (`ollama.py` client, `audio.py` ffmpeg+chunking, `asr.py` pluggable transcribers, `subtitles.py` .vtt/.srt cue ingestion + beside-video discovery, `distill.py` map→digest→outline→detail→links→notes passes (prompts in `prompts.py`, data shaping + validators in `plan_schema.py`), `tree2scene.py` plan→scene (topic-craft via `topicbox.py` — the session-mindmap skill's wrapped/backdropped-text, contrast-override and light-budget rules — plus a build-time no-overlap pass using `render/relayout.py`'s collision engine), `timecode.py` transcript→topic timestamps, `stubglb.py` stub GLB+prompt sidecar, `videojump.py` player seek, `pipeline.py` orchestration), GUI glue `src/mindmap/app/videoimport.py` (dialog + QThread), viewport double-click/hover seek in `src/mindmap/app/viewport.py` (`seek_source_video`, `hover_hint`), outliner **`[tree] | Icon | Label | Type | Time`** columns — orange `▶ mm:ss` Time stamp, per-family glyphs (dot / portal ring / GLB cube / splat diamond / skyline / cube) painted by the Icon-column delegate — in `src/mindmap/app/outliner.py` + `src/mindmap/app/outline_view.py` (`_GlyphDelegate`) + pure helpers `src/mindmap/app/outline_data.py` (`row_visual`, `_icon`), CLI/env `MINDMAP_VIDEO_IMPORT` / `MINDMAP_SUBTITLES` |
+| **Video → Mind Map (§6.14)**: full flow + models | `src/mindmap/ai/` (`ollama.py` client, `audio.py` ffmpeg+chunking, `asr.py` pluggable transcribers, `subtitles.py` .vtt/.srt cue ingestion + beside-video discovery, `distill.py` map→digest→outline→detail→links→notes passes (prompts in `prompts.py`, data shaping + validators in `plan_schema.py`, truncation-tolerant `salvage.py` JSON repair), `tree2scene.py` plan→scene (topic-craft via `topicbox.py` — the session-mindmap skill's wrapped/backdropped-text, contrast-override and light-budget rules — plus a build-time no-overlap pass using `render/relayout.py`'s collision engine), `timecode.py` transcript→topic timestamps, `stubglb.py` stub GLB+prompt sidecar, `videojump.py` player seek, `pipeline.py` orchestration), GUI glue `src/mindmap/app/videoimport.py` (dialog + QThread), viewport double-click/hover seek in `src/mindmap/app/viewport.py` (`seek_source_video`, `hover_hint`), outliner **`[tree] | Icon | Label | Type | Time`** columns — orange `▶ mm:ss` Time stamp, per-family glyphs (dot / portal ring / GLB cube / splat diamond / skyline / cube) painted by the Icon-column delegate — in `src/mindmap/app/outliner.py` + `src/mindmap/app/outline_view.py` (`_GlyphDelegate`) + pure helpers `src/mindmap/app/outline_data.py` (`row_visual`, `_icon`), CLI/env `MINDMAP_VIDEO_IMPORT` / `MINDMAP_SUBTITLES` |
+| **Entity knowledge fields (§6.17)**: shapes + caps | `src/mindmap/io/entity_meta.py` (normalisers + `resolve_doc`), methods on `SceneEntity` in `src/mindmap/entities.py`, additive codec keys in `src/mindmap/io/scene_json.py`, asset whitelist `src/mindmap/assets/manifest.py` (`_annotation`) + `src/mindmap/app/viewport_assets.py` (`nodes_to_manifest`), undoable edits + hover badge `src/mindmap/app/viewport_meta.py` (`MetaMixin`), panel + `k` action `src/mindmap/app/entity_panel.py` (`EntityMetaDialog`, `EntityPanelMixin`), binding `src/mindmap/app/keymap.py`, viewer badge `src/mindmap/htmlexport/static/mm-viewer.js` (`metaSuffix`) |
 | Gallery zoom/pan canvas, attach tag dialog | `src/mindmap/app/image_canvas.py`, `app/dialogs.py` (`AttachImagesDialog`) |
 | Scene back/home/forward history + header pills (§6.11) | `src/mindmap/app/scenenav.py` |
 | Undo/redo snapshots | `src/mindmap/app/history.py` |
-| GLB pipeline | `src/mindmap/app/viewport_assets.py`, `src/mindmap/assets/` |
+| GLB pipeline | `src/mindmap/app/viewport_assets.py`, `src/mindmap/app/viewport_asset_job.py` (threaded decode pump + upload budget), `src/mindmap/assets/` |
 | Gaussian splats: decode / sort / GPU draw / scene pass / HTML export | `src/mindmap/assets/splat.py` (streaming decoder, `file_fraction` for the load bar), `src/mindmap/assets/splat_math.py` (quaternion/sigmoid helpers, robust stats `_bbox_and_percentiles`), `src/mindmap/render/splatsort.py` (CPU oracle + `visible_mask`/`CULL_SLOT`/`kept_count`), `src/mindmap/render/splatpack.py` (shared texel packers), `src/mindmap/render/splatsort_gpu.py` (GL 4.3 compute sort + M6 cull + barriers + indirect draw count, F1), `src/mindmap/render/splatsort_passes.py` (deterministic GPU sort passes: group histogram, column scan, in-group bitonic scatter), `src/mindmap/render/splatattr.py` (F3 prep-dispatch attribute chunks + `attr_cpu` oracle), `src/mindmap/render/splatgpu.py` (textures incl. attr, streamed upload, slim/fat indirect draw), `src/mindmap/render/splatshaders.py` (`VERT_SPLAT`/`FRAG_SPLAT`/`VERT_SPLAT_ATTR`), `src/mindmap/app/viewport_splats.py` (pump, cull params, draw pass), `src/mindmap/app/viewport_splat_lod.py` (View ▸ Splat detail F2/F4 + adaptive LOD controller, View ▸ Max Splat LOD cap `set_splat_lod_cap`); viewer twin `src/mindmap/htmlexport/static/mm-splat.js` + the GLSL in `mm-shaders.js`; spike `scripts/diag_splat_standalone.py`, bench `scripts/bench_splat_sort.py`, scene FPS `scripts/bench_splat_fps.py`, e2e smoke `scripts/smoke_export_splat.py`; tests `tests/unit/test_splat_cull.py`, `test_splat_sort_gpu.py`, `test_splat_render.py`, `test_splat_attr.py` (F1/F3 GPU gates), `test_splat_integration.py` (detail modes/menu/adaptive, LOD cap/menu) |
 | Scene codec (`scene.json`) | `src/mindmap/io/scene_json.py` |
 | **Session thinking maps (`sessions/`, §10.1)** | project skill `.opencode/skills/session-mindmap/` — `SKILL.md`, `scripts/build_thoughtmap.py` (spec→scenes via the real codec), `scripts/audit_scenes.py` (contract audit), `scripts/sync_exe.ps1`, `references/`, bundled `bin/MindMapApp.exe` (git-ignored) |
-| Staged loading + progress wheel | `src/mindmap/app/loading.py` |
+| Staged loading + progress wheel | `src/mindmap/app/loading.py`; per-frame text-label build budget + dead-uid-only cache eviction in `src/mindmap/app/viewport_paint.py` / `viewport_actions.py` (mesh math `src/mindmap/render/textgeom.py`, batched `_band_chain`) |
 | **Update Scene (`Ctrl+U`)**: overwrite + `.versions/<stem>_vNNN.json` archive + progress narration; SAVE/LOAD actions live here too (split from `window.py`) | `src/mindmap/app/scenefile.py`, tests `tests/unit/test_scene_update.py` |
 | SOG LOD bundles (`lod-meta.json`): tree index, chunk decode, viewport chunk nodes, ramp LOD | `src/mindmap/assets/sog_lod_tree.py`, `src/mindmap/assets/sog_lod.py` (chunk decode + `sample_positions` level-0 placement sample), `src/mindmap/app/viewport_splat_bundle.py`, `src/mindmap/app/viewport_splat_refine.py` (`_bundle_refine` + `block_cull_boxes` padded culling + staleness-gated `_bundle_prune_gpu`), `src/mindmap/app/viewport_splat_upload.py` (`SplatUploadMixin`: `_bundle_warm_drawn` first-exposure warm uploads + `_splat_priority_uploads`) + `src/mindmap/assets/sog_lod_rings.py` (level ramp + blend + the View ▸ Max Splat LOD window, `window_finest`), `src/mindmap/app/viewport_lod_rings.py` (overlay) (Qt-free decoders; draw path in `viewport_splats.py`) |
 | Camera, tweens, gizmo, SAO, text geometry | `src/mindmap/render/` |

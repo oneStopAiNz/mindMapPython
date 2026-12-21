@@ -22,13 +22,20 @@ class GpuCache:
         self.uploads = 0
         self.evictions = 0
 
-    def touch(self, key: str, payload: dict, frame: int):
+    def touch(self, key: str, payload: dict, frame: int, allow=None):
+        """Return the GPU record for `key`, uploading it if not resident.
+
+        allow: optional callable; when it returns False the upload is SKIPPED
+        (the entry stays queued for a later frame) and None is returned — the
+        paint-time frame budget for big GLB/texture uploads."""
         e = self.entries.get(key)
         if e is None:
             e = self.entries[key] = {"bytes": 0, "last_seen": frame,
                                      "resident": False, "rec": None}
         e["last_seen"] = frame
         if not e["resident"]:
+            if allow is not None and not allow():
+                return None
             rec, size = self._alloc(key, payload)
             e["rec"], e["bytes"], e["resident"] = rec, size, True
             self.uploads += 1

@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import moderngl
 import numpy as np
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QThreadPool, Qt, QTimer, Signal
 from PySide6.QtGui import QSurfaceFormat
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
@@ -47,8 +47,10 @@ from mindmap.app.shaders import (FRAG_BASIC, FRAG_GLITCH, FRAG_GROUND,
                                  VERT_TEX)
 from mindmap.app.history import HistoryMixin
 from mindmap.app.viewport_actions import ActionsMixin
+from mindmap.app.viewport_asset_job import AssetJobMixin
 from mindmap.app.viewport_assets import AssetMixin
 from mindmap.app.viewport_gizmo import GizmoMixin
+from mindmap.app.viewport_meta import MetaMixin
 from mindmap.app.viewport_outline import OutlineMixin
 from mindmap.app.viewport_paint import PaintMixin
 from mindmap.app.viewport_pick import PickMixin
@@ -91,9 +93,10 @@ __all__ = [
 
 class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
                SplatUploadMixin, SplatRefineMixin, SplatLodMixin, SplatMixin,
-               SplatPickMixin, AssetMixin,
+               SplatPickMixin, AssetJobMixin, AssetMixin,
                 PostFxMixin, PaintMixin,
                OutlineMixin, PickMixin, RelayoutMixin, ActionsMixin,
+               MetaMixin,
                GizmoMixin, HistoryMixin, QOpenGLWidget):
     # Every selection flip (pick click, outliner row, undo restore) funnels
     # through _set_selection, which emits this — app/outliner.py syncs on it.
@@ -159,13 +162,17 @@ class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
         self.source_video = ""
         self.scene_dir = ""
         self.video_seek = True
-        self._hover_seek_uid = None          # §6.14 hover-hint de-dupe
+        self._hover_seek_hint = None          # §6.14 hover-hint de-dupe (MetaMixin)
         # ---- GLB asset subsystem (Phase 12)
         self.asset_manifest = []
         self.asset_nodes = []
         self._asset_payloads = {}
         self._asset_files = {}        # path -> sha, avoids re-parsing known files
         self._asset_queue = []
+        self._asset_jobs = {}         # manifest path -> _GlbJob (decode off-thread)
+        self._asset_orphans = []      # jobs whose manifest path was re-issued
+        self._asset_pool = QThreadPool()
+        self._asset_pool.setMaxThreadCount(2)   # GIL + RAM friendly
         self._asset_gpu = GpuCache(4 * 1024 ** 3, self._asset_alloc, self._asset_free)
         # ---- Gaussian splat subsystem (splat plan M3) — kind=="splat" entries
         # ride asset_nodes; payloads/GPU records live in these caches instead.
@@ -468,24 +475,6 @@ class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
         res = videojump.launch(path, float(seconds))
         self.on_status("video: " + res["message"])
         return res
-
-    def hover_hint(self, x, y) -> str | None:
-        """§6.14: while hovering a seekable video-distill topic, return a status
-        hint. De-duped by uid so the ~60 Hz move stream re-fires only on change;
-        returns None otherwise (caller leaves the bar alone)."""
-        node = None
-        sel = self.pick(x, y)
-        if sel and sel[0] == "topic":
-            node = self._topic(sel[1])
-        tsec = node.get("time") if node is not None else None
-        uid = node.get("uid") if tsec is not None else None
-        if uid == getattr(self, "_hover_seek_uid", None):
-            return None
-        self._hover_seek_uid = uid
-        if uid is None:
-            return None
-        from mindmap.ai.timecode import format_tc
-        return f"seekable video topic [{format_tc(tsec)}] — double-click to play"
 
     def wheelEvent(self, e):
         if self.walk.active:
