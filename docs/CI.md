@@ -10,7 +10,7 @@ the UI actually launches, and doing interactive remote checks. Landed
                             ▼
               .github/workflows/release.yml
         ┌──────────────┬──────────────┬──────────────┐
-        │ windows      │ ubuntu-22.04 │ macos-latest │      FREE
+        │ windows      │ ubuntu-22.04 │ macos-14     │      FREE
         │ latest       │              │ (Apple       │  (public repo,
         │ build+check  │ build+check  │  Silicon)    │   standard runners)
         │ +export      │ +xvfb shot   │ +codesign    │
@@ -159,7 +159,8 @@ No volume is created, so nothing persists or bills after stop.
 
 | # | Item | Why / state |
 |---|---|---|
-| 1 | **Watch the first dispatch run** — [Actions page](https://github.com/oneStopAiNz/mindMapPython/actions/runs/50835706863) | Queued as of this writing. Linux + macOS legs are the *first-ever Linux/mac runs of this app* (PLAN.md §15 item ①): expect fixes to surface (xcb libs, glcontext backend, window flags, mac GL). Iterate: push fix → re-dispatch. |
+| 1 | **Watch the second dispatch run** ([run 50839931109](https://github.com/oneStopAiNz/mindMapPython/actions/runs/50839931109)) | Run #1 (50835706863) did its job: linux died on a shell quoting bug in `build_linux.sh`, win64 on a **repo gap** (see 2a), macos queued to nowhere on the `macos-latest` label. All three fixed in `87c9df8`. Remaining unknown: the macOS `--screenshot` leg on a real runner. |
+| 2a | **(found by run #1) 9 source modules were never committed** | `.gitignore`'s unanchored `assets/` matched `src/mindmap/assets/` too: `sog_lod*.py`, `splat*.py` existed only on this disk. Now committed. Same rule silently shadowed **6 demo GLBs** (`Fakir`, `herbert`, `monkeyPaw`, `morris`, `mrsWhite`, `companyMan`, +4) and all of `assets/images/` — **decide**: commit them (~250 MB of models, repo grows) or keep local-only (then CI `ship_assets` zips ship just the 5 tracked GLBs). |
 | 2 | **RunPod key + credit** | `RUNPOD_API_KEY` is not set anywhere yet — section 5 can't run until you create the account/key (~$5 lasts a year of checks). |
 | 3 | **Decide on a release tag** | Nothing is "released" until `v*` is pushed. Suggested: after run #1 is green, `git tag v0.1.0 && git push origin v0.1.0`. |
 | 4 | Optional: one `ship_assets=true` dispatch | Proves the fat zips (<500 MB artifact storage budget) if you ever distribute the demo GLBs in-band. |
@@ -170,6 +171,7 @@ No volume is created, so nothing persists or bills after stop.
 
 | Symptom | Cause / fix |
 |---|---|
+| macos job "cancelled" after long queue, 0 steps | `macos-latest` can map to the larger-runner tier (needs Team/Enterprise) — pinned `macos-14` (standard M1) instead |
 | windows leg "still queued" for ages | macOS/Windows runners provision slower than Linux — wait; `fail-fast: false` keeps the other legs going |
 | linux `--screenshot` TIMEOUT | glcontext picked a backend with no GLX under Xvfb — ensure `libgl1`/`libglx` installed (workflow does) and `QT_QPA_PLATFORM=xcb` |
 | mac leg fails at context creation | runner's legacy GL unsupported/refused — fall back: keep `--check`+`--export-html` gates, use a real Mac (rented/self-hosted runner) for the visual proof |
