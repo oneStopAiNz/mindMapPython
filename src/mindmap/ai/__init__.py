@@ -6,9 +6,18 @@ of the feature is the thin orchestration mixin in ``app/videoimport.py``.
 
     ollama.py     stdlib-HTTP client for a local Ollama server (no new deps)
     audio.py      ffmpeg discovery + wav chunking math
-    distill.py    transcript -> structured mind-map plan (map/reduce + salvage)
+    asr.py        pluggable transcribers (faster-whisper / OpenAI-compat / ollama)
+    subtitles.py  .vtt/.srt cue ingestion + beside-video discovery (skips ASR)
+    prompts.py    the distiller's chat prompt templates (per-pass markers)
+    plan_schema.py JSON salvage, plan validation/clamping, digest validators
+    distill.py    transcript -> structured mind-map plan (map -> digest ->
+                  outline -> detail -> links -> notes, with fallbacks)
     tree2scene.py plan -> runtime scene state (topics/links/assets/layout)
+    topicbox.py   session-mindmap skill's topic craft (wrap, backed boxes,
+                  text contrast)
+    timecode.py   transcript -> per-topic timestamps (double-click seek)
     stubglb.py    placeholder GLB writers + text-to-3D prompt sidecars
+    videojump.py  external-player launch at a timestamp
     pipeline.py   the full video -> scene.json flow, progress-cancellable
 
 Scene output keeps the web-compatible scene.json contract: only additive

@@ -259,7 +259,7 @@ def build_state(plan, *, seed: int = 0, subtitle: str = "", assets_dir: str = "a
             ang_s = sub_angles[j]
             share = arc * sub_ws[j] / (sum(sub_ws) or 1)
             sub_t = add(2, "sub", sub["id"], _rgb(hue, 0.66, 0.74),
-                        sub["title"], "",
+                        sub["title"], sub.get("note") or "",
                         [r2 * math.cos(ang_s), _y(2), r2 * math.sin(ang_s)],
                         time=sub.get("t"), name=sub["title"])
             links.append({"a": sec_t["uid"], "b": sub_t["uid"], "helper": None})

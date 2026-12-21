@@ -816,21 +816,32 @@ subtitle file beside the video and skips transcription entirely** when it does.
      `<video-stem>.transcript.json` beside the scene — **re-running skips
      straight back to distill** (tick "re-extract" to force a fresh pass).
      Steps 1–2 are skipped entirely when subtitles carry the transcript (§above).
-  3. **Distill** with a chat model in two passes (per-window *map* → global
-     *reduce*), producing a subject name, a section → subsection → point tree,
-     typed cross-links, and one text-to-3D prop per section. The chat request
-     always sends **`think: false`** to Ollama so hybrid-thinking models
-     (qwen3 / qwen3.5, deepseek-r1) answer directly instead of spending the
-     token budget on reasoning and truncating the JSON; servers that reject
-     the field are retried without it. Local models emit
-     broken JSON constantly, so all output goes through a salvage parser
-     (fence-stripping, balanced-brace scan, trailing-comma repair) and a
-     validator that **clamps sizes and drops unusable parts** rather than
-     failing the run. If the *reduce* pass yields nothing usable (common with
-     ≤1.5B models) the importer **falls back to building the map directly from
-     the topics the map pass extracted** — a long video always yields a scene,
-     never silent nothing. Prefer a **larger chat model** (3–8B) for richer
-     hierarchy and cross-links — this machine's pick on a 6 GB card is
+  3. **Distill** with a chat model in five focused passes — *map* (per-window
+     candidate topics, assertion-style titles each carrying a one-line note) →
+     *digest* (every candidate deduped into a numbered, timestamped list so the
+     **whole lecture** reaches the architect, not just its first 12 000 chars)
+     → *outline* (4–7 chronological **modules** as a JSON skeleton of topic
+     numbers — the compressed, modular version of the video) → *detail* (the
+     section tree inside that skeleton: module → concepts-with-notes →
+     claims/examples-with-notes; deliberately almost no relations) → *links +
+     notes* (two tiny focused follow-ups: typed cross-section links — up to 30
+     — until the sections form one connected argument, and a plain one-liner
+     for every node still lacking a note, so every box reads standalone). The
+     chat request always sends **`think: false`** to Ollama so hybrid-thinking
+     models (qwen3 / qwen3.5, deepseek-r1) answer directly instead of spending
+     the token budget on reasoning and truncating the JSON; servers that reject
+     the field are retried without it. Local models emit broken JSON constantly,
+     so all output goes through a salvage parser (fence-stripping,
+     balanced-brace scan, trailing-comma repair) and a validator that **clamps
+     sizes, refuses invented node ids and drops unusable parts** rather than
+     failing the run. Every extra pass may fail alone: outline/links/notes
+     degrade to ‘keep what we had’, and if the *detail* pass yields nothing
+     usable (common with ≤1.5B models) the importer assembles the map
+     deterministically **from the module outline** — or, without one, straight
+     from the surviving map-pass topics — a long video always yields a scene,
+     never silent nothing. The refinement costs four extra chat calls (roughly
+     +30–90 s on a 4B model). Prefer a **larger chat model** (3–8B) for richer
+     hierarchy and cross-links — this machine’s pick on a 6 GB card is
      **`ollama pull qwen3.5:4b`**, which auto-detection prefers (the
      `qwen3` token in `ollama.pick_chat` matches it first).
   4. **Build** the map with the session-mindmap skill's topic-craft rules
@@ -2284,7 +2295,7 @@ viewport keys even when the gallery is open beside the 3D view.
 | HTML viewer export: scenes/assets/textures packing, payload, viewer | `src/mindmap/htmlexport/` (`collect.py`, `build.py`, `bake.py`, `bundle.py` — SOG LOD bake, `pack.py`, `style.py` + `static/*.js`), GUI glue `src/mindmap/app/export_html.py`, CLI `--export-html [--split] [--lod N]` / `MINDMAP_EXPORT` |
 | Image attachments: uid store, sidecar tags, search | `src/mindmap/images.py` (Qt-free), `src/mindmap/app/images_ui.py` |
 | Image Gallery window: filter, thumbnails, tag chips | `src/mindmap/app/gallery.py`, `src/mindmap/app/gallery_tags.py` |
-| **Video → Mind Map (§6.14)**: full flow + models | `src/mindmap/ai/` (`ollama.py` client, `audio.py` ffmpeg+chunking, `asr.py` pluggable transcribers, `subtitles.py` .vtt/.srt cue ingestion + beside-video discovery, `distill.py` map/reduce+salvage, `tree2scene.py` plan→scene (topic-craft via `topicbox.py` — the session-mindmap skill's wrapped/backdropped-text, contrast-override and light-budget rules — plus a build-time no-overlap pass using `render/relayout.py`'s collision engine), `timecode.py` transcript→topic timestamps, `stubglb.py` stub GLB+prompt sidecar, `videojump.py` player seek, `pipeline.py` orchestration), GUI glue `src/mindmap/app/videoimport.py` (dialog + QThread), viewport double-click/hover seek in `src/mindmap/app/viewport.py` (`seek_source_video`, `hover_hint`), outliner **`[tree] | Icon | Label | Type | Time`** columns — orange `▶ mm:ss` Time stamp, per-family glyphs (dot / portal ring / GLB cube / splat diamond / skyline / cube) painted by the Icon-column delegate — in `src/mindmap/app/outliner.py` + `src/mindmap/app/outline_view.py` (`_GlyphDelegate`) + pure helpers `src/mindmap/app/outline_data.py` (`row_visual`, `_icon`), CLI/env `MINDMAP_VIDEO_IMPORT` / `MINDMAP_SUBTITLES` |
+| **Video → Mind Map (§6.14)**: full flow + models | `src/mindmap/ai/` (`ollama.py` client, `audio.py` ffmpeg+chunking, `asr.py` pluggable transcribers, `subtitles.py` .vtt/.srt cue ingestion + beside-video discovery, `distill.py` map→digest→outline→detail→links→notes passes (prompts in `prompts.py`, data shaping + validators in `plan_schema.py`), `tree2scene.py` plan→scene (topic-craft via `topicbox.py` — the session-mindmap skill's wrapped/backdropped-text, contrast-override and light-budget rules — plus a build-time no-overlap pass using `render/relayout.py`'s collision engine), `timecode.py` transcript→topic timestamps, `stubglb.py` stub GLB+prompt sidecar, `videojump.py` player seek, `pipeline.py` orchestration), GUI glue `src/mindmap/app/videoimport.py` (dialog + QThread), viewport double-click/hover seek in `src/mindmap/app/viewport.py` (`seek_source_video`, `hover_hint`), outliner **`[tree] | Icon | Label | Type | Time`** columns — orange `▶ mm:ss` Time stamp, per-family glyphs (dot / portal ring / GLB cube / splat diamond / skyline / cube) painted by the Icon-column delegate — in `src/mindmap/app/outliner.py` + `src/mindmap/app/outline_view.py` (`_GlyphDelegate`) + pure helpers `src/mindmap/app/outline_data.py` (`row_visual`, `_icon`), CLI/env `MINDMAP_VIDEO_IMPORT` / `MINDMAP_SUBTITLES` |
 | Gallery zoom/pan canvas, attach tag dialog | `src/mindmap/app/image_canvas.py`, `app/dialogs.py` (`AttachImagesDialog`) |
 | Scene back/home/forward history + header pills (§6.11) | `src/mindmap/app/scenenav.py` |
 | Undo/redo snapshots | `src/mindmap/app/history.py` |

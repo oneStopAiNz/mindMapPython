@@ -36,7 +36,7 @@ RELATION_KEYS = ("causes", "because", "leads_to", "contrasts_with",
 
 # size clamps — a distill map must stay readable in one viewport fly-around
 MAX_SECTIONS, MAX_SUBS, MAX_POINTS = 8, 6, 5
-MAX_RELATIONS, MAX_POINTS_TOTAL = 24, 120
+MAX_RELATIONS, MAX_POINTS_TOTAL = 30, 120
 
 _TRAILING_COMMA = re.compile(r",\s*([}\]])")
 
@@ -187,7 +187,9 @@ def validate_plan(raw, *, warn=None) -> dict:
                 add_index(ptitle, pid)
                 pts.append({"id": pid, "title": ptitle,
                             "note": _clean(pt.get("note") or pt.get("summary"), 180)})
-            subs.append({"id": ssid, "title": subtid, "points": pts})
+            subs.append({"id": ssid, "title": subtid, "points": pts,
+                         "note": _clean(sub.get("note") or sub.get("summary"),
+                                        180)})
         prop = sec.get("prop") or sec.get("asset") or {}
         if not isinstance(prop, dict):
             prop = {}
@@ -241,48 +243,135 @@ def _resolve(ref, index):
 
 
 # --------------------------------------------------------------------- prompts
-MAP_SYS = (
-    "You mine lecture transcripts for mind-map material. Reply with ONLY a "
-    "JSON object, no prose, no code fences. Every value must be REAL words "
-    "taken from the transcript — never copy the descriptive text from the "
-    "schema example below."
+# The templates themselves live in prompts.py (module-size split) and are
+# re-exported here so every existing import path keeps working.
+from mindmap.ai.prompts import (                            # noqa: E402,F401
+    MAP_SYS, MAP_USER, OUTLINE_SYS, OUTLINE_USER, REDUCE_SYS, REDUCE_USER,
+    LINK_SYS, LINK_USER, NOTES_SYS, NOTES_USER,
 )
-MAP_USER = (
-    "From this slice of a video transcript, list the main topics discussed.\n"
-    '{{"topics":[{{"title":"<real short topic name>","note":"<one real line>",'
-    '"time":"<mm:ss>"}}],'
-    '"relations":[{{"from":"<real topic>","to":"<real topic>",'
-    '"kind":"causes|because|leads_to|contrasts_with|exemplifies|has_attribute",'
-    '"note":"<few words>"}}],'
-    '"props":[{{"name":"<real object>","prompt":"<text-to-3D description of a '
-    'scene object symbolising this slice>"}}]}}\n'
-    "Angle-bracket values above are descriptions, not content — replace them "
-    "with real words from the transcript. Rules: 3-8 topics; titles concrete "
-    "(never 'Introduction' or 'Overview'); at most 4 relations inside this "
-    "slice; exactly 1 prop. Transcript slice:\n"
-)
-REDUCE_SYS = (
-    "You are a mind-map architect. Reply with ONLY one JSON object exactly "
-    "matching the schema — no prose, no markdown. Use ONLY real topic names "
-    "from the candidates; never copy the descriptive text in the schema."
-)
-REDUCE_USER = (
-    "Merge these candidate topics from one video into ONE mind-map plan.\n"
-    '{{"subject":"<the overall subject, a few real words>",'
-    '"sections":[{{"title":"<real section name>","summary":"<one real line>",'
-    '"subsections":[{{"title":"<real sub name>","points":[{{"title":"<real point>",'
-    '"note":"<few words>"}}]}}],'
-    '"prop":{{"name":"<scene object>","prompt":"<text-to-3D description>"}}}}],'
-    '"relations":[{{"from":"<candidate topic>","to":"<other candidate topic>",'
-    '"kind":"causes|because|leads_to|contrasts_with|exemplifies|has_attribute",'
-    '"note":"<few words>"}}]}}\n'
-    "Angle-bracket values are descriptions to REPLACE with real words — do not "
-    "echo them. Rules: 3-7 sections, 2-5 subsections each, at most 4 points per "
-    "subsection; relations CROSS-link different sections (reasons, causes, "
-    "consequences, attributes) — max 12; every section gets one prop with a "
-    "concrete single 3D object. Titles must come from the candidates.\n"
-    "Candidates:\n"
-)
+
+
+# ------------------------------------------------------- candidate digest + passes
+def format_candidates(candidates, budget: int = 9000):
+    """E: a deduped, numbered, timestamped digest of every map-pass topic.
+
+    The old reduce payload was a raw JSON blob truncated at 12 000 chars —
+    long lectures lost their second half before the architect saw it. Titles
+    are deduped (casefold, first sighting keeps its timestamp) and rendered as
+    `N. [mm:ss] Title — note`; over budget the notes go first, then every
+    other topic (a window's first topic always survives, so late content
+    cannot be starved out). Returns (text, items) where items is the numbered
+    flat list the outline pass maps module members back to.
+    """
+    items, seen = [], set()
+    for doc in candidates or []:
+        t0 = float(doc.get("_t") or 0.0)
+        for tp in doc.get("topics") or []:
+            title = _real_title(tp.get("title") if isinstance(tp, dict) else tp, 64)
+            if not title:
+                continue
+            key = title.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            note = _clean(tp.get("note") if isinstance(tp, dict) else "", 110)
+            items.append({"t": t0, "title": title,
+                          "note": "" if _is_placeholder(note) else note})
+    text = _render_digest(items, True)
+    if len(text) > budget:
+        text = _render_digest(items, False)
+    if len(text) > budget:
+        items = [it for i, it in enumerate(items)
+                 if i % 2 == 0 or (i and items[i - 1]["t"] != it["t"])]
+        text = _render_digest(items, False)
+    return text, items
+
+
+def _render_digest(items, with_notes: bool) -> str:
+    out, prev_t = [], None
+    for i, it in enumerate(items, 1):
+        if prev_t is not None and it["t"] - prev_t > 1.0:
+            out.append("")               # visual break per source window
+        m, s = divmod(int(it["t"]), 60)
+        line = f"{i}. [{m:02d}:{s:02d}] {it['title']}"
+        if with_notes and it["note"]:
+            line += f" — {it['note']}"
+        out.append(line)
+        prev_t = it["t"]
+    return "\n".join(out)
+
+
+def validate_outline(doc, n_items: int) -> list:
+    """Numbered module skeleton → [{title, gist, topics:[1-based idx]}].
+    [] when nothing usable (the detail pass then runs outline-less, exactly
+    like the old flow). Index assignment is far more robust for small models
+    than echoed titles, and immune to placeholder echoing."""
+    mods = doc.get("modules") if isinstance(doc, dict) else None
+    if not isinstance(mods, list):
+        return []
+    out, taken = [], set()
+    for mod in mods[:MAX_SECTIONS]:
+        if not isinstance(mod, dict):
+            continue
+        title = _real_title(mod.get("title") or mod.get("name"), 56)
+        if not title:
+            continue
+        idxs = []
+        for ref in (mod.get("topics") or mod.get("ids") or [])[:60]:
+            try:
+                k = int(str(ref).strip().lstrip("#"))
+            except (TypeError, ValueError):
+                continue
+            if 1 <= k <= n_items and k not in taken:
+                taken.add(k)
+                idxs.append(k)
+        if idxs:
+            out.append({"title": title,
+                        "gist": _clean(mod.get("gist") or mod.get("summary"), 220),
+                        "topics": idxs})
+    return out if len(out) >= 2 else []
+
+
+_ID_RE = re.compile(r"^S\d+(\.\d+)*$")
+
+
+def validate_links(doc, valid_ids) -> list:
+    """Relations that reference ONLY known plan ids (the map pass and the
+    reduce model routinely invent endpoints); kind-normalised."""
+    rels = doc.get("relations") if isinstance(doc, dict) else None
+    if not isinstance(rels, list):
+        return []
+    out, seen = [], set()
+    for rel in rels:
+        if not isinstance(rel, dict):
+            continue
+        a = _clean(rel.get("from") or rel.get("source") or rel.get("a"), 10).upper()
+        b = _clean(rel.get("to") or rel.get("target") or rel.get("b"), 10).upper()
+        if not (_ID_RE.fullmatch(a) and _ID_RE.fullmatch(b)):
+            continue
+        if a not in valid_ids or b not in valid_ids or a == b:
+            continue
+        kind = normalize_relation_kind(rel.get("kind") or rel.get("type"))
+        if (a, b, kind) in seen:
+            continue
+        seen.add((a, b, kind))
+        out.append({"from": a, "to": b, "kind": kind,
+                    "note": _clean(rel.get("note"), 140)})
+    return out
+
+
+def validate_notes(doc, valid_ids) -> dict:
+    """{node id: one-line note} for ids that actually exist in the plan."""
+    notes = doc.get("notes") if isinstance(doc, dict) else None
+    out = {}
+    for n in notes or []:
+        if not isinstance(n, dict):
+            continue
+        nid = _clean(n.get("id"), 10).upper()
+        txt = _clean(n.get("note") or n.get("text"), 180)
+        if nid in valid_ids and txt and not _is_placeholder(txt):
+            out[nid] = txt
+    return out
 
 
 # backward-compatible private aliases (tests + distill reference the _ names)
