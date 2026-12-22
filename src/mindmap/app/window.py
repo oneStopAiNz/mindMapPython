@@ -41,6 +41,7 @@ from mindmap.app.slides import PanelSlider
 from mindmap.app.entity_panel import EntityPanelMixin
 from mindmap.app.subscene import SubSceneMixin
 from mindmap.app.text_popup import TextPopupMixin
+from mindmap.app.tone_popup import TonePanel, TonePopupMixin
 from mindmap.app.videoimport import VideoImportMixin, is_video_path
 from mindmap.app.viewport import Viewport
 from mindmap.app.viewport_relayout import RelayoutUIMixin
@@ -64,7 +65,7 @@ QStatusBar { background: #1e1e1e; color: #9ab; }
 
 
 class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
-                 TextPopupMixin, EntityPanelMixin,
+                 TextPopupMixin, EntityPanelMixin, TonePopupMixin,
                  ColorPopupMixin, SubSceneMixin, ImageUIMixin, ExportHtmlMixin,
                  VideoImportMixin, RelayoutUIMixin, FullscreenMixin,
                  TransformActionsMixin):
@@ -131,11 +132,18 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
         self.text_panel.resize(320, 620)
         self.text_panel.move(-360, 93)
         self.text_panel.hide()
+        self.tone_panel = TonePanel(self.on_tone_apply, self.on_tone_cancel,
+                                    self.on_tone_change, self.on_tone_press,
+                                    self.on_tone_release, parent=self.viewport)
+        self.tone_panel.resize(210, 330)
+        self.tone_panel.move(-240, 66)
+        self.tone_panel.hide()
         self._popup_open = False
         self._edit_open = False              # viewport undo scope held by a popup
         self._clip_dlg = None                # Edit ▸ Clipping Planes… dialog (modeless)
         self._spring_dlg = None              # Edit ▸ Re-Arrange Map Tuning… (modeless)
         self._color_backup = None            # (base colour, overrides) for Cancel
+        self._tone_backup = None             # (brightness, gamma, contrast, sat)
         self._text_backup = None             # absolute label transform for Esc-revert
         self._slider = PanelSlider()
         self._slide_timer = QTimer(self)
@@ -260,6 +268,7 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
             "light_or_link": self.act_light_or_link,
             "open_color_popup": self.act_color,
             "open_text_popup": self.act_text,
+            "open_tone_popup": self.act_tone,
             "open_meta_panel": self.act_meta,
             "apply_animated_shader": self.act_glitch,
             "open_or_create_subscene": self.act_subscene,
@@ -535,5 +544,6 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
         self._popup_open = False
         self.keymap.state["show_text_popup"] = False
         self._slide(self.color_panel, -240, 66)
+        self._slide(self.tone_panel, -240, 66)
         self._slide(self.text_panel, -360, 93)
         self.viewport.update()

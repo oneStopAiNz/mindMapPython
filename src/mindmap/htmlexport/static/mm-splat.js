@@ -164,7 +164,7 @@
       this._owner = uid;
     }
 
-    draw(app, view, mvp, model, wpx, hpx, focal, camPos, maxRadius) {
+    draw(app, view, mvp, model, wpx, hpx, focal, camPos, maxRadius, tone = null) {
       const gl = app.gl, g = gl.gl, P = app.progs.splat;
       const W = app.meta.style.world;
       gl.setM4(P, 'u_model', model);
@@ -179,6 +179,7 @@
       gl.set1i(P, 'u_has_sh', this.hasSh ? 1 : 0);
       gl.set1f(P, 'u_alpha_cut', 0.008);
       gl.set1f(P, 'u_max_radius', maxRadius);
+      gl.set4(P, 'u_tone', tone || [1, 1, 1, 1]);   // tone popup (b)
       gl.set3(P, 'uFogColor', W.fogColor);
       gl.set1f(P, 'uFogDensity', W.fogDensity);
       gl.set1f(P, 'u_fog_off', 0.0);        // the viewer exports fog ON

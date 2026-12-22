@@ -239,6 +239,7 @@
       for (const a of this.assets) {
         if (!a.pg.parts) continue;          // splat entries draw in the splat pass
         gl.setM4(P.tex, 'u_model', a.model);
+        gl.set4(P.tex, 'u_tone', a.tone || [1, 1, 1, 1]);
         for (const part of a.pg.parts) {
           const c = part.color, t = a.tint;
           gl.set3(P.tex, 'u_color', [c[0] * t[0], c[1] * t[1], c[2] * t[2]]);
@@ -350,7 +351,8 @@
       g.drawBuffers([g.COLOR_ATTACHMENT0, g.COLOR_ATTACHMENT1]);
       for (const [a] of ordered) {
         a.pg.ensureOrder(app, a.uid || a.name, mvp, view, a.model);
-        a.pg.draw(app, view, mvp, a.model, wpx, hpx, focal, camPos, maxRadius);
+        a.pg.draw(app, view, mvp, a.model, wpx, hpx, focal, camPos, maxRadius,
+                  a.tone);
       }
       g.drawBuffers([g.COLOR_ATTACHMENT0]);
       g.depthMask(true);

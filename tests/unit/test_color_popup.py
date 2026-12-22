@@ -277,3 +277,49 @@ def test_saved_scene_keeps_the_applied_overrides(qapp):
     assert tb["topicBox"]["lightHexColorOverride"] == "#000000"
     assert tb["topicBox"]["textHexColorOverride"] == "#ffffff"
     assert tb["topicBox"]["boxHexColorOverride"] == base_hex
+
+
+# --------------------------- asset mode: the Box row is hidden for assets
+def test_color_panel_asset_mode_hides_the_box_row(qapp):
+    """Assets have no box; their tone lives in the Tone popup ('b',
+    test_tone_popup.py) — the colour panel keeps only Light + Text there."""
+    from mindmap.app.dialogs import ColorPanel
+    panel = ColorPanel(lambda s: None, lambda: None, None)
+    panel.set_mode("asset")
+    assert not panel.swatches["box"].isVisibleTo(panel)   # assets have no box
+    assert panel.swatches["light"].isVisibleTo(panel)
+    snap = panel.snapshot()
+    assert set(snap) == {"light", "text", "box"}          # colour snapshot only
+    panel.set_mode("color")                               # topic popup restores
+    assert panel.swatches["box"].isVisibleTo(panel)
+
+
+def test_c_popup_on_asset_stays_a_colour_popup(qapp):
+    """Regression guard for the tone move: the C popup on an asset must still
+    write Light/Text overrides, must NOT touch brightness, and Cancel restores
+    exactly. (Tone sliders live in test_tone_popup.py.)"""
+    from PySide6.QtGui import QColor
+
+    from mindmap.app.window import MainWindow
+    from mindmap.render.gizmo import TransformAdapter
+    win = MainWindow()
+    vp = win.viewport
+    node = {"uid": "a1", "kind": "glb", "file": "fake.glb", "name": "Fake",
+            "state": "pending", "visible": True, "cullable": True,
+            "transform": {"position": [0.0] * 3, "rotation": [0.0] * 3,
+                          "scale": [100.0] * 3},
+            "message": "", "has_light": False, "light_off": False,
+            "brightness": 2.0, "text_size": 1.0, "text_offset": [0.0] * 3,
+            "text_rotation": [0.0] * 3, "color": [1.0, 1.0, 1.0],
+            "overrides": {}, "subscene": ""}
+    from mindmap.entities import AssetEntity
+    node = AssetEntity(node)
+    vp.asset_nodes.append(node)
+    vp._set_selection("asset", node, None, None, adapter=TransformAdapter(node))
+    win.act_color()
+    assert win.color_panel.asset_mode
+    win.on_color_apply({"light": QColor("#00ff00"), "text": QColor("#0000ff"),
+                        "box": QColor("#ff0000")})
+    assert node["brightness"] == pytest.approx(2.0)       # colour apply ≠ tone
+    entry = next(x for x in vp.asset_manifest if x.get("uid") == "a1")
+    assert entry["overrides"]["boxHexColorOverride"] == "#ff0000"

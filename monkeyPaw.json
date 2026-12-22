@@ -25079,23 +25079,23 @@
     ],
     "camera": {
         "position": {
-            "x": 78.59377265332876,
-            "y": 164.32113148739413,
-            "z": -420.5332686641232
+            "x": 260.0125557168751,
+            "y": 279.7655347671898,
+            "z": -478.30453474854676
         },
         "rotation": {
             "isEuler": true,
-            "_x": -0.4599448488084058,
-            "_y": 2.778853536381763,
+            "_x": -0.45610023926245274,
+            "_y": 2.6962978390269154,
             "_z": 0.0,
             "_order": "XYZ"
         }
     },
     "target": {
         "position": {
-            "x": 46.797696114527696,
-            "y": 119.93126269465343,
-            "z": -336.7564874816144
+            "x": 173.5451361421351,
+            "y": 181.27784251023863,
+            "z": -297.13179997317843
         }
     },
     "assets": [
@@ -25127,7 +25127,7 @@
             "message": "Cemetery Plot",
             "has_light": true,
             "light_off": false,
-            "brightness": 1.0,
+            "brightness": 2.28,
             "text_size": 4.4399999999999995,
             "text_offset": [
                 0.0,
@@ -25149,7 +25149,10 @@
                 "textHexColorOverride": "#55ff00",
                 "lightHexColorOverride": "#00ff00"
             },
-            "subscene": ""
+            "subscene": "",
+            "notes": [],
+            "tags": [],
+            "documents": []
         },
         {
             "file": "C:/Users/User/mindMapPython/assets/parlour_00001.glb",
@@ -25201,7 +25204,10 @@
                 "boxHexColorOverride": "#ffffff",
                 "lightHexColorOverride": "#ffffff"
             },
-            "subscene": ""
+            "subscene": "",
+            "notes": [],
+            "tags": [],
+            "documents": []
         },
         {
             "file": "C:/Users/User/mindMapPython/assets/lonely-road_00001.glb",
@@ -25231,7 +25237,7 @@
             "message": "Main House",
             "has_light": true,
             "light_off": false,
-            "brightness": 1.0,
+            "brightness": 2.4,
             "text_size": 1.23,
             "text_offset": [
                 0.0,
@@ -25248,8 +25254,14 @@
                 1.0,
                 1.0
             ],
-            "overrides": {},
-            "subscene": ""
+            "overrides": {
+                "lightHexColorOverride": "#ffffff",
+                "textHexColorOverride": "#ffffff"
+            },
+            "subscene": "",
+            "notes": [],
+            "tags": [],
+            "documents": []
         },
         {
             "file": "C:/Users/User/mindMapPython/assets/entrance-hall_00001.glb",
@@ -25279,7 +25291,7 @@
             "message": "Enterance\nHall",
             "has_light": true,
             "light_off": false,
-            "brightness": 1.0,
+            "brightness": 1.27,
             "text_size": 0.95,
             "text_offset": [
                 0.0,
@@ -25296,8 +25308,14 @@
                 1.0,
                 1.0
             ],
-            "overrides": {},
-            "subscene": ""
+            "overrides": {
+                "lightHexColorOverride": "#ffffff",
+                "textHexColorOverride": "#ffffff"
+            },
+            "subscene": "",
+            "notes": [],
+            "tags": [],
+            "documents": []
         }
     ]
 }

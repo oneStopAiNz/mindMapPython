@@ -62,6 +62,7 @@
      * Matrices upload transposed: the payload data is row-major. */
     setM4(prog, name, m) { this.gl.useProgram(prog.p); this.gl.uniformMatrix4fv(prog.uniforms[name], true, m); }
     set3(prog, name, v) { this.gl.useProgram(prog.p); this.gl.uniform3f(prog.uniforms[name], v[0], v[1], v[2]); }
+    set4(prog, name, v) { this.gl.useProgram(prog.p); this.gl.uniform4f(prog.uniforms[name], v[0], v[1], v[2], v[3]); }
     set2(prog, name, v) { this.gl.useProgram(prog.p); this.gl.uniform2f(prog.uniforms[name], v[0], v[1]); }
     set1f(prog, name, v) { this.gl.useProgram(prog.p); this.gl.uniform1f(prog.uniforms[name], v); }
     set1i(prog, name, v) { this.gl.useProgram(prog.p); this.gl.uniform1i(prog.uniforms[name], v); }

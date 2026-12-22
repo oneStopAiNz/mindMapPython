@@ -11,9 +11,10 @@ Model (spec §3.5): the panel has THREE independent component rows (Light /
 Text / Box); ``on_color_change`` live-previews a row by writing its override
 onto the entity, ``on_color_apply`` persists all three and lets the popup's
 undo scope close as one step, and ``on_color_cancel`` restores the exact
-``_color_backup`` taken at open. The Box row also tints GLB assets. A topic OR
-a GLB asset is edited identically through ``_color_target`` (returns the
-STORED dict so edits persist into save_state()).
+``_color_backup`` taken at open. A topic OR a GLB asset is edited identically
+through ``_color_target`` (returns the STORED dict so edits persist into
+save_state()). For ASSETS the Box row is hidden (assets have no box — their
+tone lives in the separate Tone popup, ``b`` / app/tone_popup.py).
 """
 
 from __future__ import annotations
@@ -50,8 +51,10 @@ class ColorPopupMixin:
         # live previews start writing overrides. Same snapshot moment opens the
         # undo scope, so previews+Apply form one step and Cancel records nothing.
         self._open_edit()
+        is_asset = self.viewport._sel.get("kind") == "asset"
         self._color_backup = (list(as_rgb01(t["color"])),
                               dict(t.get("overrides") or {}))
+        self.color_panel.set_mode("asset" if is_asset else "color")
         self.color_panel.set_colors(component_colors(t))
         self._popup_open = True
         self.keymap.state["show_text_popup"] = True

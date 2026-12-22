@@ -39,7 +39,8 @@ _TOPIC_FP = ("uid", "pos", "rot", "scale", "message", "color", "overrides",
              "_box_y", "spawn", "light_intensity", "subscene",
              "notes", "tags", "documents")
 _ASSET_FP = ("uid", "file", "name", "transform", "visible", "cullable",
-             "message", "has_light", "light_off", "brightness", "text_size",
+             "message", "has_light", "light_off", "brightness", "gamma",
+             "contrast", "saturation", "text_size",
              "text_offset", "text_rotation", "color", "overrides", "subscene",
              "notes", "tags", "documents")
 _CUBE_FP = ("pos", "rot", "scale", "_box_y")

@@ -219,7 +219,7 @@ def test_assets_bake_textures_and_dedupe(tmp_path, monkeypatch):
     # box (2,4,2) scaled 100 -> seat lifts min-y (-200) onto the ground
     assert a["effPos"][1] == pytest.approx(200.0, rel=1e-3)
     assert a["half"][1] == pytest.approx(200.0, rel=1e-3)
-    assert a["tint"] == pytest.approx([2.0, 2.0, 2.0])   # white box x brightness
+    assert a["tint"] == pytest.approx([2.0, 2.0, 2.0]) and a["tone"] == [2.0, 1.0, 1.0, 1.0]
     assert a["subKey"] == "sub/child.json"
     assert a["textKey"] in meta["texts"]
     b = next(x for x in scene["assets"] if x["name"] == "B")

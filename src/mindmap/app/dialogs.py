@@ -156,6 +156,10 @@ class ColorPanel(QWidget):
     colour, fires on_change(kind, color) for the live material preview, and
     Apply hands the whole {light, text, box} dict over (spec §3.5: Apply writes
     lightHexColorOverride / textHexColorOverride / boxHexColorOverride).
+
+    In ASSET mode (``set_mode("asset")``, GLB + splat selections) the Box row
+    is hidden entirely — assets have no box; their tone lives in the separate
+    Tone popup (``b``, app/tone_popup.py).
     """
 
     KINDS = COLOR_KINDS          # ("light", "text", "box")
@@ -165,15 +169,21 @@ class ColorPanel(QWidget):
         self.on_apply, self.on_cancel, self.on_change = on_apply, on_cancel, on_change
         self.colors = {kind: QColor("#ff0000") for kind in self.KINDS}
         self.swatches = {}
+        self.asset_mode = False
         self.setStyleSheet(PANEL_BG)
         lay = QVBoxLayout(self)
+        self._box_pair = ()
         for kind in self.KINDS:
-            lay.addWidget(QLabel(kind.capitalize()))
+            lbl = QLabel(kind.capitalize())
+            lay.addWidget(lbl)
             btn = QPushButton()
             btn.clicked.connect(lambda _=False, kk=kind: self._pick(kk))
             self.swatches[kind] = btn
             lay.addWidget(btn)
             self._paint_swatch(kind)
+            if kind == "box":
+                self._box_pair = (lbl, btn)   # hidden for assets (set_mode)
+        self.set_mode("color")
         row = QHBoxLayout_row(QPushButton("Apply"), QPushButton("Cancel"))
         for name, btn in (("apply", row.itemAt(0).widget()),
                           ("cancel", row.itemAt(1).widget())):
@@ -196,6 +206,14 @@ class ColorPanel(QWidget):
             if c is not None:
                 self.colors[kind] = QColor.fromRgbF(*as_rgb01(c))
                 self._paint_swatch(kind)
+
+    def set_mode(self, mode):
+        """'color' = topic popup (Box swatch shown). 'asset' = GLB/splat
+        popup: the Box row is hidden (assets have no box; tone lives in the
+        Tone popup)."""
+        self.asset_mode = mode == "asset"
+        for w in self._box_pair:
+            w.setVisible(not self.asset_mode)
 
     def snapshot(self) -> dict:
         return {kind: QColor(c) for kind, c in self.colors.items()}

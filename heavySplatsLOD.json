@@ -25955,23 +25955,23 @@
     ],
     "camera": {
         "position": {
-            "x": -928.7115769118376,
-            "y": 126.29134628691169,
-            "z": 142.82583958823528
+            "x": -1349.1690063231279,
+            "y": 52.60430105055636,
+            "z": -16.612190292744064
         },
         "rotation": {
             "isEuler": true,
-            "_x": -0.904269236776522,
-            "_y": 1.009460702504829,
+            "_x": -0.6339790580217244,
+            "_y": -2.590634662689969,
             "_z": 0.0,
             "_order": "XYZ"
         }
     },
     "target": {
         "position": {
-            "x": -943.8431827707105,
-            "y": 103.56802848168765,
-            "z": 133.31090866487048
+            "x": -1338.6456109774695,
+            "y": 37.824877641116124,
+            "z": 0.5150603860539746
         }
     },
     "assets": [
@@ -26000,10 +26000,13 @@
             },
             "visible": true,
             "cullable": true,
-            "message": "Test",
+            "message": "",
             "has_light": true,
             "light_off": false,
             "brightness": 1.0,
+            "gamma": 1.0,
+            "contrast": 1.0,
+            "saturation": 1.0,
             "text_size": 1.0,
             "text_offset": [
                 0.0,
@@ -26056,7 +26059,175 @@
             "message": "",
             "has_light": false,
             "light_off": false,
-            "brightness": 1.77,
+            "brightness": 2.52,
+            "gamma": 2.0,
+            "contrast": 1.0,
+            "saturation": 1.0,
+            "text_size": 1.0,
+            "text_offset": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "text_rotation": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "color": [
+                1.0,
+                1.0,
+                1.0
+            ],
+            "overrides": {},
+            "subscene": "",
+            "notes": [],
+            "tags": [],
+            "documents": []
+        },
+        {
+            "file": "C:/Users/User/mindMapPython/assets/tombStone.glb",
+            "name": "tombStone",
+            "uid": "705d544d-be88-4686-ab7f-1e5918e9be79",
+            "kind": "glb",
+            "auto_fitted": false,
+            "transform": {
+                "position": [
+                    -1318.235121799174,
+                    38.99816995678216,
+                    -122.52978519246233
+                ],
+                "rotation": [
+                    0.0,
+                    -1.4230224949895256,
+                    0.0
+                ],
+                "scale": [
+                    38.70274268953802,
+                    38.70274268953802,
+                    38.70274268953802
+                ]
+            },
+            "visible": true,
+            "cullable": true,
+            "message": "",
+            "has_light": true,
+            "light_off": false,
+            "brightness": 1.58,
+            "gamma": 1.48,
+            "contrast": 0.74,
+            "saturation": 0.87,
+            "text_size": 1.0,
+            "text_offset": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "text_rotation": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "color": [
+                1.0,
+                1.0,
+                1.0
+            ],
+            "overrides": {
+                "lightHexColorOverride": "#cdd48d",
+                "textHexColorOverride": "#ffffff"
+            },
+            "subscene": "",
+            "notes": [],
+            "tags": [],
+            "documents": []
+        },
+        {
+            "file": "C:/Users/User/mindMapPython/assets/stone_angel.glb",
+            "name": "stone_angel",
+            "uid": "1f45f90e-c90b-45ca-9836-71faad6057b4",
+            "kind": "glb",
+            "auto_fitted": false,
+            "transform": {
+                "position": [
+                    -883.5505775467807,
+                    95.87239889019084,
+                    -71.26601775851987
+                ],
+                "rotation": [
+                    0.0,
+                    -0.7821171045370015,
+                    0.0
+                ],
+                "scale": [
+                    37.21493082623681,
+                    37.21493082623681,
+                    37.21493082623681
+                ]
+            },
+            "visible": true,
+            "cullable": true,
+            "message": "",
+            "has_light": true,
+            "light_off": false,
+            "brightness": 1.0,
+            "gamma": 1.02,
+            "contrast": 0.92,
+            "saturation": 1.0,
+            "text_size": 1.0,
+            "text_offset": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "text_rotation": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "color": [
+                1.0,
+                1.0,
+                1.0
+            ],
+            "overrides": {},
+            "subscene": "",
+            "notes": [],
+            "tags": [],
+            "documents": []
+        },
+        {
+            "file": "C:/Users/User/mindMapPython/assets/splats/XIANGJI2/scene.ply",
+            "name": "scene",
+            "uid": "e2527a28-efec-4add-b6ca-5d75ca89cc5c",
+            "kind": "splat",
+            "auto_fitted": true,
+            "transform": {
+                "position": [
+                    -1341.2605959104199,
+                    43.09724461231285,
+                    -5.0343356016632335
+                ],
+                "rotation": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "scale": [
+                    7.802479135252568,
+                    7.802479135252568,
+                    7.802479135252568
+                ]
+            },
+            "visible": true,
+            "cullable": true,
+            "message": "",
+            "has_light": true,
+            "light_off": false,
+            "brightness": 1.0,
+            "gamma": 1.0,
+            "contrast": 1.0,
+            "saturation": 1.0,
             "text_size": 1.0,
             "text_offset": [
                 0.0,

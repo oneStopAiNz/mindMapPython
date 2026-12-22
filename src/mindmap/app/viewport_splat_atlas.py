@@ -35,7 +35,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from mindmap.app.viewport_splats import (SPLAT_SORT_ANGLE_DEG, SPLAT_SORT_POS_FRAC,
-                                         _ema, _slim_key, splat_cull_params)
+                                         _ema, _slim_key, splat_cull_params, tone_vec)
 from mindmap.config import splat_gpu_cache_bytes, splat_lod_budget
 from mindmap.render.gputimer import GpuTimer, stage
 from mindmap.render.splatsort import view_resort_needed
@@ -485,8 +485,8 @@ class SplatAtlasMixin:
                     pass
             with stage(self._splat_gpu_timer, "splat_draw_gpu_ms"):
                 draw.draw(atlas, view, mvp, M, (vw, vh), (focal, focal), eye,
-                          has_sh, max_radius=max_radius, fade_ranges=table,
-                          slim=bool((self._atlas_sorted or {}).get("dense")))
+                          has_sh, tone=tone_vec(first), max_radius=max_radius,
+                          fade_ranges=table, slim=bool((self._atlas_sorted or {}).get("dense")))
         st["atlas_draw_ms"] = round(_ema(st.get("atlas_draw_ms"),
                                          (_time.perf_counter() - t1) * 1000.0), 2)
         # honest GPU stage times (P2d; opt-in MINDMAP_SPLAT_TIMER=1)

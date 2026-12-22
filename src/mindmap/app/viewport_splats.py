@@ -33,6 +33,7 @@ from mindmap.render.matrix import trs
 from mindmap.render.splatsort import (kept_count, sort_depths, sort_order,
                                       view_resort_needed, visible_mask)
 from mindmap.render.splatgpu import SplatGpu
+from mindmap.entities import tone_vec
 from mindmap.spec_constants import CAMERA
 
 SPLAT_PUMP_BYTES = 6 << 20        # per-frame decode budget (~6 MB)
@@ -458,7 +459,8 @@ class SplatMixin:
                     rec._last_order = ordr
             t1 = _t.perf_counter()
             rec.draw(view, mvp, M, (vw, vh), (focal, focal), eye,
-                     max_radius=max_radius, attr=slim, fade=node.get("_fade", 1.0))
+                     max_radius=max_radius, attr=slim,
+                     fade=node.get("_fade", 1.0), tone=tone_vec(node))
             _draw_ms += (_t.perf_counter() - t1) * 1000.0
             drawn += 1
         if _prof:

@@ -298,6 +298,7 @@ uniform vec3 u_camera_pos;
 uniform float u_fog_off;        // View ▸ Black Fog: 1.0 defeats the exp2 fog
 uniform sampler2D uTex;
 uniform int uUseTex;
+uniform vec4 u_tone;            // Tone popup: y=gamma z=contrast w=saturation (x rides u_color)
 uniform int uPlCount;
 uniform vec3 uPlPos[24];
 uniform vec3 uPlCol[24];
@@ -327,6 +328,11 @@ void main() {{
         col += uPlCol[i] * att * max(dot(N, Lv / max(dl, 1e-5)), 0.0) * 0.08;
     }}
     vec3 outc = albedo * (col * 0.7 + 0.18);
+    // Tone popup (b): contrast pivot, gamma, saturation — u_tone.x (brightness)
+    // already rode u_color via part_tint, so it is deliberately not applied here.
+    outc = (outc - 0.5) * u_tone.z + 0.5;
+    outc = pow(max(outc, vec3(0.0)), vec3(1.0 / max(u_tone.y, 0.01)));
+    outc = mix(vec3(dot(outc, vec3(0.2126, 0.7152, 0.0722))), outc, u_tone.w);
     float depth = length(v_world - u_camera_pos);
     float fog = (1.0 - exp(-FOG_DENSITY * FOG_DENSITY * depth * depth)) * (1.0 - u_fog_off);
     frag = vec4(mix(outc, vec3(0.0), fog), alpha);

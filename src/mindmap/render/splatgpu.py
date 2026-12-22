@@ -258,7 +258,8 @@ class SplatGpu:
         self.buf_cmd.write(draw_command(min(self.n, int(k))))
 
     def draw(self, view, viewproj, model, viewport_px, focal_px, cam_pos,
-             alpha_cut=0.008, max_radius=512.0, attr=False, fade=1.0):
+             alpha_cut=0.008, max_radius=512.0, attr=False, fade=1.0,
+             tone=(1.0, 1.0, 1.0, 1.0)):
         if not self.n or not self.ready:
             return
         slim = (attr and self.vao_attr is not None and
@@ -282,6 +283,7 @@ class SplatGpu:
         _set(p, "u_alpha_cut", value=float(alpha_cut))
         _set(p, "u_max_radius", value=float(max_radius))
         _set(p, "u_fade", value=float(fade))
+        _set(p, "u_tone", value=tuple(float(v) for v in tone))  # tone popup
         # the atlas draw (shared p_splat) may have left a fade-range table
         # bound; the per-record path fades through u_fade alone
         _set(p, "u_n_ranges", value=0)

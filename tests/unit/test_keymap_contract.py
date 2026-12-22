@@ -17,6 +17,7 @@ EXPECTED_ACTIONS = {
     "gizmo_grow", "gizmo_shrink",
     "duplicate_selected", "delete_selected", "toggle_select_mode",
     "focus_selection", "light_or_link", "open_color_popup", "open_text_popup",
+    "open_tone_popup",
     "open_meta_panel",
     "apply_animated_shader", "open_or_create_subscene", "attach_images",
     "jump_video",

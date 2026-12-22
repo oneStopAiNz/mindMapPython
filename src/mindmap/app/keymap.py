@@ -59,6 +59,10 @@ SPEC_BINDINGS: tuple[Binding, ...] = (
     Binding("l", "light_or_link", when=("nodes_selected_arity",),
             note="1 node: toggle light; 2 nodes: create link"),
     Binding("c", "open_color_popup", when=("gizmo_enabled",)),
+    Binding("b", "open_tone_popup", when=("gizmo_enabled",),
+            note="app addition (2026-12-22): tone popup for the selected GLB/"
+                 "splat asset — brightness · gamma · contrast · saturation "
+                 "(scene.json + export persisted; topics use c colours)"),
     Binding("t", "open_text_popup", when=("gizmo_enabled",)),
     Binding("k", "open_meta_panel", when=("gizmo_enabled",),
             note="app addition (2026-12-21): edit the selected topic/asset/splat "

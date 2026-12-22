@@ -18,7 +18,7 @@ import numpy as np
 from mindmap.assets.culler import aabb_visible, bounds_from_parts, frustum_planes
 from mindmap.assets.manifest import normalize as normalize_assets
 from mindmap.app.history import record_edit
-from mindmap.entities import AssetEntity
+from mindmap.entities import AssetEntity, tone_vec
 from mindmap.io import entity_meta
 from mindmap.render.matrix import mb, trs
 
@@ -296,6 +296,9 @@ class AssetMixin:
                         "has_light": bool(x.get("has_light", False)),
                         "light_off": bool(x.get("light_off", False)),
                         "brightness": float(x.get("brightness", 1.0)),
+                        "gamma": float(x.get("gamma", 1.0)),
+                        "contrast": float(x.get("contrast", 1.0)),
+                        "saturation": float(x.get("saturation", 1.0)),
                         "text_size": float(x.get("text_size", 1.0)),
                         "text_offset": [float(v) for v in (x.get("text_offset") or (0.0, 0.0, 0.0))],
                         "text_rotation": [float(v) for v in (x.get("text_rotation") or (0.0, 0.0, 0.0))],
@@ -405,6 +408,7 @@ class AssetMixin:
                     scale=node["transform"]["scale"])
             self.p_tex["u_model"].write(mb(M))
             tint = self._asset_effective_tint(node)     # Box colour x brightness
+            self.p_tex["u_tone"].value = tone_vec(node)  # yzw = gamma/contrast/sat
             for pi, part in enumerate(payload["parts"]):
                 rec = self._asset_gpu.touch(f"{node['sha']}:{pi}", part,
                                            self._frame_no,

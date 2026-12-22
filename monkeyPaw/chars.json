@@ -24712,23 +24712,23 @@
     ],
     "camera": {
         "position": {
-            "x": -62.85762001888895,
-            "y": 303.5238367715916,
-            "z": -250.27469886987578
+            "x": 126.40315447480319,
+            "y": 242.9847544505368,
+            "z": -280.27671365646495
         },
         "rotation": {
             "isEuler": true,
-            "_x": -0.6391555784750936,
-            "_y": -2.9590643653365305,
+            "_x": -0.5919528945528209,
+            "_y": 2.779318906148809,
             "_z": 0.0,
             "_order": "XYZ"
         }
     },
     "target": {
         "position": {
-            "x": -3.726005447394771,
-            "y": 61.405185059889874,
-            "z": 70.07818599748995
+            "x": 60.64020632103206,
+            "y": 118.21602959552474,
+            "z": -106.76014399183983
         }
     },
     "assets": [
@@ -24736,6 +24736,8 @@
             "file": "C:/Users/User/mindMapPython/assets/mrWhite.glb",
             "name": "mrWhite",
             "uid": "07760342-9ad9-5ab9-bad9-ce681ff5e5e2",
+            "kind": "glb",
+            "auto_fitted": false,
             "transform": {
                 "position": [
                     308.19074183532064,
@@ -24758,7 +24760,7 @@
             "message": "Mr. White",
             "has_light": true,
             "light_off": false,
-            "brightness": 1.91,
+            "brightness": 2.4,
             "text_size": 1.6320000000000001,
             "text_offset": [
                 0.0,
@@ -24780,12 +24782,17 @@
                 "textHexColorOverride": "#ffffff",
                 "boxHexColorOverride": "#ffffff"
             },
-            "subscene": ""
+            "subscene": "",
+            "notes": [],
+            "tags": [],
+            "documents": []
         },
         {
             "file": "C:/Users/User/mindMapPython/assets/mrsWhite.glb",
             "name": "mrsWhite",
             "uid": "d6a5d6c9-e64d-5650-b228-626afea30b0e",
+            "kind": "glb",
+            "auto_fitted": false,
             "transform": {
                 "position": [
                     37.99947408703055,
@@ -24830,12 +24837,17 @@
                 "textHexColorOverride": "#ffffff",
                 "boxHexColorOverride": "#ffffff"
             },
-            "subscene": ""
+            "subscene": "",
+            "notes": [],
+            "tags": [],
+            "documents": []
         },
         {
             "file": "C:/Users/User/mindMapPython/assets/herbert.glb",
             "name": "herbert",
             "uid": "2dc800a0-95ab-528b-9db3-4c9113c19953",
+            "kind": "glb",
+            "auto_fitted": false,
             "transform": {
                 "position": [
                     -236.30853231876566,
@@ -24880,12 +24892,17 @@
                 "textHexColorOverride": "#ffffff",
                 "boxHexColorOverride": "#ffffff"
             },
-            "subscene": ""
+            "subscene": "",
+            "notes": [],
+            "tags": [],
+            "documents": []
         },
         {
             "file": "C:/Users/User/mindMapPython/assets/Fakir.glb",
             "name": "Fakir",
             "uid": "fd4a4b7e-9e26-594d-a0bb-ddb31223c9d1",
+            "kind": "glb",
+            "auto_fitted": false,
             "transform": {
                 "position": [
                     225.55699952004267,
@@ -24930,12 +24947,17 @@
                 "textHexColorOverride": "#ffffff",
                 "boxHexColorOverride": "#ffffff"
             },
-            "subscene": ""
+            "subscene": "",
+            "notes": [],
+            "tags": [],
+            "documents": []
         },
         {
             "file": "C:/Users/User/mindMapPython/assets/morris.glb",
             "name": "morris",
             "uid": "113c1996-8186-5314-b2ac-7754c40a19d9",
+            "kind": "glb",
+            "auto_fitted": false,
             "transform": {
                 "position": [
                     -421.5446900937476,
@@ -24958,7 +24980,7 @@
             "message": "Herbert",
             "has_light": true,
             "light_off": false,
-            "brightness": 2.5,
+            "brightness": 2.74,
             "text_size": 1.78,
             "text_offset": [
                 14.0,
@@ -24980,12 +25002,17 @@
                 "textHexColorOverride": "#ffffff",
                 "boxHexColorOverride": "#ffffff"
             },
-            "subscene": ""
+            "subscene": "",
+            "notes": [],
+            "tags": [],
+            "documents": []
         },
         {
             "file": "C:/Users/User/mindMapPython/assets/companyMan.glb",
             "name": "companyMan",
             "uid": "9ccf1fef-f88a-4f9d-a0f3-1dedf5150f34",
+            "kind": "glb",
+            "auto_fitted": false,
             "transform": {
                 "position": [
                     -117.34047110087258,
@@ -25030,7 +25057,10 @@
                 "textHexColorOverride": "#ffffff",
                 "boxHexColorOverride": "#ffffff"
             },
-            "subscene": ""
+            "subscene": "",
+            "notes": [],
+            "tags": [],
+            "documents": []
         }
     ]
 }

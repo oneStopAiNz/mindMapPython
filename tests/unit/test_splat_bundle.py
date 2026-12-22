@@ -98,6 +98,22 @@ def test_chunks_are_draw_nodes_with_their_own_model_and_bounds(vp, bundle):
     assert len({d["sha"] for d in draws}) == 2
 
 
+def test_chunk_pseudo_nodes_mirror_the_parent_brightness(vp, bundle):
+    """C-popup regression: the brightness slider lives on the real node, but
+    the draw passes read u_tint off these per-chunk pseudo nodes — so every
+    LOD block must track the parent's value, and keep tracking it when the
+    slider moves again (pseudo nodes are cached across frames)."""
+    node = _add(vp, bundle)
+    assert _drive(vp, lambda: node["state"] == "ready")
+    node["brightness"] = 2.5
+    node["gamma"] = 1.4
+    draws = vp._bundle_draw_nodes()
+    assert [d["brightness"] for d in draws] == [2.5, 2.5]
+    assert [d["gamma"] for d in draws] == [1.4, 1.4]     # all four keys mirror
+    node["brightness"] = 0.4                       # slider moved next frame
+    assert all(d["brightness"] == 0.4 for d in vp._bundle_draw_nodes())
+
+
 def test_chunk_payloads_are_the_decoded_splats_minus_the_pivot(vp, bundle):
     """payload centre + pivot must reproduce the decoder's own output exactly."""
     node = _add(vp, bundle)

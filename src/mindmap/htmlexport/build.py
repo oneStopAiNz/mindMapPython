@@ -132,6 +132,10 @@ def _asset_payloads(entries, baker: AssetBaker, scene_dir: Path,
             "scale": _f3(node["transform"]["scale"]),
             "center": _f3(node["center"]), "half": _f3(node["half"]),
             "tint": _f3(node["tint"]),
+            # tone popup (b): [brightness, gamma, contrast, saturation] — the
+            # JS tex/splat fragments drive u_tone from it (neutral all-1.0)
+            "tone": [float(node.get(k, 1.0)) for k in
+                     ("brightness", "gamma", "contrast", "saturation")],
             "message": node["message"],
             "subKey": subkey_of(node["subscene"]),
             "textKey": text_key, "textModel": text_model,

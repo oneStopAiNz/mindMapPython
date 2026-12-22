@@ -158,6 +158,7 @@
     'in vec3 v_world; in vec3 v_normal; in vec2 v_uv;\n' +
     'uniform vec3 u_color; uniform vec3 u_camera_pos;\n' +
     'uniform sampler2D uTex; uniform int uUseTex;\n' +
+    'uniform vec4 u_tone;   // tone popup: y=gamma z=contrast w=sat (x rides u_color)\n' +
     'uniform int uPlCount; uniform vec3 uPlPos[24]; uniform vec3 uPlCol[24];\n' +
     'uniform float uLightDist; uniform float uFogDensity;\nout vec4 frag;\n' +
     'void main() {\n' +
@@ -181,6 +182,9 @@
     '    col += uPlCol[i] * att * max(dot(N, Lv / max(dl, 1e-5)), 0.0) * 0.08;\n' +
     '  }\n' +
     '  vec3 outc = albedo * (col * 0.7 + 0.18);\n' +
+    '  outc = (outc - 0.5) * u_tone.z + 0.5;\n' +
+    '  outc = pow(max(outc, vec3(0.0)), vec3(1.0 / max(u_tone.y, 0.01)));\n' +
+    '  outc = mix(vec3(dot(outc, vec3(0.2126, 0.7152, 0.0722))), outc, u_tone.w);\n' +
     '  float depth = length(v_world - u_camera_pos);\n' +
     '  float fog = 1.0 - exp(-uFogDensity * uFogDensity * depth * depth);\n' +
     '  frag = vec4(mix(outc, vec3(0.0), fog), alpha);\n}\n';
@@ -330,6 +334,7 @@
     'layout(location = 0) out vec4 frag;\n' +
     'layout(location = 1) out vec4 fragCov;\n' +
     'uniform vec3 uFogColor; uniform float uFogDensity; uniform float u_fog_off;\n' +
+    'uniform vec4 u_tone;             // tone popup: x=br y=gamma z=contrast w=sat\n' +
     'void main() {\n' +
     '  float dx = v_xy.x, dy = v_xy.y;\n' +
     '  float power = -0.5 * (v_conic.x * dx * dx + v_conic.z * dy * dy)\n' +
@@ -337,7 +342,11 @@
     '  if (power > 0.0) discard;\n' +
     '  float al = min(0.99, v_alpha * exp(max(power, -12.0)));\n' +
     '  if (al < 0.004) discard;\n' +
-    '  vec3 outc = max(v_col, 0.0);\n' +
+    '  vec3 outc = v_col * u_tone.x;\n' +
+    '  outc = (outc - 0.5) * u_tone.z + 0.5;\n' +
+    '  outc = pow(max(outc, vec3(0.0)), vec3(1.0 / max(u_tone.y, 0.01)));\n' +
+    '  outc = mix(vec3(dot(outc, vec3(0.2126, 0.7152, 0.0722))), outc, u_tone.w);\n' +
+    '  outc = max(outc, 0.0);\n' +
     '  float fog = (1.0 - exp(-uFogDensity * uFogDensity * v_fogd * v_fogd))\n' +
     '              * (1.0 - u_fog_off);\n' +
     '  outc = mix(outc, uFogColor, fog);\n' +

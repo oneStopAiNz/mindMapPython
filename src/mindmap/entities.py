@@ -457,12 +457,28 @@ class AssetEntity(SceneEntity):
         # (TOPIC.text_scale for a 100-unit-tall box), scaled to the model height.
         return max(0.02, TOPIC.text_scale * self.size() / 100.0)
 
-    # ---- GLB tint + brightness (the colour popup's Box row drives these) ----
+    # ---- asset tone: brightness + gamma + contrast + saturation ------------
+    TONE_KEYS = ("brightness", "gamma", "contrast", "saturation")
+
     def brightness(self) -> float:
         return float(self.get("brightness", 1.0))
 
     def set_brightness(self, b: float) -> None:
         self["brightness"] = max(0.0, float(b))
+
+    def tone(self) -> tuple:
+        """(brightness, gamma, contrast, saturation). Every component is
+        NEUTRAL at 1.0, so scenes saved before the tone dialog — or entries
+        missing any key — render exactly as they used to."""
+        return tuple(float(self.get(k, 1.0)) for k in AssetEntity.TONE_KEYS)
+
+    def set_tone(self, **kw) -> None:
+        """Write tone sliders onto the entity dict; None values are skipped.
+        gamma floors at 0.1 (pow's exponent guard); the rest clamp at 0."""
+        for k, v in kw.items():
+            if v is None:
+                continue
+            self[k] = max(0.1 if k == "gamma" else 0.0, float(v))
 
     def part_tint(self) -> tuple:
         """Multiplier applied to each GLB part's material colour: the Box colour
@@ -470,3 +486,10 @@ class AssetEntity(SceneEntity):
         box = self.colors()["box"]
         br = self.brightness()
         return tuple(min(4.0, float(c) * br) for c in box)
+
+
+def tone_vec(node) -> tuple:
+    """(brightness, gamma, contrast, saturation) of any asset-node mapping —
+    AssetEntity or plain dict (bundle chunk pseudo nodes). Missing keys read
+    1.0 = neutral, so pre-tone scenes keep their old look."""
+    return tuple(float(node.get(k, 1.0)) for k in AssetEntity.TONE_KEYS)

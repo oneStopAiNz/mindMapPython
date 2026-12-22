@@ -431,7 +431,7 @@ class AtlasDraw:
 
     def draw(self, atlas: SplatAtlasGpu, view, viewproj, model, viewport_px,
              focal_px, cam_pos, has_sh: bool, alpha_cut=0.008, max_radius=512.0,
-             fade_ranges=(), slim=False):
+             fade_ranges=(), slim=False, tone=(1.0, 1.0, 1.0, 1.0)):
         slim = slim and self.vao_attr is not None and atlas.tex_attr is not None
         p = self.prog_attr if slim else self.prog
         _set(p, "u_model", mb(np.ascontiguousarray(model, "f4")))
@@ -449,6 +449,7 @@ class AtlasDraw:
         _set(p, "u_alpha_cut", value=float(alpha_cut))
         _set(p, "u_max_radius", value=float(max_radius))
         _set(p, "u_fade", value=1.0)
+        _set(p, "u_tone", value=tuple(float(v) for v in tone))  # tone popup
         self.fade_uniform(p, sorted(fade_ranges, key=lambda r: r[0]))
         if slim:
             _set(p, "u_w_attr", value=atlas.w_attr)

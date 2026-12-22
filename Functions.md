@@ -244,7 +244,8 @@ CI live in `docs/captures/2026-12-22_ci_linux_xvfb.png` and
   `MINDMAP_FS_QT=1` (Qt-flags borderless; used on non-Windows/offscreen),
   `MINDMAP_FS_NATIVE=1` (legacy native fullscreen).
 - **Sliding overlay panels** (over the viewport, slide-in animation like the web popups):
-  - **ColorPanel** — Light / Text / Box rows + Apply/Cancel (§6.4).
+  - **ColorPanel** — Light / Text / Box rows + Apply/Cancel (§6.4); the Box
+    row is hidden for GLB / splat assets — they grade via the **Tone popup** `b` (§6.4b).
   - **TextPanel** — label editor with transform sliders (§6.6).
 - **ProgressOverlay**: floating animated wheel during scene loads **and the
   video → map distill** (§6.14), with staged labels ("Decoding scene data" →
@@ -517,6 +518,50 @@ viewport; **Apply** writes per-component hex overrides
 (`lightHexColorOverride` etc.) into the topic/asset's save data; **Cancel**
 restores the exact pre-open state. Works for both topics and GLB assets.
 
+**Asset mode** (2026-12-22): with a GLB **or splat** asset selected the panel
+drops the Box row entirely — assets have no box to recolour — and shows just
+the Light + Text colour rows (both still write their hex overrides, which the
+viewer honours for the label + point light). Tone correction moved to its own
+popup, §6.4b below.
+
+Apply/Cancel/undo behave exactly like the colour rows, and since the overrides
+already round-trip `scene.json`, the undo fingerprint and the HTML export bake,
+nothing else changed (§6.13).
+
+### 6.4b Tone (TonePanel, key `b`) — GLB + splat image corrections
+
+A separate sliding popup (Edit ▸ **Asset Tone…** / `b`, `app/tone_popup.py`)
+with **four independent sliders**, every one **neutral at 1.0** so scenes
+saved before this feature render pixel-identically:
+
+- **Brightness** 0.10×–4.00× — scales the diffuse colour.
+- **Gamma** 0.50–2.00 — `pow(colour, 1/gamma)`; lifts shadows/highlights.
+- **Contrast** 0.00–2.00 — pivoted at mid-grey `(c-0.5)k+0.5`.
+- **Saturation** 0.00–2.00 — mix toward luma (0 = greyscale, >1 = punchy).
+
+Only **assets** react (topics use the `c` colour popup). Live drag previews
+by writing the entity's additive `"brightness"/"gamma"/"contrast"/"saturation"`
+fields. Undo is scoped **per gesture**: grabbing a slider opens one edit
+scope, releasing commits it as its own undo step (the scope closes again, so
+`Ctrl+Z` works while the popup is open and a half-finished scrub never strands
+the scope), **Apply** settles the current drag + persists + closes, and
+**Cancel** reverts only the uncommitted gesture. All four keys sit in the
+asset undo fingerprint. `b` with a topic/empty selection says so in the status
+bar and touches nothing.
+
+Where each value renders: **GLB** — brightness folds into the existing part
+tint (`part_tint` → `u_color` × texture); gamma/contrast/saturation run in
+`FRAG_TEX` over the lit colour via one `u_tone` vec4 (brightness is the `.x`,
+already baked into `u_color`, so the tex fragment ignores `.x`). **Splats** —
+the whole `u_tone` vec4 (brightness × colour, then contrast/gamma/saturation)
+in `FRAG_SPLAT`, before fog; SOG bundle chunks mirror all four keys onto their
+pseudo-nodes each frame (§7.1a), so LOD captures correct with their parent.
+HTML export ships a per-asset `tone` [br,gamma,contrast,sat] quad that
+`mm-shaders.js` `FRAG_TEX`/`FRAG_SPLAT` consume via the same uniform, so the
+viewer matches the app (§6.13). Known edge: bundle chunks of ONE splat drawn
+in a single atlas call at IDENTICAL transforms share that draw's tone (first
+member's).
+
 ### 6.5 Transform gizmo (keys `w` `e` `r` `q`)
 
 - `w` translate, `e` rotate, `r` scale — enables + shows the gizmo on the
@@ -749,7 +794,9 @@ header buttons).
   skyline; every GLB parsed through the app's own `assets.glb` pipeline —
   geometry deduped by SHA1, textures re-encoded PNG-in-base64, D22 seating
   and D23 legacy-lift healing applied so models land exactly where the app
-  shows them; **splats baked in the app's exact GPU texture layout**
+  shows them, each entry carrying its baked box-tint × brightness `tint` and its
+   tone quad `tone` = [brightness, gamma, contrast, saturation] (both viewer
+   fragments drive `u_tone` from it, §6.4b); **splats baked in the app's exact GPU texture layout**
   (RGBA32F core / RGBA16F shape + SH from `render/splatpack.py`, deduped by
   SHA1, seated/healed identically, world AABBs included for picking, labels
   and lights); **SOG LOD bundles (`lod-meta.json`) bake as one static splat** —
@@ -1218,7 +1265,8 @@ structured knowledge fields:
   in-flight GLB as `loading` (was `queued` until the whole decode finished).
 - **Interactive** (D20): click-select (silhouette stroke, §4/§9), gizmo move/
   rotate/scale, double-click fly-to, `d` duplicate, `Delete` remove, `c`
-  colors, `t` label, `l` light — everything a topic can do.
+  colors (the Box row hides on assets — image grading lives in the **Tone
+  popup** `b`, §6.4b), `t` label, `l` light — everything a topic can do.
 - Manifests persist additively inside `scene.json` under `"assets"` — the old
   web app ignores the key harmlessly, so files stay bidirectionally compatible.
   Each entry now also carries a stable additive `"uid"` (see §6.12): an asset
@@ -1274,7 +1322,9 @@ structured knowledge fields:
   same spirit as the D23 legacy-lift strip above.
 - **Entity parity**: splats are full asset entities — click-select, gizmo
   move/rotate/scale, `d` duplicate, `Delete`, titles (`t`), image
-  attachments (§6.12), optional point lights (`l`), colours (`c`), sub-scene
+  attachments (§6.12), optional point lights (`l`), colours (`c`) and the
+  **Tone popup** (`b` — brightness/gamma/contrast/saturation applied to the
+  capture colours through the splat shader's `u_tone`, §6.4b), sub-scene
   links, and undo, all through the same `asset_nodes` machinery. Click-select
   obeys the §4 splat overlap rule: topics and GLB assets embedded in a
   cluster's AABB win over the cluster itself.
@@ -1480,6 +1530,12 @@ viewport); plan: `.opencode/plan/splatLODimplmentation.md`)
   block is the unit of GPU records and of LOD choice. Each leaf's slices sit in a
   different chunk file at every level, so a block's record is merged from several
   files.
+- **Draw nodes**: every on-screen block paints through a cached per-chunk pseudo
+  node (`viewport_splat_bundle._bundle_node`), never the asset node itself — so
+  per-node styling must be MIRRORED onto those dicts each frame for the draw
+  passes to see it: `cullable` and all four §6.4b **tone keys** ride this path
+  (LOD chunks grade with their parent's sliders; 2026-12-22 fix,
+  `test_chunk_pseudo_nodes_mirror_the_parent_brightness`).
 - **Loading**: the COARSEST LOD level of every block is loaded first (Stage A; the
   heavy bundle: 838,717 splats, ~1.2 s CPU on 4 worker threads) — that coarsest
   record set is the fallback the whole scene is on screen with, and it stays that
@@ -2054,7 +2110,8 @@ the tree forwards every press to the keymap/menu chain first (§2).
 | `s` | Toggle select/edit mode (gizmo + widget visibility) |
 | `f` | Focus selection — fly + record pose |
 | `l` | 1 node → toggle light · **2 topics → create link** |
-| `c` | Color popup (Light/Text/Box overrides) |
+| `c` | Color popup (Light/Text/Box overrides; Box row hides on assets, §6.4) |
+| `b` | Asset **Tone popup** — brightness · gamma · contrast · saturation (GLB + splat, §6.4b) |
 | `t` | Text popup (label + transform) |
 | `k` | Notes · Tags · Documents panel on the selected topic/asset/splat (§6.17) |
 | `m` | Apply animated glitch shader to selected topic |
@@ -2477,7 +2534,7 @@ viewport keys even when the gallery is open beside the 3D view.
 |---|---|
 | App entry / CLI | `src/mindmap/app/main.py` |
 | Exe packaging: spec, launcher, icon, build scripts | `packaging/` (`mindmapapp.spec`, `launcher.py`, `version.txt`), `scripts/build_exe.ps1` / `build_linux.sh` / `build_mac.sh`, `scripts/make_icon.py`; CI: `.github/workflows/release.yml`, proof gate `scripts/verify_shot.py`, remote-desktop check `scripts/verify_runpod.ps1`, handbook `docs/CI.md` |
-| Window shell, popups, actions | `src/mindmap/app/window.py` (+ popup glue `color_popup.py`, `text_popup.py`, fullscreen mode `fullscreen.py`, Transform-menu actions `window_transform.py`) |
+| Window shell, popups, actions | `src/mindmap/app/window.py` (+ popup glue `color_popup.py`, `tone_popup.py` (Tone popup `b`, §6.4b), `text_popup.py`, fullscreen mode `fullscreen.py`, Transform-menu actions `window_transform.py`) |
 | Scene Outliner dock (element tree, float/dock/maximize) | `src/mindmap/app/outliner.py` |
 | Outliner tree classes (branch-safe tree, Icon-column delegate) | `src/mindmap/app/outline_view.py` |
 | Menu bar + controls sheet | `src/mindmap/app/menubar.py` |

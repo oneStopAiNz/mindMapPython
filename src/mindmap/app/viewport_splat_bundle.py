@@ -39,6 +39,7 @@ from mindmap.assets.sog_lod import decode_slices, sample_positions
 from mindmap.assets.sog_lod_blocks import build_blocks
 from mindmap.assets.sog_lod_tree import is_bundle_path, load_lod_index
 from mindmap.assets.splat_math import _bbox_and_percentiles
+from mindmap.entities import AssetEntity
 from mindmap.render.matrix import trs
 
 BUNDLE_WORKERS = 4
@@ -397,6 +398,11 @@ class SplatBundleMixin:
         p = getattr(st, "prio", None)
         node["_lod_prio"] = float(p[key[1]]) if p is not None else 0.0
         node["cullable"] = bool(parent.get("cullable", True))
+        # The tone keys (brightness/gamma/contrast/saturation) live on the real
+        # node; the chunk pseudo-node is what the draw passes read for u_tone,
+        # so mirror all four every frame (2026-12-22: LOD chunks stayed dark).
+        for k in AssetEntity.TONE_KEYS:
+            node[k] = float(parent.get(k, 1.0))
         if node.get("sha") == payload["sha"] and node.get("_mk") == mk:
             return node                                   # geometry unchanged since last frame
         A, t = model[:3, :3], model[:3, 3]
