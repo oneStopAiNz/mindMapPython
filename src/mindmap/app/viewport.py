@@ -55,6 +55,7 @@ from mindmap.app.viewport_outline import OutlineMixin
 from mindmap.app.viewport_paint import PaintMixin
 from mindmap.app.viewport_pick import PickMixin
 from mindmap.app.viewport_postfx import PostFxMixin
+from mindmap.app.video_overlay import OverlayMixin
 from mindmap.app.viewport_relayout import RelayoutMixin
 from mindmap.app.viewport_diag import DiagMixin
 from mindmap.app.viewport_lod_rings import LodRingsMixin
@@ -94,7 +95,7 @@ __all__ = [
 class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
                SplatUploadMixin, SplatRefineMixin, SplatLodMixin, SplatMixin,
                SplatPickMixin, AssetJobMixin, AssetMixin,
-                PostFxMixin, PaintMixin,
+                PostFxMixin, PaintMixin, OverlayMixin,
                OutlineMixin, PickMixin, RelayoutMixin, ActionsMixin,
                MetaMixin,
                GizmoMixin, HistoryMixin, QOpenGLWidget):
@@ -324,6 +325,8 @@ class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
 
     # ------------------------------------------------------------------ qt events
     def mousePressEvent(self, e):
+        if self._ov_guard_press(e):   # overlay playback: click dismisses
+            return
         if not self.ctx:
             return
         if self.walk.active and e.button() == Qt.RightButton:
@@ -364,6 +367,8 @@ class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
             self.update()
 
     def mouseMoveEvent(self, e):
+        if self._ov_guard_move():
+            return
         x, y = e.position().x(), e.position().y()
         if self._gizmo_dragging:
             o, d = self._ray(x, y)
@@ -423,6 +428,8 @@ class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
         self._drag = None
 
     def mouseDoubleClickEvent(self, e):
+        if self._ov_guard_press(e):
+            return
         if self.walk.active:
             if self.splat_pivot_double(e):   # pivot + turn to face the splat
                 return
@@ -477,6 +484,8 @@ class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
         return res
 
     def wheelEvent(self, e):
+        if self._ov_guard_wheel():
+            return
         if self.walk.active:
             self.walk.speed_step(e.angleDelta().y())
             self.update()

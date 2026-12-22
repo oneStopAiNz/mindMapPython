@@ -138,6 +138,11 @@ def install_menus(window) -> dict:
     add(m, "&Import Video → Mind Map…", window.act_import_video,
         shortcut="Ctrl+Shift+V")
     m.addSeparator()
+    # F9 snapshot.png w/ embedded render camera; load = same view + video
+    # playing in the viewport after the metadata fade (app/snapshot.py §6.18)
+    add(m, "Save Viewport Snap&shot…", window.act_snapshot)
+    add(m, "Loa&d Snapshot + Play Video…", window.act_load_snapshot)
+    m.addSeparator()
     # self-sustaining read-only viewer: scenes + sub-scenes + GLB data inline
     add(m, "Export &HTML Viewer…", window.act_export_html,
         shortcut="Ctrl+Shift+H")
@@ -278,6 +283,19 @@ def install_menus(window) -> dict:
     m = bar.addMenu("&Help")
     add(m, "Mouse && Shortcuts…", window.show_controls_help)
     return toggles
+
+
+def sync_splat_lod_cap(window, cap) -> None:
+    """Tick the View ▸ Max Splat LOD radio to match a cap set outside the menu
+    (the ``--lod`` boot flag): None/0 = *No cap* (cap 0 restricts nothing),
+    1..6 = that level. QActionGroup never sees this click, so block signals."""
+    from mindmap.app.viewport_splat_lod import SPLAT_LOD_CAP_NONE
+    acts = (getattr(window, "menu_actions", None) or {}).get("splat_lod_cap") or {}
+    key = SPLAT_LOD_CAP_NONE if not cap else str(int(cap))
+    for value, act in acts.items():
+        act.blockSignals(True)
+        act.setChecked(value == key)
+        act.blockSignals(False)
 
 
 def show_controls_dialog(parent) -> None:

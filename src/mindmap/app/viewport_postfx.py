@@ -118,21 +118,36 @@ class PostFxMixin:
         self._quad_vaos[id(self.p_seloutline)].render(moderngl.TRIANGLES)
         ctx.enable(moderngl.DEPTH_TEST)
 
+        # snapshot/video overlay playback (app/video_overlay.py) on top of the
+        # final buffer, so screen AND the grab below see exactly the same frame
+        hook = getattr(self, "_paint_overlay", None)
+        if hook is not None:
+            hook(ctx, w, h)
+
         # present: blit final -> Qt's bound framebuffer
         ctx.copy_framebuffer(qt_fb, self._final_rt)
 
-        # pending frame grab (CI smoke / golden harness) — reads the final buffer,
-        # i.e. exactly what was blitted to screen this frame
+        # pending frame grab (CI smoke / golden harness / F9 snapshot) — reads
+        # the final buffer, i.e. exactly what was blitted to screen this frame
         grab = getattr(self, "_grab", None)
         if grab:
-            from PySide6.QtGui import QImage
-            path, on_done = grab
+            path, on_done, meta = grab
             self._grab = None
             try:
                 data = self._final_tex.read()
                 arr = np.frombuffer(data, np.uint8).reshape(h, w, 4)[::-1]
-                img = QImage(arr.tobytes(), w, h, 4 * w, QImage.Format_RGBA8888).copy()
-                ok = img.save(path, "PNG")
+                if meta:
+                    from mindmap.app import snapshot as _snap
+                    meta = dict(meta)
+                    meta.update(width=w, height=h,
+                                device_pixel_ratio=float(self.devicePixelRatio()))
+                    ok = _snap.save_rgba_png(
+                        path, np.ascontiguousarray(arr).tobytes(), w, h, meta)
+                else:
+                    from PySide6.QtGui import QImage
+                    img = QImage(arr.tobytes(), w, h, 4 * w,
+                                 QImage.Format_RGBA8888).copy()
+                    ok = img.save(path, "PNG")
             except Exception as ex:
                 print(f"[grab] {ex}")
                 ok = False

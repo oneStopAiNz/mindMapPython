@@ -21,8 +21,10 @@ packaging/MindMapApp.png
 !assets/mrWhite.glb
 !assets/parlour_00001.glb
 monkeyPaw/
+heavySplatsLOD/
 .pytest_cache/
 .coverage
+.versions/
 *.log
 *.html
 *.exe

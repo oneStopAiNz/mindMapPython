@@ -175,10 +175,37 @@ def test_cli_export_html_lod(tmp_path, monkeypatch):
     assert meta["payloads"][node["sha"]]["n"] == 1000
 
 
-def test_cli_lod_requires_export_html(tmp_path):
+def test_cli_lod_boots_gui_with_cap(tmp_path, monkeypatch):
+    """Without --export-html, --lod is the scene-load Max Splat LOD cap: it
+    passes validation and reaches gui() (which pins the viewport cap)."""
+    import mindmap.app.main as m
+    seen = {}
+
+    def fake_gui(*args, **kwargs):
+        seen["args"] = args
+        return 0
+    monkeypatch.setattr(m, "gui", fake_gui)
+    rc = cli_main([str(tmp_path / "s.json"), "--lod", "3"])
+    assert rc == 0 and seen["args"][4] == 3          # positional splat_lod
+
+
+@pytest.mark.parametrize("bad", ["7", "42"])
+def test_cli_lod_rejects_above_six(tmp_path, bad):
     with pytest.raises(SystemExit) as e:
-        cli_main(["--lod", "2"])
+        cli_main([str(tmp_path / "s.json"), "--lod", bad])
     assert e.value.code == 2
+
+
+def test_cli_lod_with_export_allows_high_level(tmp_path, monkeypatch):
+    """Export keeps its own semantics: out of the GUI range is fine, the
+    bake clamps to the bundle's own level count (tiny fixture = 2 levels)."""
+    monkeypatch.chdir(tmp_path)
+    root = _bundle_scene(tmp_path, [_entry()])
+    out = tmp_path / "cli.html"
+    assert cli_main([str(root), "--export-html", str(out), "--lod", "9"]) == 0
+    meta, _ = _read_meta(out)
+    node = meta["scenes"]["root.json"]["assets"][0]
+    assert meta["payloads"][node["sha"]]["n"] == 456   # L9 clamped to L1
 
 
 def test_cli_lod_rejects_negative(tmp_path):

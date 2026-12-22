@@ -25955,23 +25955,23 @@
     ],
     "camera": {
         "position": {
-            "x": -1349.1690063231279,
-            "y": 52.60430105055636,
-            "z": -16.612190292744064
+            "x": -1360.3225465847208,
+            "y": 53.047903041233745,
+            "z": -59.59097511910762
         },
         "rotation": {
             "isEuler": true,
-            "_x": -0.6339790580217244,
-            "_y": -2.590634662689969,
+            "_x": 0.12299191423580876,
+            "_y": -2.3713889418126546,
             "_z": 0.0,
             "_order": "XYZ"
         }
     },
     "target": {
         "position": {
-            "x": -1338.6456109774695,
-            "y": 37.824877641116124,
-            "z": 0.5150603860539746
+            "x": -1357.5584594742388,
+            "y": 53.53863130260896,
+            "z": -56.74158777808931
         }
     },
     "assets": [
@@ -26228,6 +26228,60 @@
             "gamma": 1.0,
             "contrast": 1.0,
             "saturation": 1.0,
+            "text_size": 1.0,
+            "text_offset": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "text_rotation": [
+                0.0,
+                0.0,
+                0.0
+            ],
+            "color": [
+                1.0,
+                1.0,
+                1.0
+            ],
+            "overrides": {},
+            "subscene": "",
+            "notes": [],
+            "tags": [],
+            "documents": []
+        },
+        {
+            "file": "C:/Users/User/mindMapPython/assets/wall_female_frozen_01.glb",
+            "name": "wall_female_frozen_01",
+            "uid": "3f169ff0-ad51-4fc3-9421-49b1ac1ad939",
+            "kind": "glb",
+            "auto_fitted": false,
+            "transform": {
+                "position": [
+                    -1333.90853230234,
+                    48.679748080743025,
+                    -40.76605537177936
+                ],
+                "rotation": [
+                    0.0,
+                    -2.3688622153447314,
+                    0.0
+                ],
+                "scale": [
+                    14.424484700165188,
+                    14.424484700165188,
+                    14.424484700165188
+                ]
+            },
+            "visible": true,
+            "cullable": true,
+            "message": "",
+            "has_light": true,
+            "light_off": false,
+            "brightness": 0.91,
+            "gamma": 1.49,
+            "contrast": 0.95,
+            "saturation": 1.34,
             "text_size": 1.0,
             "text_offset": [
                 0.0,

@@ -24,7 +24,7 @@ EXPECTED_ACTIONS = {
     "tour_child_back", "tour_child_forward",
     "pose_prev", "pose_next", "commit_text",
     "toggle_fullscreen", "exit_fullscreen", "toggle_diagnostics",
-    "toggle_lod_rings", "toggle_walk",
+    "toggle_lod_rings", "toggle_walk", "save_snapshot",
 }
 
 
@@ -97,6 +97,24 @@ def test_fullscreen_keys_bound():
     assert km.dispatch("Escape") == "exit_fullscreen"
     assert km.dispatch("F12") == "toggle_fullscreen"
     assert hits == ["exit", "toggle"]
+
+
+def test_snapshot_key_bound():
+    """App addition (2026-12-22): F9 saves the snapshot.png with the render
+    camera embedded (§6.18). Suppressed while a popup is open, like the other
+    bare keys — it is NOT in NEVER_SUPPRESSED."""
+    rows = [b for b in SPEC_BINDINGS if b.action == "save_snapshot"]
+    assert [b.key for b in rows] == ["F9"]
+    assert rows[0].when == ()
+    assert "F9" in GLOBAL_KEYS
+    km = Keymap()
+    hits = []
+    km.handlers["save_snapshot"] = lambda: hits.append("snap")
+    assert km.dispatch("F9") == "save_snapshot"
+    assert hits == ["snap"]
+    km.state["show_text_popup"] = True
+    assert km.dispatch("F9") is None            # popup guard
+    assert hits == ["snap"]
 
 
 def test_every_expected_action_is_bound():

@@ -145,7 +145,13 @@ class FullscreenMixin:
             return False
         try:
             u = ctypes.windll.user32
-            if self.isMaximized():
+            # Record the maximized state BEFORE showNormal(): afterwards
+            # GetWindowPlacement reports SW_SHOWNORMAL and the restore would
+            # drop a maximized window to its normal rect — the "window snaps
+            # back to default size after the snapshot F12 dance" bug
+            # (2026-12-22; the docstring here always promised the round trip).
+            was_max = self.isMaximized()
+            if was_max:
                 self.showNormal()            # keep placement bookkeeping sane
             hwnd = wintypes.HWND(int(self.winId()))
             pl = _WINDOWPLACEMENT()
@@ -167,7 +173,7 @@ class FullscreenMixin:
                            rc.left, rc.top,
                            rc.right - rc.left, rc.bottom - rc.top - inset,
                            SWP_FRAMECHANGED | SWP_NOACTIVATE)
-            self._fs_win32 = (hwnd.value, style, pl)
+            self._fs_win32 = (hwnd.value, style, pl, was_max)
             return True
         except Exception:
             return False
@@ -222,7 +228,7 @@ class FullscreenMixin:
         self.set_status("fullscreen off — window chrome restored")
 
     def _fs_win32_leave(self):
-        hwnd, style, pl = self._fs_win32
+        hwnd, style, pl, was_max = self._fs_win32
         self._fs_win32 = None
         try:
             u = ctypes.windll.user32
@@ -231,9 +237,12 @@ class FullscreenMixin:
             u.SetWindowPos(h, wintypes.HWND(HWND_NOTOPMOST), 0, 0, 0, 0,
                            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE
                            | SWP_NOACTIVATE)
-            # Placement round-trips the saved normal rect AND show state
-            # (SW_SHOWNORMAL vs SW_SHOWMAXIMIZED) in one call.
+            # Placement restores the saved normal rect; the show state needs
+            # its own call because _fs_win32_enter read the placement AFTER
+            # showNormal(), so pl.showCmd is SW_SHOWNORMAL by construction.
             u.SetWindowPlacement(h, ctypes.byref(pl))
+            if was_max:
+                self.showMaximized()
         except Exception:
             self.showNormal()
 

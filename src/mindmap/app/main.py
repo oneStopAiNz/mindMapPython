@@ -1,6 +1,6 @@
 """MindMapApp entry point.
 
-    mindmapapp [--check] [--screenshot out.png] [scene.json]
+    mindmapapp [--check] [--screenshot out.png] [scene.json] [--lod N]
     mindmapapp [scene.json] --export-html out.html [--split] [--lod N]
 
 --check        headless self-test (deps, bundled assets, contract values)
@@ -10,8 +10,13 @@
                geometry, textures, colours, cameras, SOG LOD bundles baked to
                one splat level) into one self-sustaining HTML viewer file,
                then exit — no window, no GPU context
---lod          with --export-html: bundle LOD level to bake (0 = finest;
-               default = each bundle's coarsest, like the app's Stage A)
+--lod N        SOG LOD level. With --export-html: the bundle level to bake
+               (0 = finest; default = each bundle's coarsest, like the app's
+               Stage A; clamped to the bundle). Alone with a GUI scene boot:
+               0..6 pins View ▸ Max Splat LOD before the scene loads — nothing
+               finer than LN is ever decoded or drawn, so adaptive loading
+               ramps between the coarsest fallback and LN (0 = full detail,
+               6 = coarsest only)
 
 When scene.json is given, the default boot map (topics + skyline fillers) is
 never built; the file streams in through the floating progress wheel
@@ -138,7 +143,8 @@ def export_cli(scene: str | None, out: str, split: bool = False,
 
 
 def gui(scene: str | None = None, screenshot: str | None = None,
-        assets: str | None = None, perf: int = 0) -> int:
+        assets: str | None = None, perf: int = 0,
+        splat_lod: int | None = None) -> int:
     from PySide6.QtCore import QTimer
     from PySide6.QtGui import QSurfaceFormat
     from PySide6.QtWidgets import QApplication
@@ -158,6 +164,17 @@ def gui(scene: str | None = None, screenshot: str | None = None,
     win = MainWindow(boot_scene=scene is None)
     win.show()
     win.refine_status = RefineStatus(win, win.viewport)     # splat LOD status-bar line
+
+    # --lod N on a GUI boot: pin View ▸ Max Splat LOD BEFORE any bundle can
+    # load, so the scene streams straight into the capped ramp (same cap the
+    # menu sets; 0 = finest = unrestricted). The menu radio is ticked to match.
+    if splat_lod is not None:
+        from mindmap.app.menubar import sync_splat_lod_cap
+        cap = win.viewport.set_splat_lod_cap(splat_lod)
+        sync_splat_lod_cap(win, cap)
+        print(f"[lod] max splat LOD: "
+              + ("no cap (all levels)" if cap is None or cap == 0
+                 else f"finest loaded L{cap}"))
 
     # headless/CI video distill: MINDMAP_VIDEO_IMPORT=<video>[;<out.json>] runs
     # the full pipeline at boot, then opens the generated scene (app/videoimport.py)
@@ -300,21 +317,25 @@ def main(argv: list[str] | None = None) -> int:
                     help="with --export-html: write the data as a <name>.bin "
                          "sidecar next to a small html (keep them together)")
     ap.add_argument("--lod", type=int, default=None, metavar="N",
-                    help="with --export-html: SOG LOD bundle level to bake "
-                         "(0 = finest ... bundle's coarsest by default)")
+                    help="SOG LOD level. With --export-html: the bundle level "
+                         "to bake (0 = finest … default = each bundle's "
+                         "coarsest). Alone with a GUI scene load: pins View ▸ "
+                         "Max Splat LOD to N (0..6, 0 = finest … 6 = coarsest "
+                         "only) before any bundle decodes.")
     args = ap.parse_args(argv)
 
     if args.lod is not None:
-        if not args.export_html:
-            ap.error("--lod requires --export-html")
-        if args.lod < 0:
-            ap.error("--lod must be 0 or greater (0 = finest level)")
+        if args.export_html:
+            if args.lod < 0:
+                ap.error("--lod must be 0 or greater (0 = finest level)")
+        elif not 0 <= args.lod <= 6:
+            ap.error("--lod must be 0..6 (0 = finest, 6 = coarsest only)")
     if args.check:
         return check()
     if args.export_html:
         return export_cli(args.scene, args.export_html, args.split,
                           args.assets, args.lod)
-    return gui(args.scene, args.screenshot, args.assets, args.perf)
+    return gui(args.scene, args.screenshot, args.assets, args.perf, args.lod)
 
 
 if __name__ == "__main__":

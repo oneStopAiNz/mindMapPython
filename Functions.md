@@ -26,6 +26,7 @@ Primary sources: `docs/parity-spec.md` (historical recovery record),
 .venv\Scripts\python -m mindmap.app.main tmp\scene200.json --perf 150   # render N frames, print perf stats, exit
 .venv\Scripts\python -m mindmap.app.main monkeyPaw.json --export-html viewer.html  # headless HTML viewer export, then exit
 .venv\Scripts\python -m mindmap.app.main heavySplatsLOD.json --export-html out.html --split --lod 4  # bake bundle LOD 4 (0=finest) into a split viewer
+.venv\Scripts\python -m mindmap.app.main heavySplatsLOD.json --lod 6   # GUI boot: pin View ▸ Max Splat LOD to L6 (coarsest only) before the scene loads
 ```
 (`src/mindmap/app/main.py`)
 
@@ -88,7 +89,10 @@ HDR/colour-flip fix), `MINDMAP_SPLAT_ATLAS=off|check|draw` (overrides the
 `MINDMAP_SPLAT_TIMER=1` (opts INTO the GL_TIME_ELAPSED stage-timer queries —
 the `splat_sort_gpu_ms`/`splat_draw_gpu_ms` stats — which are OFF by default
 because open query pairs turn a recoverable desktop GPU hiccup into a process
-abort; benches/harnesses set it themselves — §7.1a).
+abort; benches/harnesses set it themselves — §7.1a),
+`MINDMAP_SNAPSHOT_FADE=<seconds>` (default 3.0 — the viewport→first-video-frame
+fade duration **embedded into every F9 snapshot's metadata**; a loaded PNG's
+own value always wins at playback — §6.18).
 
 Local-AI environment variables (video distill, §6.14): `MINDMAP_OLLAMA_URL`
 (chat/distill server, default `http://127.0.0.1:11434`), `MINDMAP_OLLAMA_TIMEOUT`
@@ -201,10 +205,10 @@ CI live in `docs/captures/2026-12-22_ci_linux_xvfb.png` and
   | LOAD | Load scene → file dialog (opens to the web corpus folder) |
   | OUTLINER | Toggles the Scene Outliner window (§2, "Scene Outliner") |
 - **Native menu bar** (replaces the web app's blue floating-button rail, D25):
-  - **File**: Save Scene… `Ctrl+S` · **Update Scene** `Ctrl+U` (overwrite the current file, archiving the old copy in `.versions/`, §10) · Load Scene… `Ctrl+O` · Go Back `Alt+Left` / Scene Home `Alt+Home` / Go Forward `Alt+Right` (§6.11) · Add 3D Assets… `Ctrl+I` (GLB + splats, §7) · **Import Video → Mind Map…** `Ctrl+Shift+V` (§6.14) · **Export HTML Viewer…** `Ctrl+Shift+H` (§6.13) · Exit `Ctrl+Q`
+  - **File**: Save Scene… `Ctrl+S` · **Update Scene** `Ctrl+U` (overwrite the current file, archiving the old copy in `.versions/`, §10) · Load Scene… `Ctrl+O` · Go Back `Alt+Left` / Scene Home `Alt+Home` / Go Forward `Alt+Right` (§6.11) · Add 3D Assets… `Ctrl+I` (GLB + splats, §7) · **Import Video → Mind Map…** `Ctrl+Shift+V` (§6.14) · **Save Viewport Snapshot…** `F9` / **Load Snapshot + Play Video…** (§6.18) · **Export HTML Viewer…** `Ctrl+Shift+H` (§6.13) · Exit `Ctrl+Q`
   - **Edit**: Undo `Ctrl+Z` · Redo `Ctrl+Shift+Z` · Add Topic… `Ctrl+T` · Duplicate `Ctrl+D` · Delete · Focus Selection `Ctrl+F` · **Re-Arrange Map** `Ctrl+R` (by video time) / **scene order** `Ctrl+Shift+R` (§6.15) · **Re-Arrange Map Tuning…** (spring-knob popup, §6.15) · **Camera Clipping Planes…** (§6.16) · Edit Text · Topic Color · **Attach Images…** `Ctrl+Shift+I` (`i`) (§6.12) · **Sub-Scene (open/create)** `Ctrl+Shift+O` (§6.10) · **Jump to Video Point** `Ctrl+Shift+B` (`v`) (§6.14)
   - **Transform**: Translate/Rotate/Scale gizmo · **Pure Select (hide gizmo)** `q` (checkable, 2026-12-19) · Local/World space toggle `Ctrl+Shift+Q` · Gizmo Bigger `Ctrl++` · Gizmo Smaller `Ctrl+-` · Gizmo Size Reset `Ctrl+0`
-  - **View** (checkable, kept in sync with keyboard state): Camera Home `Ctrl+H` · **Fullscreen Viewport** `F12` (§2) · Show Link Helpers `Ctrl+L` · Select/Edit Mode `Ctrl+E` · Screen-Space Panning `Ctrl+Shift+S` · **Free Zoom** (§8) · Shadow Toggle (SAO) `Ctrl+A` · **Black Fog** `Ctrl+B` (§9) · **Splat Detail ▸ Full / Balanced / Fast / Adaptive 60 / Adaptive 120** radio (§7.1) · **Max Splat LOD ▸ No cap / L1…L6** radio — finest level loaded (§7.1a) · **Image Gallery…** `Ctrl+Shift+G` (§6.12) · **Scene Outliner** `Ctrl+G` (the checkmark mirrors the window state — closing it from its own title bar unticks it too)
+  - **View** (checkable, kept in sync with keyboard state): Camera Home `Ctrl+H` · **Fullscreen Viewport** `F12` (§2) · Show Link Helpers `Ctrl+L` · Select/Edit Mode `Ctrl+E` · Screen-Space Panning `Ctrl+Shift+S` · **Free Zoom** (§8) · Shadow Toggle (SAO) `Ctrl+A` · **Black Fog** `Ctrl+B` (§9) · **Splat Detail ▸ Full / Balanced / Fast / Adaptive 60 / Adaptive 120** radio (§7.1) · **Max Splat LOD ▸ No cap / L1…L6** radio — finest level loaded (§7.1a; the boot CLI `--lod N` preselects it, §1) · **Image Gallery…** `Ctrl+Shift+G` (§6.12) · **Scene Outliner** `Ctrl+G` (the checkmark mirrors the window state — closing it from its own title bar unticks it too)
   - **Help**: Mouse && Shortcuts… — a controls sheet **generated live from the keymap**, so it can never drift from actual bindings.
 - **Status bar**: every action reports there (selections, edits, imports, undo state).
 - **Fullscreen viewport mode (`F12`)** (`app/fullscreen.py`, 2026-12-14): F12
@@ -232,7 +236,10 @@ CI live in `docs/captures/2026-12-22_ci_linux_xvfb.png` and
   `SetWindowPos` to the monitor rect **minus a 1px inset**, and a
   `DWMWA_MPO_PREFERENCE = NEVER` window attribute around the mode (best
   effort on older Windows builds). Exit restores style + `GetWindowPlacement`
-  (normal rect or maximized). Bonus: the Qt-side
+  (normal rect or maximized — since 2026-12-22 the win32 path records the
+  maximized state BEFORE its `showNormal()`; before that it read placement
+  afterwards and silently dropped maximized, which the F9 snapshot/replay dance
+  exposed as "window reset to its default size"). Bonus: the Qt-side
   `QWindowsWindow::setGeometry: Unable to set geometry … margins` warning
   came from the recreation path's frame negotiation and cannot occur here.
   Note: an automatic "switch HDR back" safety net is not possible on affected
@@ -874,8 +881,10 @@ header buttons).
   beside the scene, unsaved boot scene exports the LIVE state; queued GLBs
   and splats are pumped first so no model is skipped). CLI runs fully
   headless: `mindmapapp scene.json --export-html out.html [--split] [--lod N]`
-  (`--lod` needs `--export-html`; bundle level 0 = finest … default = each
-  bundle's coarsest). Large graphs are
+  (`--lod` bundle level 0 = finest … default = each
+  bundle's coarsest, clamped to what the bundle holds; used **without**
+  `--export-html` the same `--lod N` (0..6) instead pins the GUI boot's
+  View ▸ Max Splat LOD cap before the scene loads — §7.1a). Large graphs are
   large (the monkeyPaw set ≈ 250 MB html; one 395 k-splat capture adds
   ≈ 66 MB of raw texel bytes ≈ a 67 MB inline file): `--split` writes a
   `<name>.bin` gzipped sidecar instead — keep the pair together and open it
@@ -1235,6 +1244,98 @@ structured knowledge fields:
 
 ---
 
+### 6.18 Viewport snapshot + in-viewport video playback (`F9` · File ▸ …)
+
+(`app/snapshot.py` + `app/video_overlay.py` + `app/overlay_session.py`, added
+2026-12-22 — the video-diffusion round trip)
+
+**Capture (`F9`, or File ▸ Save Viewport Snapshot…)** briefly enters the F12
+fullscreen viewport (§2), saves the next painted frame at the monitor's full
+device resolution as `snapshot.png` (save dialog, default name; collisions
+grow `-2`, `-3`, …) and restores exactly the window state that was visible
+before. The PNG is an ordinary picture for every tool — what makes it a
+round-trip token is a `tEXt` chunk under the keyword **`MindMapCamera`**:
+JSON with the complete render state at capture time — `position` + `target`
+(the same shape scene.json's camera uses), `distance` / `elevation_deg` /
+`azimuth_deg`, `fov`, the `near`/`far` clip planes (§6.16), the `free_zoom` +
+`screen_space_panning` flags, `fog` / `shadow`, `width` / `height` /
+`device_pixel_ratio`, `scene` + `video` references, an ISO `saved` stamp and
+the **`fade_seconds`** the later replay should use (default 3.0,
+`MINDMAP_SNAPSHOT_FADE` overrides at capture, §1). CLI smoke captures
+(`--screenshot`, golden harness) keep writing plain PNGs.
+
+**The loop:** feed `snapshot.png` into any image→video diffusion model — it
+reads the pixels and ignores the chunk.
+
+**Playback (File ▸ Load Snapshot + Play Video…)** runs the replay in the
+**same F12 fullscreen the capture used** (a windowed viewport has a different
+projection aspect, which is why a plain restore never looked like the saved
+view). Precisely:
+
+1. clip planes, screen-pan, fog and SAO return as captured, and the mode
+   enters F12 (the replay waits until the viewport really covers the monitor,
+   the same settle rule as capture);
+   **band-yank guard**: the free-zoom band is assigned *directly* (never via
+   `set_free_zoom`, which re-clamps — the 2026-12-22 "camera moves away first"
+   bug: a close-in splat capture at distance 4 with the flag off yanked the
+   live camera to the spec 100 before the walk even began), and the band is
+   widened to free whenever the stored distance is outside 100..800 so the
+   captured pose is both reachable and stable afterwards;
+2. finds the generated clip **beside the PNG with the same stem**
+   (`snapshot.mp4` — `.mov`/`.mkv`/`.webm`/`.m4v`/`.avi` also match), else
+   asks with a file picker;
+3. two gates arm the dissolve, running **concurrently**:
+   * **the camera WALKS to the stored pose** — a 1.15 s glide eased with the
+     app's exponential.InOut, stepped by the overlay's own 16 ms pump with
+     capped dt (it deliberately does NOT ride the shared tween system, whose
+     irregular dt collapsed the move into one visible jump), writing distance
+     directly so in-splat poses at d<100 land exactly. Azimuth is compared
+     **modulo 2π** (orbiting accumulates unwrapped radians while the metadata
+     stores the atan2 branch, so a repeat load with an unmoved camera starts
+     instantly, zero motion, instead of sweeping a full turn); and
+   * the player primes its **frame 0** — `play()` MUTED on LoadedMedia, with
+     the `pause()` issued from the first delivered frame's callback (a
+     same-tick `play()`+`pause()` is optimised away by the FFmpeg backend and
+     delivered nothing — the fade then always started via the timeout, which
+     read as a missing fade; 2026-12-22 fix);
+   **the PNG's pixels are deliberately never rendered — it is a selector and
+   holder for the camera pose/rotation only.** Once both gates land the
+   viewport **fades into the video's frame 0 over `fade_seconds`**
+   (smoothstep; a diffusion clip starts on the snapshot frame, so the
+   dissolve is seamless; overlay-tick deltas are capped at 100 ms so a lag
+   spike can never skip the ramp forward); no frame after 2.5 s → the fade
+   starts anyway. PNGs that embedded `fade_seconds` ≤ 0.05 (captured during
+   the menu-bool bug era) are floored to the documented 3 s default on
+   replay. When the fade completes, unmuted `play()` rolls the clip;
+4. the video **FILLS the viewport edge-to-edge** (no letterbox — replay
+   geometry matches the capture by construction): QtMultimedia frames
+   (`QMediaPlayer` + `QAudioOutput` + `QVideoSink`, audio plays) convert to
+   RGBA and upload inside the paint pass to a full-viewport quad composited
+   onto the final buffer right before the present blit;
+5. the clip plays **exactly once**; media end then fades back to the live
+   viewport, **leaves the replay fullscreen** and restores the pre-load
+   window state **including the maximized flag** (§2), camera parked at the
+   snapshot pose (`Ctrl+H` home).
+   **Esc or a click** fades out at any time (cancelling a still-running walk).
+   A clip that fails to decode fades straight back with a status note. If no
+   video exists **and** the picker is cancelled, only the camera walks — no
+   overlay, no fullscreen.
+
+Playback decodes with Qt's bundled FFmpeg backend on this machine, so
+`[av1_mf]/[hevc_mf] could not find any MFT` chatter and the `Input #0 …`
+stream dump in the console are the backend probing codecs — harmless, not
+errors.
+
+Tests: `tests/unit/test_snapshot.py` (metadata round-trip, restore ordering,
+animate-vs-snap pose handling, **band-widen no-yank regression**, capture
+state machine, sibling detection, camera-only fallback) and
+`tests/unit/test_video_overlay.py` (two-gate loading/fade machine, smooth
+eased-glide + exact-landing regression, azimuth 2π-wrap, frame-0 priming +
+timeout fallback, fake-injected player, the copied-frame use-after-free
+regression, overlay lifecycle).
+
+---
+
 ## 7. GLB assets & Gaussian splats
 
 (`viewport_assets.py`, `viewport_asset_job.py`, `viewport_splats.py`, `assets/`, `AssetImportDialog`)
@@ -1448,7 +1549,14 @@ structured knowledge fields:
   finer than it; blocks keep drawing their current record until a capped one is
   ready (no hole), and the stranded fine payloads drain through the LRU CPU eviction.
   A block with no present level within the window falls back to its own coarsest
-  present level instead of vanishing.
+  present level instead of vanishing. The CLI flag `mindmapapp scene.json --lod N`
+  (0..6) applies this exact cap at boot — `gui()` calls `set_splat_lod_cap(N)`
+  before any bundle can load (so the scene streams straight into the capped ramp,
+  and later imports stay capped), ticks the matching submenu radio via
+  `sync_splat_lod_cap` in `app/menubar.py`, and prints a `[lod]` line. 0 behaves
+  like *No cap* (L0 restricts nothing). Out-of-range values abort at argparse
+  ("--lod must be 0..6"); with `--export-html` the flag keeps its bake-level
+  meaning instead (§6.13).
 - **Dispatch barriers (M6 bug fix)**: the compute passes communicate through
   SSBOs, and shader writes to an SSBO are *not* coherent with the next
   dispatch unless the app calls `glMemoryBarrier`. Without it the scan read a
@@ -2125,7 +2233,8 @@ the tree forwards every press to the keymap/menu chain first (§2).
 | `/` | **Walk mode** on/off — first-person WASD move + **right-drag** look, Q/E rise/sink, **Ctrl+click a splat** = pivot + marker on that face at exit, **Ctrl+double-click** faces it and walks to it — a pivot clearly above or below the eye is met at its own height, looking orthogonal into the face; editing stays live (§8) |
 | `Ctrl+Enter` | (inside text popup) commit text / create topic |
 | `F12` | Toggle **fullscreen viewport mode** — whole display, chrome hidden (§2) |
-| `Esc` | (inside text popup) close + revert un-applied preview · exit fullscreen mode (§2) · exit walk mode first (§8) |
+| `F9` | **Viewport snapshot** — fullscreen PNG with the render camera embedded (`MindMapCamera` tEXt incl. `fade_seconds`); File ▸ Load Snapshot + Play Video… replays from the exact same pose (§6.18) |
+| `Esc` | (inside text popup) close + revert un-applied preview · exit fullscreen mode (§2) · exit walk mode first (§8) · fade back from a snapshot/video overlay (§6.18) |
 | `Ctrl+S` / `Ctrl+O` | Save / Load scene |
 | `Ctrl+U` | **Update Scene** — save over the current scene file, first archiving the old copy to `.versions/<stem>_vNNN.json` (§10) |
 | `Ctrl+I` | Add 3D assets (GLB models + Gaussian splat captures) |
@@ -2555,11 +2664,12 @@ viewport keys even when the gallery is open beside the 3D view.
 | Image Gallery window: filter, thumbnails, tag chips | `src/mindmap/app/gallery.py`, `src/mindmap/app/gallery_tags.py` |
 | **Video → Mind Map (§6.14)**: full flow + models | `src/mindmap/ai/` (`ollama.py` client, `audio.py` ffmpeg+chunking, `asr.py` pluggable transcribers, `subtitles.py` .vtt/.srt cue ingestion + beside-video discovery, `distill.py` map→digest→outline→detail→links→notes passes (prompts in `prompts.py`, data shaping + validators in `plan_schema.py`, truncation-tolerant `salvage.py` JSON repair), `tree2scene.py` plan→scene (topic-craft via `topicbox.py` — the session-mindmap skill's wrapped/backdropped-text, contrast-override and light-budget rules — plus a build-time no-overlap pass using `render/relayout.py`'s collision engine), `timecode.py` transcript→topic timestamps, `stubglb.py` stub GLB+prompt sidecar, `videojump.py` player seek, `pipeline.py` orchestration), GUI glue `src/mindmap/app/videoimport.py` (dialog + QThread), viewport double-click/hover seek in `src/mindmap/app/viewport.py` (`seek_source_video`, `hover_hint`), outliner **`[tree] | Icon | Label | Type | Time`** columns — orange `▶ mm:ss` Time stamp, per-family glyphs (dot / portal ring / GLB cube / splat diamond / skyline / cube) painted by the Icon-column delegate — in `src/mindmap/app/outliner.py` + `src/mindmap/app/outline_view.py` (`_GlyphDelegate`) + pure helpers `src/mindmap/app/outline_data.py` (`row_visual`, `_icon`), CLI/env `MINDMAP_VIDEO_IMPORT` / `MINDMAP_SUBTITLES` |
 | **Entity knowledge fields (§6.17)**: shapes + caps | `src/mindmap/io/entity_meta.py` (normalisers + `resolve_doc`), methods on `SceneEntity` in `src/mindmap/entities.py`, additive codec keys in `src/mindmap/io/scene_json.py`, asset whitelist `src/mindmap/assets/manifest.py` (`_annotation`) + `src/mindmap/app/viewport_assets.py` (`nodes_to_manifest`), undoable edits + hover badge `src/mindmap/app/viewport_meta.py` (`MetaMixin`), panel + `k` action `src/mindmap/app/entity_panel.py` (`EntityMetaDialog`, `EntityPanelMixin`), binding `src/mindmap/app/keymap.py`, viewer badge `src/mindmap/htmlexport/static/mm-viewer.js` (`metaSuffix`) |
+| **Viewport snapshot + in-viewport video playback (§6.18)**: `MindMapCamera` tEXt round-trip, F12 capture dance, two-gate fade machine, QtMultimedia overlay | `src/mindmap/app/snapshot.py` (`build_meta`/`save_rgba_png`/`load_meta`/`apply_meta`/`find_sibling_video` + window `SnapshotMixin`), viewport glue `src/mindmap/app/video_overlay.py` (`OverlayMixin`: walk/fullscreen orchestration, input guards, re-exports), session core `src/mindmap/app/overlay_session.py` (`OverlayState`, `VideoPlayer`, `SnapshotOverlay` + quad shaders), `grab_next(meta=…)` in `src/mindmap/app/viewport_paint.py`, overlay+grab block in `src/mindmap/app/viewport_postfx.py`, binding `F9` `src/mindmap/app/keymap.py`, env `MINDMAP_SNAPSHOT_FADE`, tests `tests/unit/test_snapshot.py` + `tests/unit/test_video_overlay.py` |
 | Gallery zoom/pan canvas, attach tag dialog | `src/mindmap/app/image_canvas.py`, `app/dialogs.py` (`AttachImagesDialog`) |
 | Scene back/home/forward history + header pills (§6.11) | `src/mindmap/app/scenenav.py` |
 | Undo/redo snapshots | `src/mindmap/app/history.py` |
 | GLB pipeline | `src/mindmap/app/viewport_assets.py`, `src/mindmap/app/viewport_asset_job.py` (threaded decode pump + upload budget), `src/mindmap/assets/` |
-| Gaussian splats: decode / sort / GPU draw / scene pass / HTML export | `src/mindmap/assets/splat.py` (streaming decoder, `file_fraction` for the load bar), `src/mindmap/assets/splat_math.py` (quaternion/sigmoid helpers, robust stats `_bbox_and_percentiles`), `src/mindmap/render/splatsort.py` (CPU oracle + `visible_mask`/`CULL_SLOT`/`kept_count`), `src/mindmap/render/splatpack.py` (shared texel packers), `src/mindmap/render/splatsort_gpu.py` (GL 4.3 compute sort + M6 cull + barriers + indirect draw count, F1), `src/mindmap/render/splatsort_passes.py` (deterministic GPU sort passes: group histogram, column scan, in-group bitonic scatter), `src/mindmap/render/splatattr.py` (F3 prep-dispatch attribute chunks + `attr_cpu` oracle), `src/mindmap/render/splatgpu.py` (textures incl. attr, streamed upload, slim/fat indirect draw), `src/mindmap/render/splatshaders.py` (`VERT_SPLAT`/`FRAG_SPLAT`/`VERT_SPLAT_ATTR`), `src/mindmap/app/viewport_splats.py` (pump, cull params, draw pass), `src/mindmap/app/viewport_splat_lod.py` (View ▸ Splat detail F2/F4 + adaptive LOD controller, View ▸ Max Splat LOD cap `set_splat_lod_cap`); viewer twin `src/mindmap/htmlexport/static/mm-splat.js` + the GLSL in `mm-shaders.js`; spike `scripts/diag_splat_standalone.py`, bench `scripts/bench_splat_sort.py`, scene FPS `scripts/bench_splat_fps.py`, e2e smoke `scripts/smoke_export_splat.py`; tests `tests/unit/test_splat_cull.py`, `test_splat_sort_gpu.py`, `test_splat_render.py`, `test_splat_attr.py` (F1/F3 GPU gates), `test_splat_integration.py` (detail modes/menu/adaptive, LOD cap/menu) |
+| Gaussian splats: decode / sort / GPU draw / scene pass / HTML export | `src/mindmap/assets/splat.py` (streaming decoder, `file_fraction` for the load bar), `src/mindmap/assets/splat_math.py` (quaternion/sigmoid helpers, robust stats `_bbox_and_percentiles`), `src/mindmap/render/splatsort.py` (CPU oracle + `visible_mask`/`CULL_SLOT`/`kept_count`), `src/mindmap/render/splatpack.py` (shared texel packers), `src/mindmap/render/splatsort_gpu.py` (GL 4.3 compute sort + M6 cull + barriers + indirect draw count, F1), `src/mindmap/render/splatsort_passes.py` (deterministic GPU sort passes: group histogram, column scan, in-group bitonic scatter), `src/mindmap/render/splatattr.py` (F3 prep-dispatch attribute chunks + `attr_cpu` oracle), `src/mindmap/render/splatgpu.py` (textures incl. attr, streamed upload, slim/fat indirect draw), `src/mindmap/render/splatshaders.py` (`VERT_SPLAT`/`FRAG_SPLAT`/`VERT_SPLAT_ATTR`), `src/mindmap/app/viewport_splats.py` (pump, cull params, draw pass), `src/mindmap/app/viewport_splat_lod.py` (View ▸ Splat detail F2/F4 + adaptive LOD controller, View ▸ Max Splat LOD cap `set_splat_lod_cap`; the CLI `--lod N` boot pin applies the same cap in `gui()` and ticks the radio via `sync_splat_lod_cap` in `app/menubar.py`); viewer twin `src/mindmap/htmlexport/static/mm-splat.js` + the GLSL in `mm-shaders.js`; spike `scripts/diag_splat_standalone.py`, bench `scripts/bench_splat_sort.py`, scene FPS `scripts/bench_splat_fps.py`, e2e smoke `scripts/smoke_export_splat.py`; tests `tests/unit/test_splat_cull.py`, `test_splat_sort_gpu.py`, `test_splat_render.py`, `test_splat_attr.py` (F1/F3 GPU gates), `test_splat_integration.py` (detail modes/menu/adaptive, LOD cap/menu) |
 | Scene codec (`scene.json`) | `src/mindmap/io/scene_json.py` |
 | **Session thinking maps (`sessions/`, §10.1)** | project skill `.opencode/skills/session-mindmap/` — `SKILL.md`, `scripts/build_thoughtmap.py` (spec→scenes via the real codec), `scripts/audit_scenes.py` (contract audit), `scripts/sync_exe.ps1`, `references/`, bundled `bin/MindMapApp.exe` (git-ignored) |
 | Staged loading + progress wheel | `src/mindmap/app/loading.py`; per-frame text-label build budget + dead-uid-only cache eviction in `src/mindmap/app/viewport_paint.py` / `viewport_actions.py` (mesh math `src/mindmap/render/textgeom.py`, batched `_band_chain`) |

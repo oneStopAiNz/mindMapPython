@@ -163,11 +163,13 @@ class PaintMixin:
         self.update()
         return self.fog_enabled
 
-    def grab_next(self, path, on_done):
+    def grab_next(self, path, on_done, meta=None):
         """Save the next painted frame (GL-side; grabFramebuffer() is unreliable
         for QOpenGLWidget from timers). Text labels bypass the streaming budget
-        for this paint so a capture can never show labels mid-pop-in."""
-        self._grab = (path, on_done)
+        for this paint so a capture can never show labels mid-pop-in. `meta`:
+        optional MindMapCamera dict -> embedded as a PNG tEXt chunk
+        (app/snapshot.py, the F9 flow)."""
+        self._grab = (path, on_done, meta)
         self._text_build_all = True
         self.update()
 

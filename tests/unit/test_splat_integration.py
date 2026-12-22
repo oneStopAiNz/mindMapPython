@@ -322,3 +322,25 @@ def test_splat_lod_cap_menu_contract(qapp):
         assert acts["none"].isChecked()
     finally:
         win.close()
+
+
+def test_splat_lod_cap_boot_sync(qapp):
+    """--lod N at boot: the cap lands on the viewport AND the radio follows
+    (sync_splat_lod_cap, no click) — 0 reads as *No cap* since it restricts
+    nothing, exactly like the menu's None choice."""
+    from mindmap.app.menubar import sync_splat_lod_cap
+    from mindmap.app.window import MainWindow
+    win = MainWindow(boot_scene=False)
+    try:
+        acts = win.menu_actions.get("splat_lod_cap")
+        assert win.viewport.set_splat_lod_cap(4) == 4
+        sync_splat_lod_cap(win, 4)
+        assert acts["4"].isChecked() and not acts["none"].isChecked()
+        assert sum(a.isChecked() for a in acts.values()) == 1
+        assert win.viewport.set_splat_lod_cap(0) == 0
+        sync_splat_lod_cap(win, 0)
+        assert acts["none"].isChecked() and not acts["4"].isChecked()
+        # no trigger() fired: the viewport cap is what the sync reflects
+        assert win.viewport.splat_lod_max_level == 0
+    finally:
+        win.close()

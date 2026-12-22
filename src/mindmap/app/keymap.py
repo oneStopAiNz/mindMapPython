@@ -83,6 +83,12 @@ SPEC_BINDINGS: tuple[Binding, ...] = (
             note="app addition (2026-12-14): viewport-only fullscreen — hides "
                  "menu bar, header strip, status bar and outliner dock; F12 "
                  "again (or Esc) restores them"),
+    Binding("F9", "save_snapshot",
+            note="app addition (2026-12-22): snapshot.png at screen "
+                 "resolution — auto F12 fullscreen, painted frame saved with "
+                 "the render camera embedded (PNG tEXt 'MindMapCamera', "
+                 "fade_seconds default included), window state restored "
+                 "(app/snapshot.py, §6.18); suppressed while a popup is open"),
     Binding("Escape", "exit_fullscreen",
             note="app addition: leaves F12 fullscreen; no-ops in windowed "
                  "mode (the focused text popup consumes its own Esc first)"),

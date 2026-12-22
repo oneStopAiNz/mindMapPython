@@ -38,6 +38,7 @@ from mindmap.app.menubar import install_menus, show_controls_dialog
 from mindmap.app.outliner import OutlinerDock
 from mindmap.app.scenenav import NAV_QSS, SceneNavMixin
 from mindmap.app.slides import PanelSlider
+from mindmap.app.snapshot import SnapshotMixin
 from mindmap.app.entity_panel import EntityPanelMixin
 from mindmap.app.subscene import SubSceneMixin
 from mindmap.app.text_popup import TextPopupMixin
@@ -68,7 +69,7 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
                  TextPopupMixin, EntityPanelMixin, TonePopupMixin,
                  ColorPopupMixin, SubSceneMixin, ImageUIMixin, ExportHtmlMixin,
                  VideoImportMixin, RelayoutUIMixin, FullscreenMixin,
-                 TransformActionsMixin):
+                 SnapshotMixin, TransformActionsMixin):
     def __init__(self, boot_scene=True):
         """boot_scene=False: start empty (CLI scene-file mode, main.py) — the
         default map is never built, and open_scene() streams into the
@@ -151,7 +152,7 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
         self._fullscreen = False           # F12 borderless mode active (app/fullscreen.py)
         self._fs_hidden = ()               # widgets hidden while in fullscreen
         self._fs_backend_name = "qt"       # win32 | qt | native (chosen at enter)
-        self._fs_win32 = None              # (hwnd, style, placement) to restore
+        self._fs_win32 = None              # (hwnd, style, placement, was_max)
         self._qt_saved = None              # (flags, geometry, was_maximized)
         self._fs_was_max = False           # native-path maximized restore
 
@@ -279,6 +280,7 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
             "pose_prev": self.viewport.pose_prev,
             "pose_next": self.viewport.pose_next,
             "toggle_fullscreen": self.act_toggle_fullscreen, "exit_fullscreen": self.act_exit_fullscreen,
+            "save_snapshot": self.act_snapshot,
             "toggle_diagnostics": self.viewport.toggle_diagnostics, "toggle_lod_rings": self.viewport.toggle_lod_rings, "toggle_walk": self.viewport.walk.toggle,
         })
 
@@ -355,6 +357,8 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
             key = "PageDown"
         elif e.key() == Qt.Key_F12:
             key = "F12"          # viewport-only fullscreen toggle
+        elif e.key() == Qt.Key_F9:
+            key = "F9"           # viewport snapshot (F12 dance + save)
         elif e.key() == Qt.Key_Escape:
             key = "Escape"       # leave F12 fullscreen
         elif key == "" and e.key() in (Qt.Key_BracketLeft, Qt.Key_BracketRight):
@@ -362,6 +366,9 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
         if not key:
             return super().keyPressEvent(e)
         ctrl = bool(e.modifiers() & Qt.ControlModifier)
+        if key == "Escape" and self.viewport.abort_overlay():
+            e.accept()           # snapshot playback: fade back to the scene
+            return
         if ctrl and key != "Enter":
             # D25: Ctrl-chords belong to the menu bar's QActions now; the
             # legacy keymap keeps handling unmodified keys only.
