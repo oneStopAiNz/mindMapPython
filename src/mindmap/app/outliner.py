@@ -11,9 +11,11 @@ Tree model
               branch column (arrows only); the Icon column paints the family
               glyph via _GlyphDelegate: blue dot = topic, teal ring = owns a
               sub-scene portal, wire cube = GLB, purple diamond = splat, bars
-              = skyline cluster, small square = one cube. Rows that have
-              children ride a shaded band; the Time column carries the orange
-              "▶ mm:ss" seek stamp (§6.14). All sections are user-resizable.
+              = skyline cluster, small square = one cube; an entity hidden
+              with `h` (§6.21) keeps its glyph faded under a diagonal slash.
+              Rows that have children ride a shaded band; the Time column
+              carries the orange "▶ mm:ss" seek stamp (§6.14). All sections
+              are user-resizable.
     TOPICS      nested by link direction (parent -> children), so a topic with
                 linked children breaks down exactly like a mind-map outline.
     3D ASSETS   one row per imported model (GLB or Gaussian splat);
@@ -195,13 +197,18 @@ class OutlinePanel(QWidget):
             pos = t.get("pos", ())
             badge = topic_badge(t)
             portal = t.get("subscene")
+            hidden = not t.get("visible", True)
             tip = (f"uid  {uid}\nmessage  {one_line(t.get('message')) or '(none)'}"
                    f"\npos  {' '.join(f'{float(v):.0f}' for v in pos) if pos else '-'}"
                    + (f"\nsub-scene  {portal}" if portal else "")
+                   + ("\nhidden — select the row and press h to re-show"
+                      if hidden else "")
                    + (f"\nvideo  double-click / v to seek  {badge}" if badge else ""))
             row = self._row(parent_item,
-                            display_name(t.get("message"), "topic", i + 1),
+                            display_name(t.get("message"), "topic", i + 1)
+                            + (" · hidden" if hidden else ""),
                             ("topic", uid), "topic", node=t, tip=tip,
+                            muted=hidden,
                             shaded=bool(kids.get(uid)))
             for cu in kids.get(uid, ()):
                 ct = by_uid.get(cu)
@@ -361,7 +368,8 @@ class OutlinePanel(QWidget):
             return
         if not self._apply_desc(desc):
             return
-        fn = getattr(self.viewport, "focus_selection", None)
+        fn = (getattr(self.viewport, "frame_selection", None)
+              or getattr(self.viewport, "focus_selection", None))   # legacy fakes
         if fn is not None and fn() is not None:
             self.viewport.on_status(f"outliner fly-to {cur.text(2)}")
 

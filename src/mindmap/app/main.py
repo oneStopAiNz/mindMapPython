@@ -45,6 +45,17 @@ def check() -> int:
         print(f"[check] dependency missing: {e}")
         ok = False
 
+    # QtMultimedia is imported lazily by the snapshot video overlay (app/
+    # overlay_session.py) and game audio (app/audio.py). A packaged build that
+    # excluded it turned F8 replay into an invisible in-slot ModuleNotFoundError
+    # with the overlay input guards swallowing every mouse event (freeze,
+    # 2026-12-23) - --check must keep catching it, in the exe and in CI.
+    try:
+        from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink  # noqa: F401
+    except ImportError as e:
+        print(f"[check] QtMultimedia missing (snapshot replay would be dead): {e}")
+        ok = False
+
     required = [
         "fonts/helvetiker_bold.typeface.json",
         "textures/grid.jpg",

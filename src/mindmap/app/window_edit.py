@@ -35,3 +35,12 @@ class WindowEditMixin:
         if self._edit_open:
             self.viewport.end_edit(commit=True)
             self.viewport.begin_edit()
+
+    # ---------------------------------------------------------------- framing
+    def act_frame(self):
+        """'f' / Edit ▸ Frame Selection (2026-12-23): fit the selection centred
+        in the viewport with the orbit clamps bypassed (app/viewport_frame.py
+        FrameMixin). Lives here because window.py sits at its DEBT line cap."""
+        target = self.viewport.frame_selection()
+        if target is not None:
+            self.set_status(f"framed {target} (pose recorded)")

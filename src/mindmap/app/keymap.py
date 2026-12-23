@@ -55,7 +55,13 @@ SPEC_BINDINGS: tuple[Binding, ...] = (
     Binding("d", "duplicate_selected", when=("gizmo_enabled", "selection_not_text_mesh")),
     Binding("Delete", "delete_selected"),
     Binding("s", "toggle_select_mode"),
-    Binding("f", "focus_selection", note="fly + records pose"),
+    Binding("f", "frame_selection",
+            note="app change 2026-12-23: FRAME the selection — camera solves "
+                 "the exact fit distance from the entity's world AABB + "
+                 "frustum angles and the orbit clamps are bypassed (target "
+                 "Y, dolly band, polar). Replaces the deprecated web "
+                 "focus_selection fly (fixed +100y/-200z settle offset, "
+                 "size-blind); that method stays callable for legacy use"),
     Binding("l", "light_or_link", when=("nodes_selected_arity",),
             note="1 node: toggle light; 2 nodes: create link"),
     Binding("c", "open_color_popup", when=("gizmo_enabled",)),
@@ -68,6 +74,13 @@ SPEC_BINDINGS: tuple[Binding, ...] = (
             note="app addition (2026-12-21): edit the selected topic/asset/splat "
                  "notes · tags · documents (io/entity_meta; §6.16)"),
     Binding("m", "apply_animated_shader", when=("selection_is_topic",)),
+    Binding("h", "toggle_visibility",
+            note="app addition (2026-12-23): hide/show every selected topic/GLB/"
+                 "splat (SceneEntity.visible, §6.21) — invisible entities paint "
+                 "nothing (box, label, point light), are un-pickable by ray, "
+                 "show a slashed glyph + '· hidden' in the outliner, persist as "
+                 "an additive scene.json 'visible' key and drop out of the HTML "
+                 "export; select the outliner row and press h again to re-show"),
     Binding("o", "open_or_create_subscene",
             note="app addition: sub-scene for the selected topic/asset — "
                  "loads the linked scene, else asks for a name and creates it"),

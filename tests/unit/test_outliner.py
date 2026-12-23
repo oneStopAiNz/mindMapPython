@@ -80,7 +80,7 @@ class FakeViewport(QObject):
         self.selection_changed.emit()
         return f"selected {kind}" if kind else None
 
-    def focus_selection(self):
+    def frame_selection(self):
         self.flew += 1
         return "somewhere"
 

@@ -251,7 +251,10 @@ class PaintMixin:
         # through the same code and a future entity kind is picked up for free.
         # Built inline (no helper call) so the paint stub stays minimal.
         pl_pos, pl_col = [], []
-        ents = [TopicEntity.of(t) for t in getattr(self, "topics", [])]
+        # invisible entities contribute no light (h key, §6.21) — topics checked
+        # here, assets by the filter below
+        ents = [TopicEntity.of(t) for t in getattr(self, "topics", [])
+                if t.get("visible", True)]
         ents += [AssetEntity.of(n) for n in getattr(self, "asset_nodes", [])
                  if n.get("state") == "ready" and n.get("visible", True)]
         for e in ents:
@@ -270,8 +273,10 @@ class PaintMixin:
         self._pl_count, self._pl_pos, self._pl_col = n_pl, pl_pos, pl_col
 
     def _light_entities(self):
-        """Topics first (parity order), then lit assets — one shared light pool."""
-        ents = [TopicEntity.of(t) for t in getattr(self, "topics", [])]
+        """Topics first (parity order), then lit assets — one shared light pool.
+        Hidden entities (h key, §6.21) contribute nothing."""
+        ents = [TopicEntity.of(t) for t in getattr(self, "topics", [])
+                if t.get("visible", True)]
         ents += [AssetEntity.of(n) for n in getattr(self, "asset_nodes", [])
                  if n.get("state") == "ready" and n.get("visible", True)]
         return [e for e in ents if e.light_on()]
@@ -294,6 +299,8 @@ class PaintMixin:
         self.p_glitch["u_mvp"].write(mb(mvp))
         self.p_glitch["u_time"].value = self._u_time
         for t in self.topics:
+            if not t.get("visible", True):
+                continue                         # hidden by h (§6.21)
             model = trs(position=(t["pos"][0], t["pos"][1] + TOPIC.box_y_offset, t["pos"][2]),
                         rotation_euler=t.get("rot", (0, 0, 0)), scale=t["scale"])
             if t.get("glitch"):
@@ -363,9 +370,11 @@ class PaintMixin:
         self._text_gc = []
 
     def _text_entities(self):
-        """Entities that should draw a label: every topic with text, plus every
-        ready+visible asset with text. Shared via SceneEntity (Phase 13)."""
-        ents = [TopicEntity.of(t) for t in getattr(self, "topics", [])]
+        """Entities that should draw a label: every VISIBLE topic with text,
+        plus every ready+visible asset with text. Shared via SceneEntity
+        (Phase 13); hidden entities (h key, §6.21) paint no label."""
+        ents = [TopicEntity.of(t) for t in getattr(self, "topics", [])
+                if t.get("visible", True)]
         for n in getattr(self, "asset_nodes", []):
             if n.get("state") == "ready" and n.get("visible", True):
                 ents.append(AssetEntity.of(n))

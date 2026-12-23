@@ -62,6 +62,11 @@ ZONE_COLOR = "#4fd6e8"          # trigger zones: the preview's armed cyan
 # clusters) get a distinct background band so branches read as containers.
 PARENT_BG = "#1d2733"
 
+# §6.21: an entity hidden with `h` keeps its family glyph but drawn faded and
+# SLASHED through — the Icon column alone tells visible from hidden.
+OFF_ALPHA = 0.4
+OFF_SLASH = "#c2cad4"
+
 
 def shade_parent(item: "QTreeWidgetItem", cols: int = 5) -> None:
     for c in range(cols):
@@ -126,10 +131,12 @@ def _bold(font) -> QFont:
 _ICON_CACHE: dict[str, QIcon] = {}
 
 
-def _icon(name: str, color: str) -> QIcon:
+def _icon(name: str, color: str, hidden: bool = False) -> QIcon:
     """One 16px row glyph (dot | portal | cube | splat | skyline | square |
-    plane), cached per (shape, colour) — the Icon column's whole alphabet."""
-    key = f"{name}:{color}"
+    plane), cached per (shape, colour, hidden) — the Icon column's whole
+    alphabet. hidden=True keeps the family shape faded under a diagonal slash
+    so an entity hidden with `h` still shows WHICH kind it is (§6.21)."""
+    key = f"{name}:{color}{':off' if hidden else ''}"
     icon = _ICON_CACHE.get(key)
     if icon is not None:
         return icon
@@ -138,6 +145,8 @@ def _icon(name: str, color: str) -> QIcon:
     p = QPainter(pix)
     p.setRenderHint(QPainter.Antialiasing)
     c = QColor(color)
+    if hidden:
+        c.setAlphaF(OFF_ALPHA)
     if name == "dot":                        # plain topic
         p.setPen(Qt.NoPen)
         p.setBrush(c)
@@ -192,6 +201,10 @@ def _icon(name: str, color: str) -> QIcon:
         p.setPen(Qt.NoPen)
         p.setBrush(c)
         p.drawRect(5, 5, 6, 6)
+    if hidden:                               # slashed = not visible (§6.21)
+        p.setPen(QPen(QColor(OFF_SLASH), 1.6))
+        p.setBrush(Qt.NoBrush)
+        p.drawLine(3, 13, 13, 3)
     p.end()
     # .copy() is load-bearing: QIcon(pix) whose pixmap is EXACTLY the style
     # icon size (16px) renders the raw uninitialized buffer as a white box;
@@ -206,19 +219,21 @@ def row_visual(kind: str, node=None) -> tuple:
     on their manifest kind; a topic/asset carrying a "subscene" portal gets
     the ringed glyph and a Sub-scene type; stamped topics report their
     '▶ mm:ss' in the Time column (§6.14). An imagePlane (§6.19) always shows
-    the framed-picture glyph and the 'Image Plane' type."""
+    the framed-picture glyph and the 'Image Plane' type. Any entity hidden
+    with `h` (§6.21) rides the same glyph faded under a slash."""
     n = node or {}
+    off = not n.get("visible", True)
     if kind == "topic":
         if n.get("subscene"):
-            return (_icon("portal", TYPE_COLORS["topic"]), "Sub-scene",
+            return (_icon("portal", TYPE_COLORS["topic"], off), "Sub-scene",
                     topic_badge(n))
-        return _icon("dot", TYPE_COLORS["topic"]), "Topic", topic_badge(n)
+        return _icon("dot", TYPE_COLORS["topic"], off), "Topic", topic_badge(n)
     if kind == "asset":
         if n.get("kind") == "splat":
-            return _icon("splat", SPLAT_COLOR), "Splat", ""
-        return _icon("cube", TYPE_COLORS["asset"]), "GLB", ""
+            return _icon("splat", SPLAT_COLOR, off), "Splat", ""
+        return _icon("cube", TYPE_COLORS["asset"], off), "GLB", ""
     if kind == "plane":
-        return _icon("plane", PLANE_COLOR), "Image Plane", ""
+        return _icon("plane", PLANE_COLOR, off), "Image Plane", ""
     if kind == "zone":
         return _icon("zone", ZONE_COLOR), "Zone", ""
     if kind == "cluster":
@@ -259,7 +274,7 @@ def scene_signature(vp) -> tuple:
     this and rebuilds only when something actually changed (including a topic
     gaining/losing its seek timestamp)."""
     topics = tuple((t.get("uid"), one_line(t.get("message")), t.get("time"),
-                    bool(t.get("subscene")))
+                    bool(t.get("subscene")), bool(t.get("visible", True)))
                    for t in getattr(vp, "topics", ()))
     links = tuple(sorted((str(l.get("a")), str(l.get("b")))
                          for l in getattr(vp, "links", ())))

@@ -358,9 +358,56 @@ class ActionsMixin:
             return f"asset light -> {verb} on {a.get('name', 'asset')}"
         return "l: selection is not a topic or asset (no-op)"
 
+    @record_edit
+    def toggle_visibility(self) -> str:
+        """'h' (Phase 14+): hide/show the selected entities through the shared
+        SceneEntity visibility flag — topics, GLB assets AND splats behave
+        identically. Toggles every topic/asset pick in the shift-buffer PLUS
+        the active selection, so a row picked in the outliner (no buffer) is
+        still a valid re-show route for an entity the viewport can no longer
+        be ray-picked at. Hidden entities skip paint, labels, lights and
+        picking; links to a hidden topic keep drawing (the relationship stays
+        in the map)."""
+        targets, seen = [], set()
+
+        def add(kind, obj):
+            if obj is not None and id(obj) not in seen:
+                seen.add(id(obj))
+                targets.append((kind, obj))
+
+        for sel in list(getattr(self, "nodes_selected", ()) or ()):
+            if not isinstance(sel, tuple) or len(sel) != 2:
+                continue
+            if sel[0] == "topic":
+                add("topic", self._topic(sel[1]))
+            elif sel[0] == "asset":
+                add("asset", sel[1])
+        kind = (self._sel or {}).get("kind")
+        if kind == "topic":
+            add("topic", self._topic((self._sel or {}).get("uid"))
+                or (self._sel or {}).get("obj"))
+        elif kind == "asset":
+            add("asset", (self._sel or {}).get("obj"))
+        if not targets:
+            return "h: select a topic, GLB or splat first"
+        bits = []
+        for kind, obj in targets:
+            on = not bool(obj.get("visible", True))
+            obj["visible"] = on
+            name = str(obj.get("name") or obj.get("message") or "").strip()
+            bits.append(f"{(name or kind)[:24]} -> {'shown' if on else 'hidden'}")
+        if any(k == "asset" for k, _ in targets):
+            self.asset_manifest = self.nodes_to_manifest()
+        self.update()
+        return "h: " + " · ".join(bits)
+
     def focus_selection(self):
-        """'f': fly to bbox center of whatever is selected (topic/filler/asset),
-        recording the pose."""
+        """DEPRECATED (2026-12-23) — superseded by FrameMixin.frame_selection,
+        which measures the selection and solves a real fit distance. Kept for
+        legacy callers and tests: fly to bbox center of whatever is selected
+        (topic/filler/asset) with the fixed web settle offset +100y/-200z,
+        recording the pose. Entity size is ignored, so big captures frame
+        cropped — the inaccuracy it was retired for (Functions.md §13)."""
         c = self.sel_center()
         if c is None:
             return None

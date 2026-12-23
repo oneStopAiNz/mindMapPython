@@ -56,7 +56,11 @@ def _action_labels() -> dict:
         "duplicate_selected": "duplicate selected topic/cube/asset",
         "delete_selected": "delete selected topic / asset / filler cube / link",
         "toggle_select_mode": "select/edit mode",
-        "focus_selection": "fly to selection (record pose)",
+        "focus_selection": "(deprecated 2026-12-23) fly to selection centre "
+                           "(record pose) — fixed settle offset, size-blind; "
+                           "see frame_selection",
+        "frame_selection": "frame the selection: exact fit-to-viewport centring "
+                           "(camera clamps bypassed; record pose)",
         "light_or_link": "1 topic: toggle light / 2 topics: link",
         "open_color_popup": "color popup",
         "open_text_popup": "text popup",
@@ -167,7 +171,10 @@ def install_menus(window) -> dict:
     add(m, "&Add Topic…", window.act_add_topic, shortcut="Ctrl+T")
     add(m, "&Duplicate\t d", window.act_duplicate, shortcut="Ctrl+D")
     add(m, "&Delete\t Del", window.act_delete)
-    add(m, "&Focus Selection\t f", window.act_focus, shortcut="Ctrl+F")
+    add(m, "&Frame Selection\t f", window.act_frame, shortcut="Ctrl+F")
+    # deprecated 2026-12-23: the old size-blind settle fly stays reachable from
+    # the menu as a legacy route (no bare key — 'f' frames now, viewport_frame.py)
+    add(m, "Focus Selection (legacy)", window.act_focus)
     # spread the map + de-overlap bounding boxes: video-time sibling/tour order,
     # or scene order kept (pure de-overlap) — §6.15
     add(m, "Re-Arrange &Map\t by video time",

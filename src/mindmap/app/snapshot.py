@@ -316,8 +316,13 @@ class SnapshotMixin:
                 return
         self._snap_job = None
         vp.on_overlay_closed = self._snap_replay_closed
-        if not vp.start_snapshot_overlay(job["meta"], job["video"],
-                                         fade_seconds=job["fade"]):
+        try:
+            started = vp.start_snapshot_overlay(job["meta"], job["video"],
+                                                fade_seconds=job["fade"])
+        except Exception as ex:      # never strand the replay in fullscreen
+            started = False
+            self.set_status(f"snapshot replay error: {ex}")
+        if not started:
             self.set_status(f"snapshot replay failed: {job['video']}")
             self._snap_replay_closed()
 

@@ -255,8 +255,10 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
             "duplicate_selected": self.act_duplicate,
             "delete_selected": self.act_delete,
             "toggle_select_mode": self.act_select_mode,
-            "focus_selection": self.act_focus,
+            "focus_selection": self.act_focus, "frame_selection": self.act_frame,
             "light_or_link": self.act_light_or_link,
+            "toggle_visibility": lambda: self.set_status(
+                self.viewport.toggle_visibility()),
             "open_color_popup": self.act_color,
             "open_text_popup": self.act_text,
             "open_tone_popup": self.act_tone,
@@ -447,6 +449,7 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
             self.set_status("nothing selected to delete")
 
     def act_focus(self):
+        """DEPRECATED (2026-12-23) — see act_frame; kept for legacy callers."""
         target = self.viewport.focus_selection()
         if target is not None:
             self.set_status(f"focus {target} (pose recorded)")

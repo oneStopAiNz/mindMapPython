@@ -35,8 +35,8 @@ HISTORY_LIMIT = 64
 # derived at runtime (asset center/half/sha/state, childViewIndex, ...) is
 # deliberately absent — undo must not see pump traffic as an edit.
 _TOPIC_FP = ("uid", "pos", "rot", "scale", "message", "color", "overrides",
-             "light_off", "glitch", "text_size", "text_offset", "text_rotation",
-             "_box_y", "spawn", "light_intensity", "subscene",
+             "light_off", "glitch", "visible", "text_size", "text_offset",
+             "text_rotation", "_box_y", "spawn", "light_intensity", "subscene",
              "notes", "tags", "documents")
 _ASSET_FP = ("uid", "file", "name", "transform", "visible", "cullable",
              "message", "has_light", "light_off", "brightness", "gamma",

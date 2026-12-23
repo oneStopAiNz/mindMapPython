@@ -157,6 +157,9 @@ class PickMixin:
         o, d = self._ray(x, y)
         best, best_t = None, 1e18
         for t in self.topics:
+            if not t.get("visible", True):
+                continue       # hidden by h (§6.21) — the outliner row is the
+                               # only route back to an invisible entity
             oy = t.get("_box_y", TOPIC.box_y_offset)
             ctr = np.array([[t["pos"][0], t["pos"][1] + oy, t["pos"][2]]])
             half = np.array(t["scale"], "f8")[None, :] * 0.5

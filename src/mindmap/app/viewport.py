@@ -19,14 +19,14 @@ setup and the Qt event handlers. The rest arrives via mixins:
     viewport_paint.py  paintGL sections + dynamic/filler geometry rebuilds
     viewport_postfx.py render targets, SAO chain, present blit, grab, perf
     viewport_actions.py camera tweens, map edits, per-frame pump
+    viewport_frame.py  'f' fit-the-selection framing (replaces deprecated focus fly)
     viewport_scene.py  scene save/load (staged) + boot map rebuild (§6.20 rules)
     image_plane.py      imagePlane entity — camera-locked PNG backdrop pass (§6.19)
     viewport_relayout.py Edit ▸ Re-Arrange Map (§6.15)
     walk.py              '/' first-person walk mode (WASD + mouse look)
 
-(Phase 10's viewport_widget.py — the radial floating-button UI — was retired
-whole; its Qt-free layout/pick helpers remain in mindmap.render.widget for a
-future replacement.)
+(Phase 10's viewport_widget.py — the radial floating-button UI — was retired whole;
+its Qt-free layout/pick helpers remain in mindmap.render.widget for a replacement.)
 
 mindmap.render.procedural holds the Qt-free mesh builders; it re-exports the
 underscore aliases (scripts/diag_standalone.py imports them from here).
@@ -52,6 +52,7 @@ from mindmap.app.image_plane import ImagePlaneMixin
 from mindmap.app.viewport_actions import ActionsMixin
 from mindmap.app.viewport_asset_job import AssetJobMixin
 from mindmap.app.viewport_assets import AssetMixin
+from mindmap.app.viewport_frame import FrameMixin
 from mindmap.app.viewport_gizmo import GizmoMixin
 from mindmap.app.viewport_meta import MetaMixin
 from mindmap.app.viewport_outline import OutlineMixin
@@ -101,7 +102,7 @@ class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
                SplatPickMixin, AssetJobMixin, AssetMixin,
                 PostFxMixin, PaintMixin, OverlayMixin, ImagePlaneMixin,
                OutlineMixin, PickMixin, RelayoutMixin, ActionsMixin, SceneMixin,
-               MetaMixin,
+               FrameMixin, MetaMixin,
                GizmoMixin, HistoryMixin, ZonePreviewMixin, QOpenGLWidget):
     # Every selection flip (pick click, outliner row, undo restore) funnels
     # through _set_selection, which emits this — app/outliner.py syncs on it.

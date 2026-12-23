@@ -41,6 +41,11 @@ Verified against the real corpus (tests/compat/corpus):
      §6.20) carries the scene trigger rules — events/conditions/actions for the
      game-mode layer (§6.20). norm_triggers() sanitises on decode; encode emits
      the key only when rules exist, so untouched scenes stay byte-stable.
+   * Additive-only extension: topic "visible" (bool) carries the `h` hide/show
+     flag shared by every SceneEntity kind (entities.read_visible). Emitted
+     ONLY when the topic is hidden, so untouched scenes keep their exact byte
+     shape; a missing key means visible, and the web ignores the flag. Asset
+     manifest entries have carried "visible" since Phase 12 (unchanged).
 """
 
 from __future__ import annotations
@@ -195,6 +200,9 @@ def decode_scene(d: dict) -> dict:
             # raw inverted semantics: 'enabled' == overrideTurnOff == light OFF
             "light_off": bool(light.get("enabled", False)),
             "light_intensity": float(light.get("intensity", 10.0)),
+            # additive: the `h` hide/show flag (SceneEntity.visible); a scene
+            # saved before the feature simply has no key -> visible.
+            "visible": bool(t.get("visible", True)),
             "overrides": {k: tb.get(k) for k in
                           ("boxHexColorOverride", "textHexColorOverride",
                            "lightHexColorOverride")},
@@ -334,6 +342,10 @@ def encode_scene(state: dict) -> dict:
         if t.get("time") is not None:
             # additive-only (video distill seek point, §6.14)
             entry["time"] = float(t["time"])
+        if t.get("visible") is False:
+            # additive-only (`h` hide/show, §6.21); emitted ONLY while hidden so
+            # the frozen web topic shape stays byte-identical otherwise.
+            entry["visible"] = False
         # additive-only knowledge fields (io/entity_meta); the frozen web key
         # order above holds while all three are absent / empty.
         notes = entity_meta.read_notes(t)

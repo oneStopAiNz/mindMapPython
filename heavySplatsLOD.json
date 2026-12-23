@@ -25849,7 +25849,7 @@
                 2.816069606171782
             ],
             "message": "Mistri",
-            "addLight": true,
+            "addLight": false,
             "textMesh": {
                 "position": {
                     "x": -1357.3338250270526,
@@ -25870,7 +25870,7 @@
             },
             "light": {
                 "intensity": 10.0,
-                "enabled": false
+                "enabled": true
             },
             "topicBox": {
                 "position": {
@@ -25955,23 +25955,23 @@
     ],
     "camera": {
         "position": {
-            "x": -1374.0486018142037,
-            "y": 53.65510494699314,
-            "z": -73.09712205477297
+            "x": -1361.160950335207,
+            "y": 61.269518041883465,
+            "z": -69.81972585549839
         },
         "rotation": {
             "isEuler": true,
-            "_x": 0.10275099441927686,
-            "_y": -2.387021994600258,
+            "_x": -0.1919422984200679,
+            "_y": -2.2245872303797953,
             "_z": 0.0,
             "_order": "XYZ"
         }
     },
     "target": {
         "position": {
-            "x": -1370.6417858102288,
-            "y": 54.16795637865398,
-            "z": -69.47350671590146
+            "x": -1341.5232812528543,
+            "y": 56.461810014163,
+            "z": -54.77327657177122
         }
     },
     "assets": [
@@ -26112,7 +26112,7 @@
             "cullable": true,
             "message": "",
             "has_light": true,
-            "light_off": false,
+            "light_off": true,
             "brightness": 1.58,
             "gamma": 1.48,
             "contrast": 0.74,
@@ -26204,13 +26204,13 @@
             "auto_fitted": true,
             "transform": {
                 "position": [
-                    -1341.2605959104199,
-                    43.09724461231285,
-                    -5.0343356016632335
+                    -1341.1871667472024,
+                    53.661811012512615,
+                    -54.77210315512657
                 ],
                 "rotation": [
                     0.0,
-                    0.0,
+                    0.5105564380906656,
                     0.0
                 ],
                 "scale": [
@@ -26221,7 +26221,7 @@
             },
             "visible": true,
             "cullable": true,
-            "message": "",
+            "message": "Camera",
             "has_light": true,
             "light_off": false,
             "brightness": 1.0,
@@ -26273,11 +26273,11 @@
                     15.034704239707697
                 ]
             },
-            "visible": true,
+            "visible": false,
             "cullable": true,
             "message": "",
             "has_light": true,
-            "light_off": false,
+            "light_off": true,
             "brightness": 0.91,
             "gamma": 1.49,
             "contrast": 0.95,
@@ -26309,7 +26309,7 @@
         {
             "uid": "zone1",
             "name": "Woman01",
-            "enabled": true,
+            "enabled": false,
             "on": {
                 "event": "zone",
                 "video": null,

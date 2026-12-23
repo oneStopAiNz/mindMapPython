@@ -172,8 +172,13 @@ def _light_payload(topics, assets) -> list:
 def build_scene(rec: dict, runtime: dict, baker: AssetBaker, tb: TextBaker,
                 subkey_of, stats: dict, default_dir=None) -> dict:
     """rec = library record (dir + name), runtime = collect.py state dict."""
+    # hidden entities (h key, §6.21) drop out of the viewer: assets were always
+    # skipped in _asset_payloads, topics the same rule here — no box, no label,
+    # no point light. Their LINK curves still bake (runtime topics are passed
+    # to _link_payloads directly): the app keeps drawing links to a hidden
+    # topic, so the export does too.
     topics = [_topic_payload(t, tb, subkey_of(t.get("subscene")))
-              for t in runtime["topics"]]
+              for t in runtime["topics"] if t.get("visible", True)]
     links = _link_payloads(runtime["links"], runtime["topics"], baker.bin)
     assets = _asset_payloads(runtime["assets"], baker,
                              Path(rec["path"]).parent if rec.get("path")

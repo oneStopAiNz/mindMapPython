@@ -63,7 +63,9 @@ class OverlayMixin:
                                player_factory=None) -> bool:
         """Arm a replay: walk to the stored pose + decode the video's frame 0;
         when both are in, fade viewport -> frame 0 over fade_seconds (default:
-        the PNG's embedded value), then play the clip once. True = started."""
+        the PNG's embedded value), then play the clip once. True = started;
+        False = media backend failed to arm (status line reported, camera
+        still walks to the pose, no overlay guards left armed)."""
         if not video_path:
             return False
         fade = meta.get("fade_seconds")
@@ -74,11 +76,22 @@ class OverlayMixin:
         self.stop_overlay()                     # any previous session frees now
         ov = SnapshotOverlay(self, dict(meta, fade_seconds=fade), video_path,
                              player_factory=player_factory)
-        self._overlay = ov
         now = _time.perf_counter() * 1000.0
         self._ov_attach_ms = now                # frame-0 timeout origin
         self._ov_last_ms = now                  # fresh clock: no stale-tick jump
-        ov.start()                              # priming starts decoding frame 0
+        try:
+            ov.start()                          # priming starts decoding frame 0
+        except Exception as ex:
+            # Media backend missing (a packaged build without QtMultimedia
+            # raised ModuleNotFoundError here, 2026-12-23): NEVER leave a
+            # half-armed overlay — its input guards would swallow every
+            # viewport mouse event while nothing pumps the state machine,
+            # which the user experienced as a frozen exe. Degrade to the
+            # walk-only restore (no _overlay set, no guards).
+            self.on_status(f"snapshot video unavailable: {ex}")
+            self.walk_to_pose(meta)             # camera still honours the PNG
+            return False
+        self._overlay = ov
         self.walk_to_pose(meta, on_done=ov.state.camera_walked)
         self._ov_start_timer()
         self.update()
@@ -156,7 +169,9 @@ class OverlayMixin:
             if getattr(self, "_ov_timer", None) is not None:
                 self._ov_timer.stop()
             return
-        self._ov_timer.stop()
+        timer = getattr(self, "_ov_timer", None)   # start can fail pre-timer
+        if timer is not None:
+            timer.stop()
         ov.release_media()
         self._overlay = None
         self.update()

@@ -13,8 +13,13 @@ Design notes:
     copy them next to the exe/app (replaceable without rebuilding), and
     mindmap.images.images_dir() resolves to <launcher>/assets/images when
     frozen (for the .app bundle: beside the bundle itself).
-  * The app only imports QtCore/QtGui/QtWidgets/QtOpenGLWidgets (+ QtSvg for
-    svg pixmaps); everything else Qt is excluded to keep the binary small.
+  * The app imports QtCore/QtGui/QtWidgets/QtOpenGLWidgets (+ QtSvg for svg
+    pixmaps, + QtMultimedia for the snapshot video replay and game audio —
+    app/overlay_session.py, app/audio.py); everything else Qt is excluded to
+    keep the binary small. Excluding QtMultimedia once froze the F8 replay
+    path in the exe (2026-12-23: the lazy in-slot import raises
+    ModuleNotFoundError, the overlay stays "loading" and its input guards
+    swallow all viewport mouse input) - never add it back to excludes.
   * glcontext selects its backend with a runtime importlib.import_module — it
     must be collected explicitly or moderngl dies with "no backend". The same
     collect_submodules covers win (wgl), linux (egl/glx) and mac (cgl).
@@ -47,8 +52,11 @@ excludes = [
     "PySide6.QtWebEngineQuick", "PySide6.QtWebChannel", "PySide6.QtWebSockets",
     "PySide6.QtPdf", "PySide6.QtPdfWidgets",
     "PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtQuick3D", "PySide6.QtQuickWidgets",
-    "PySide6.QtNetwork", "PySide6.QtNetworkAuth",
-    "PySide6.QtMultimedia", "PySide6.QtMultimediaWidgets", "PySide6.QtSpatialAudio",
+    # QtNetwork + QtMultimediaWidgets stay IN: PySide6.QtMultimedia imports
+    # both top-level (warn-log proven, 2026-12-23), and Qt6Multimedia.dll
+    # links Qt6Network.dll. Excluding them makes the frozen multimedia import
+    # die and once froze the F8 replay (see the module docstring).
+    "PySide6.QtNetworkAuth",
     "PySide6.QtBluetooth", "PySide6.QtSerialPort", "PySide6.QtSerialBus",
     "PySide6.QtPositioning", "PySide6.QtLocation", "PySide6.QtNfc",
     "PySide6.QtSensors", "PySide6.QtSql", "PySide6.QtTest",

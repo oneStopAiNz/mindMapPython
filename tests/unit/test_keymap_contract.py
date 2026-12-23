@@ -16,11 +16,11 @@ EXPECTED_ACTIONS = {
     "gizmo_translate", "gizmo_rotate", "gizmo_scale", "toggle_pure_select",
     "gizmo_grow", "gizmo_shrink",
     "duplicate_selected", "delete_selected", "toggle_select_mode",
-    "focus_selection", "light_or_link", "open_color_popup", "open_text_popup",
+    "frame_selection", "light_or_link", "open_color_popup", "open_text_popup",
     "open_tone_popup",
     "open_meta_panel",
     "apply_animated_shader", "open_or_create_subscene", "attach_images",
-    "jump_video",
+    "jump_video", "toggle_visibility",
     "tour_child_back", "tour_child_forward",
     "pose_prev", "pose_next", "commit_text",
     "toggle_fullscreen", "exit_fullscreen", "toggle_diagnostics",
@@ -51,6 +51,21 @@ def test_jump_video_key_bound():
     rows = [b for b in SPEC_BINDINGS if b.action == "jump_video"]
     assert [b.key for b in rows] == ["v"]
     assert "v" in GLOBAL_KEYS               # suppressed while a popup is open
+
+
+def test_hide_key_bound():
+    """App addition (2026-12-23): bare 'h' toggles visibility of the selected
+    topic/GLB/splat entities (§6.21). No dispatch guard — the outliner row of a
+    hidden entity is the re-show route, and it must answer with no gizmo."""
+    rows = [b for b in SPEC_BINDINGS if b.action == "toggle_visibility"]
+    assert [b.key for b in rows] == ["h"]
+    assert rows[0].when == ()
+    assert "h" in GLOBAL_KEYS
+    km = Keymap()
+    hits = []
+    km.handlers["toggle_visibility"] = lambda: hits.append("h")
+    assert km.dispatch("h") == "toggle_visibility"
+    assert hits == ["h"]
 
 
 def test_meta_panel_key_bound():
@@ -148,6 +163,23 @@ def test_zone_preview_key_bound():
     assert hits == [1]
 
 
+def test_f_frames_selection_legacy_fly_unbound():
+    """App change (2026-12-23): bare 'f' now FRAMES the selection (exact
+    fit-to-viewport, camera clamps bypassed — app/viewport_frame.py). The
+    web-parity focus_selection fly is deprecated: kept in code for legacy
+    callers but no longer reachable from the keymap."""
+    rows = [b for b in SPEC_BINDINGS if b.key == "f"]
+    assert [b.action for b in rows] == ["frame_selection"]
+    assert not any(b.action == "focus_selection" for b in SPEC_BINDINGS)
+    assert "f" in GLOBAL_KEYS
+    km = Keymap()
+    hits = []
+    km.handlers["frame_selection"] = lambda: hits.append("frame")
+    km.handlers["focus_selection"] = lambda: hits.append("focus")
+    assert km.dispatch("f") == "frame_selection"
+    assert hits == ["frame"]
+
+
 def test_every_expected_action_is_bound():
     assert {b.action for b in SPEC_BINDINGS} == EXPECTED_ACTIONS
 
@@ -233,10 +265,10 @@ def test_walk_leaves_keymap_live():
                         for b in SPEC_BINDINGS})
     km.state["walk_active"] = True
     assert km.dispatch("r") == "gizmo_scale"
-    assert km.dispatch("f") == "focus_selection"
+    assert km.dispatch("f") == "frame_selection"
     assert km.dispatch("Delete") == "delete_selected"
     assert km.dispatch("`") == "toggle_diagnostics"
     assert km.dispatch("/") == "toggle_walk"       # the exit route
-    assert hits == ["gizmo_scale", "focus_selection", "delete_selected",
+    assert hits == ["gizmo_scale", "frame_selection", "delete_selected",
                     "toggle_diagnostics", "toggle_walk"]
 
