@@ -129,6 +129,22 @@ SPEC_BINDINGS: tuple[Binding, ...] = (
     Binding("*", "toggle_lod_rings",
             note="app addition: LOD ring overlay (wire spheres at each ring boundary, "
                  "blocks coloured by wanted level)"),
+    Binding("\\", "toggle_lod_osd",
+            note="app addition (2026-12-24): LOD budget OSD — text panel with the live "
+                 "splat-LOD numbers (effective ramp budget + % consumed, blocks per "
+                 "level, inflight/failed/stuck records, atlas holes, hidden/error "
+                 "nodes) and disappearance flags (app/viewport_lod_osd.py). While "
+                 "shown, it also RECORDS the camera + telemetry track "
+                 "(app/lod_recorder.py), auto-saved to lodRecordings/ on toggle-off"),
+    Binding(".", "toggle_lod_playback",
+            note="app addition (2026-12-24): play the LOD capture — the camera walks "
+                 "the recorded orbit path at recording pace, the OSD panel re-renders "
+                 "the recorded snapshot at the playhead, the eye path draws in world "
+                 "space with red boxes at flag events; '.' pauses/resumes, '\\' "
+                 "ends and restores the camera"),
+    Binding(",", "lod_playback_step",
+            note="app addition (2026-12-24): during LOD playback, pause and jump "
+                 "back ~1 s (30 samples; the mouse wheel scrubs, app/viewport.py)"),
     Binding("/", "toggle_walk",
             note="app addition (2026-12-17): first-person walk mode on/off — "
                  "WASD move, right-drag look, Shift sprint, Q/E "

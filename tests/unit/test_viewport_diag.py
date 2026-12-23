@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from mindmap.app.keymap import SPEC_BINDINGS
+from mindmap.app.keymap import SPEC_BINDINGS, GLOBAL_KEYS, Keymap
 from mindmap.app.viewport_diag import DIAG_FAR, DIAG_NEAR, box_vertices
 
 
@@ -40,3 +40,17 @@ def test_backtick_toggles_diagnostics():
     rows = [b for b in SPEC_BINDINGS if b.key == "`"]
     assert [b.action for b in rows] == ["toggle_diagnostics"]
     assert rows[0].when == ()
+
+
+def test_backslash_toggles_lod_osd():
+    """App addition (2026-12-24): the `\\` key toggles the LOD budget numbers
+    panel (app/viewport_lod_osd.py) — the diagnostic for vanishing chunks."""
+    rows = [b for b in SPEC_BINDINGS if b.key == "\\"]
+    assert [b.action for b in rows] == ["toggle_lod_osd"]
+    assert rows[0].when == ()
+    assert "\\" in GLOBAL_KEYS
+    km = Keymap()
+    hits = []
+    km.handlers["toggle_lod_osd"] = lambda: hits.append("osd")
+    assert km.dispatch("\\") == "toggle_lod_osd"
+    assert hits == ["osd"]

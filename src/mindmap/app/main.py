@@ -227,6 +227,17 @@ def gui(scene: str | None = None, screenshot: str | None = None,
     sao_env = os.environ.get("MINDMAP_SAO")
     if sao_env is not None:
         win.viewport.set_sao(sao_env != "0")
+    # View ▸ Splat detail at boot (CI + headless perf): "full"/"balanced"/"fast"/
+    # "adaptive60"/"adaptive120". The adaptive modes engage the budget governor
+    # on LOD bundle scenes (holds the survivor target -> frame rate).
+    detail_env = os.environ.get("MINDMAP_SPLAT_DETAIL")
+    if detail_env:
+        win.viewport.set_splat_detail(detail_env)
+    # P6 experimental stochastic renderer (opt-in): config splat.stochastic or
+    # MINDMAP_SPLAT_STOCH=1. Default OFF — the sorted path is the reference.
+    from mindmap.config import splat_stochastic
+    win.viewport.splat_stochastic = (splat_stochastic()
+                                     or os.environ.get("MINDMAP_SPLAT_STOCH") == "1")
     glitch_uid = os.environ.get("MINDMAP_GLITCH")
     if glitch_uid:
         win.viewport.selected_uid = glitch_uid

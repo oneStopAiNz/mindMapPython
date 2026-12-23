@@ -281,10 +281,21 @@ class SplatAtlasGpu:
             i0 = rec[0]
             m = min(rec[1] - i0, max(1, (budget - written) // bps))
             sub = _sub(payload, i0, i0 + m)
-            packs = (pack_core(sub), pack_shape(sub),
-                     pack_sh(sub, self.sh_degree))
+            # P4: shape/SH are pre-packed on the decode worker (shift-invariant);
+            # core is packed here because its centres are pivot-shifted. Falls
+            # back to the CPU packers when the record carries no pre-pack (PLY
+            # per-record path, older payloads) — byte-identical either way.
+            pk = payload.get("_pk_degree") == self.sh_degree
+            flats = [np.ascontiguousarray(pack_core(sub).reshape(-1, 4))]
+            if pk and "_pk_shape" in payload:
+                flats.append(payload["_pk_shape"][i0 * 3:(i0 + m) * 3])
+                flats.append(payload["_pk_sh"][i0 * self.stride:(i0 + m) * self.stride])
+            else:
+                flats.append(np.ascontiguousarray(pack_shape(sub).reshape(-1, 4)))
+                flats.append(np.ascontiguousarray(
+                    pack_sh(sub, self.sh_degree).reshape(-1, 4)))
             for s in range(3):
-                flat = np.ascontiguousarray(packs[s].reshape(-1, 4))
+                flat = flats[s]
                 first = (start + i0) * self._k[s]
                 for x, y, w, h, src in texel_runs(first, m * self._k[s], self.w[s]):
                     data = flat[src:src + w * h].tobytes()
@@ -399,9 +410,16 @@ class AtlasDraw:
         Returns the bytes written (0 when the mask is unchanged)."""
         cur = live_words(ranges, self.capacity)
         span = live_diff(cur, self._prev_live)
-        self.mask_pop = int(np.unpackbits(cur.view(np.uint8), bitorder="little")
-                            .sum())          # diagnostics: bits vs range sum
         self.ranges_sum = sum(int(l) for _s, l in ranges)
+        # mask_pop is a diagnostic cross-check of the bit count vs the range
+        # sum; unpackbits expands the whole mask 8x (a 32 M-slot atlas = 32 MB
+        # per call). Only pay it under the profile probe — otherwise the range
+        # sum IS the population (live_words sets exactly those bits).
+        if _os.environ.get("MINDMAP_SPLAT_PROFILE") == "1":
+            self.mask_pop = int(np.unpackbits(cur.view(np.uint8),
+                                              bitorder="little").sum())
+        else:
+            self.mask_pop = self.ranges_sum
         if span is None:
             return 0
         lo, hi = span

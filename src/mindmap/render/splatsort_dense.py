@@ -28,6 +28,22 @@ from mindmap.render.splatsort_passes import (GHIST_D, GROUP, INIT_A, INIT_B,
 
 _LOCAL = 128
 
+# P6 stochastic: the draw needs no depth order (hardware depth test orders the
+# opaque kept samples), so the radix chain is skipped. The order buffer is just
+# the identity permutation of dense attribute ranks 0..m-1; this dispatch writes
+# it GPU-side, bounded by the survivor count the scan landed in the indirect cmd.
+_FILL_IDENTITY = """#version 430
+layout(local_size_x = 128) in;
+layout(std430, binding = 5) buffer O { uint o[]; } outp;
+layout(std430, binding = 7) buffer C { uint c[4]; } cmd;
+uniform int n;
+void main() {
+    uint gx = gl_GlobalInvocationID.x;
+    if (gx >= uint(n) || gx >= cmd.c[1]) return;
+    outp.o[gx] = gx;
+}
+"""
+
 _PREP_D = """#version 430
 layout(local_size_x = 128) in;
 layout(std430, binding = 1) buffer R { uint r[4]; } rng;     // r[2] = claim ctr
@@ -104,6 +120,7 @@ class GpuDenseSorter(GpuSplatSorter):
         self._cs_init_b = ctx.compute_shader(source=INIT_B)
         self._cs_ghist_d = ctx.compute_shader(source=GHIST_D)
         self._cs_scatter_d = ctx.compute_shader(source=SCATTER_D)
+        self._cs_ident = ctx.compute_shader(source=_FILL_IDENTITY)
         self.buf_rng = ctx.buffer(
             np.array([0xFFFFFFFF, 0, 0, 0], "u4").tobytes())
         self.buf_rk = None
@@ -257,6 +274,53 @@ class GpuDenseSorter(GpuSplatSorter):
             if not last:
                 src, dst_pair = dst_pair, src
         _barrier(self.ctx, _BITS_DRAW)   # order, cmd and the baked attr visible
+
+    def compact_only(self, n, core_tex, w_core, model, view, dst, cull,
+                     indirect, live, attr_tex, w_attr, rows, base=0,
+                     capacity=None):
+        """P6 stochastic sort-free path: prep (cull + compact + bake the attr
+        rows by claimed rank) + the count scan, then an IDENTITY order buffer
+        (ranks 0..m-1). No INIT_B gather, no radix — the opaque depth-tested
+        stochastic draw orders splats in hardware, so no depth permutation is
+        needed. ``capacity`` sizes the identity fill (the order buffer length)."""
+        if n == 0:
+            return
+        cull = dict(cull)
+        cull["n"] = n
+        self._grow(base + n)
+        self._grow_rk(base + n)
+        self._grow_cnt((n + 1023) // 1024)
+        live.bind_to_storage_buffer(binding=8)
+        self.buf_rng.bind_to_storage_buffer(binding=1)
+        dst.bind_to_storage_buffer(binding=5)
+        self.buf_dep.bind_to_storage_buffer(binding=6)
+        indirect.bind_to_storage_buffer(binding=7)
+        self.buf_rk.bind_to_storage_buffer(binding=15)
+        self.buf_rng.write(np.array([0xFFFFFFFF, 0, 0, 0], "u4").tobytes())
+        indirect.write(b"\x00\x00\x00\x00", offset=4)
+        _barrier(self.ctx)
+        mv = np.asarray(view, "f4") @ np.asarray(model, "f4")
+        cs = self._cs_prep_d
+        self._bind_common_prep(cs, cull, core_tex, w_core, mv, attr_tex, w_attr)
+        cs["u_attr_on"].value = 1
+        cs["u_rows"].value = int(rows)
+        cs["u_base"].value = int(base)
+        cs.run((n + _LOCAL - 1) // _LOCAL)
+        _barrier(self.ctx)
+        self.buf_cnt.bind_to_storage_buffer(binding=16)
+        s1024 = (n + 1023) // 1024
+        self._cs_init_a["n"].value = n
+        self._cs_init_a["u_base"].value = int(base)
+        self._cs_init_a.run(s1024)
+        _barrier(self.ctx)
+        self._cs_scan_d["nb"].value = s1024
+        self._cs_scan_d["u_rows"].value = int(rows)
+        self._cs_scan_d.run(1)
+        _barrier(self.ctx)
+        cap = int(capacity if capacity is not None else rows)
+        self._cs_ident["n"].value = cap
+        self._cs_ident.run((cap + _LOCAL - 1) // _LOCAL)
+        _barrier(self.ctx, _BITS_DRAW)
 
     def release(self):
         super().release()

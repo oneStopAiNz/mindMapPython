@@ -5,6 +5,7 @@
     "lod_budget": 16000000,
     "lod_density": 1.0,
     "lod_bundles": true,
-    "lod_cpu_cache_gb": 8
+    "lod_cpu_cache_gb": 8,
+    "osd_font_px": 18
   }
 }

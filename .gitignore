@@ -36,3 +36,6 @@ sessions/
 # transient SAVE outputs from manual testing (default filename scene.json);
 # deliberate fixtures belong in tests/compat/corpus/ instead
 scene.json
+# LOD diagnostic captures (\ OSD auto-saves) — evidence files, share them,
+# don't version them
+/lodRecordings/

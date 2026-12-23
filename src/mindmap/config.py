@@ -32,6 +32,16 @@ Keys (all optional):
     splat.lod_density   0.05..16  target splats per projected screen pixel for
                             LOD bundles; the finest level at or below it is
                             drawn. Default 1.0.
+    splat.lod_behind_penalty  1..10  distance multiplier applied to blocks whose
+                            centre is behind the view cone, for LOD SELECTION
+                            only (culling stays on the padded boxes). Coarsens
+                            detail the viewer is not looking at, cutting the
+                            drawn-splat count. 1 = off (old behaviour); 5 = the
+                            supersplat-viewer default. Default 5.
+    splat.osd_font_px       6..48  font pixel size of the LOD budget OSD text
+                            panel (`\\ key, app/viewport_lod_osd.py). Baked at
+                            devicePixelRatio scale, so 13 on a 2x display is a
+                            26-device-px panel. Default 13.
     splat.atlas         "off" | "draw" | "check"  the global splat atlas
                             (plan redesignSplatRender.md P1/P1.5): bundle
                             records live in ONE shared texture set, are drawn
@@ -71,11 +81,15 @@ SH_DEGREES = (0, 1, 2, 3)
 GPU_CACHE_GB_RANGE = (0.5, 64.0)
 LOD_BUDGET_RANGE = (100_000, 20_000_000)
 LOD_DENSITY_RANGE = (0.05, 16.0)
+LOD_BEHIND_PENALTY_RANGE = (1.0, 10.0)
 LOD_CPU_CACHE_GB_RANGE = (0.25, 32.0)
+OSD_FONT_PX_RANGE = (6, 48)
 ATLAS_MODES = ("auto", "off", "draw", "check")
 _DEFAULTS = {"splat": {"sh_degree": 3, "gpu_cache_gb": 4, "lod_budget": 6_000_000,
                        "lod_density": 1.0, "lod_bundles": False, "lod_cpu_cache_gb": 2,
-                       "atlas": "auto"}}
+                       "lod_behind_penalty": 5.0, "atlas": "auto",
+                       "stochastic": False, "stochastic_samples": 64,
+                       "osd_font_px": 13}}
 
 
 def config_path() -> Path:
@@ -166,6 +180,51 @@ def splat_lod_density(cfg: dict | None = None) -> float:
         raise ValueError(
             f"splat.lod_density must be a number from {lo} to {hi}, got {value!r}")
     return float(value)
+
+
+def splat_lod_behind_penalty(cfg: dict | None = None) -> float:
+    """Validated ``splat.lod_behind_penalty`` (1..10, default 5 = web parity)."""
+    cfg = cfg if cfg is not None else load_config()
+    value = cfg["splat"].get("lod_behind_penalty", 5.0)
+    lo, hi = LOD_BEHIND_PENALTY_RANGE
+    if isinstance(value, bool) or not isinstance(value, (int, float)) \
+            or not lo <= value <= hi:
+        raise ValueError(
+            f"splat.lod_behind_penalty must be a number from {lo} to {hi}, "
+            f"got {value!r}")
+    return float(value)
+
+
+def splat_stochastic(cfg: dict | None = None) -> bool:
+    """Validated ``splat.stochastic`` (default False — experimental P6 renderer)."""
+    cfg = cfg if cfg is not None else load_config()
+    value = cfg["splat"].get("stochastic", False)
+    if not isinstance(value, bool):
+        raise ValueError(f"splat.stochastic must be true or false, got {value!r}")
+    return value
+
+
+def splat_stochastic_samples(cfg: dict | None = None) -> int:
+    """Validated ``splat.stochastic_samples`` (rest accumulation cap, 4..256)."""
+    cfg = cfg if cfg is not None else load_config()
+    value = cfg["splat"].get("stochastic_samples", 64)
+    if isinstance(value, bool) or not isinstance(value, int) or not 4 <= value <= 256:
+        raise ValueError(
+            f"splat.stochastic_samples must be an integer from 4 to 256, got {value!r}")
+    return value
+
+
+def splat_osd_font_px(cfg: dict | None = None) -> int:
+    """Validated ``splat.osd_font_px`` — the LOD budget OSD (`\\ key) font size
+    in css pixels (integer, 6..48, default 13). Read at first OSD use; restart
+    the app after editing (same rule as every other config key)."""
+    cfg = cfg if cfg is not None else load_config()
+    value = cfg["splat"].get("osd_font_px", 13)
+    lo, hi = OSD_FONT_PX_RANGE
+    if isinstance(value, bool) or not isinstance(value, int) or not lo <= value <= hi:
+        raise ValueError(
+            f"splat.osd_font_px must be an integer from {lo} to {hi}, got {value!r}")
+    return value
 
 
 def splat_atlas(cfg: dict | None = None) -> str:

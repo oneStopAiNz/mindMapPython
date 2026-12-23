@@ -131,6 +131,12 @@ class PostFxMixin:
         if hook is not None:
             hook(ctx, w, h)
 
+        # LOD budget OSD (\ key, app/viewport_lod_osd.py): topmost, screen-locked,
+        # so frame grabs capture the numbers beside the very hole they explain
+        osd = getattr(self, "_paint_lod_osd", None)
+        if osd is not None:
+            osd(ctx, w, h)
+
         # present: blit final -> Qt's bound framebuffer
         ctx.copy_framebuffer(qt_fb, self._final_rt)
 

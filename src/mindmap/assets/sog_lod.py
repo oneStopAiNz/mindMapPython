@@ -259,7 +259,11 @@ def decode_ref(index, ref: SliceRef, sh_degree: int = 3) -> dict:
 
 #: splats sampled (uniform random, fixed seed) from level 0 to calibrate a
 #: bundle's placement: the robust p1/p99 land within ~0.01 raw units of the
-#: full set (regular strides alias with splat ordering and bias outward ~0.5)
+#: full set (regular strides alias with splat ordering and bias outward ~0.5).
+#: NOTE: the sample MUST span every level-0 chunk (a bounded chunk subset shifts
+#: the seat/fit percentiles and misaligns GLBs authored against the full-sample
+#: placement — regression found 2026-12-24). Load speed comes from P4 pre-packing,
+#: not from shrinking this sample.
 PLACE_SAMPLE_BUDGET = 262_144
 
 
@@ -356,4 +360,16 @@ def decode_slices(index, refs, sh_degree: int = 3, key: str = "") -> dict:
     for chunk in sorted(by_chunk):
         ch = open_chunk(index.chunk_meta(chunk))
         parts.extend(ch.decode(r.offset, r.count, sh_degree) for r in by_chunk[chunk])
-    return merge_payloads(parts, str(index.path), key)
+    payload = merge_payloads(parts, str(index.path), key)
+    # P4 (redesignSplatRender.md): pre-pack the shift-invariant streams HERE on
+    # the worker so the paint pass only uploads bytes — the numpy pack_sh spike
+    # (~1 GB temporaries on 5 M splats, the ~630 ms load hitch) leaves the frame.
+    # Core is NOT pre-packed: its centres are pivot-shifted later (_bundle_shift).
+    # These are exactly pack_shape/pack_sh output, so atlas contents stay byte-
+    # identical to the CPU-pack path (parity by construction).
+    from mindmap.render.splatpack import pack_shape, pack_sh
+    payload["_pk_shape"] = np.ascontiguousarray(pack_shape(payload).reshape(-1, 4))
+    payload["_pk_sh"] = np.ascontiguousarray(pack_sh(payload, sh_degree).reshape(-1, 4))
+    payload["_pk_degree"] = int(sh_degree)
+    payload["bytes_cpu"] += int(payload["_pk_shape"].nbytes + payload["_pk_sh"].nbytes)
+    return payload

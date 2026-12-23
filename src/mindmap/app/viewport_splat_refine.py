@@ -66,6 +66,10 @@ SPLAT_FIT_DIST = 0.25
 # moving re-fits happen at most every this many seconds (walking trips the
 # distance gate every frame; the settle re-fit bypasses the throttle)
 SPLAT_FIT_MIN_S = 0.25
+# Stability (user report 2026-12-24: flicker while moving + foreground stuck
+# coarse): the DRAWN mix re-fits only at the move/settle gates above (a stable
+# loaded set); _prefetch_foreground loads the top-priority foreground during
+# motion so it is ready to switch in once the view settles.
 
 
 def block_boxes(st, model):
@@ -173,6 +177,29 @@ class SplatRefineMixin:
                                      CAMERA.fov, vh)
             r_ref = st.r_ref if st.r_ref is not None else np.ones(st.blocks.n)
             cap = self.splat_lod_max_level      # View ▸ Max Splat LOD (None = open)
+            # Behind-camera LOD penalty (supersplat-viewer lodBehindPenalty):
+            # blocks whose centre is behind the view plane count farther for
+            # SELECTION only, so detail the viewer is not looking at coarsens
+            # and the drawn-splat count falls. Culling stays on the padded boxes
+            # (the edge-pop fix must not move); ranking keeps the true distance.
+            pen = getattr(self, "splat_lod_behind_penalty", None)
+            if pen is None:
+                from mindmap.config import splat_lod_behind_penalty
+                pen = self.splat_lod_behind_penalty = splat_lod_behind_penalty()
+            if pen > 1.0:
+                # Only penalize blocks OUT of view: a visible foreground block
+                # whose centre falls behind the eye plane (large peripheral
+                # chunks) must NOT coarsen ("foreground stuck low", 2026-12-24).
+                # Behind-and-hidden blocks load coarse, refine when looked at.
+                behind = ((centers - eye) @ view_forward(view) < 0.0) & ~vis
+                sel_dist = np.where(behind, dist * pen, dist)
+            else:
+                sel_dist = dist
+            # Adaptive budget governor (View ▸ Splat detail adaptive modes):
+            # _splat_budget_scale steers the effective ramp budget toward the
+            # mode's survivor target so a bundle scene holds its frame rate.
+            budget = max(100_000, int(self.splat_lod_budget
+                                      * getattr(self, "_splat_budget_scale", 1.0)))
             # P5-minimal (2026-12-18, user flicker report): the ramp re-fits
             # only at LOD_FIT gates, not every paint. While the camera moves,
             # the level mix FREEZES — blocks entering view keep drawing their
@@ -182,42 +209,44 @@ class SplatRefineMixin:
             # one refit cascades, and the fade/blend machinery smooths it.
             # Mirrors upstream supersplat-viewer's lodUpdateAngle design.
             fit = getattr(st, "fit", None)
-            key = (cap, self.splat_lod_budget, st.counts.shape[1],
-                   model.tobytes())
+            key = (cap, budget, st.counts.shape[1], model.tobytes())
             dref = float(np.mean(dist[vis])) if np.any(vis) else 1.0
+            now = time.perf_counter()
             moved = view_resort_needed(view, fit["view"] if fit else None,
                                        dref, SPLAT_FIT_ANGLE, SPLAT_FIT_DIST) \
                 if fit is not None else True
             stopped = (fit is not None and not moved
                        and fit.get("moved_last", False))
-            # Throttle (walk churn): fast translation trips the distance gate
-            # every frame; cap moving re-fits to one per SPLAT_FIT_MIN_S. The
-            # settle re-fit bypasses it so a stilled view always ends fresh.
-            due = (fit is None or moved or stopped
-                   or fit.get("key") != key)
-            throttled = (fit is not None and not stopped and
-                         time.perf_counter() - fit.get("t", 0.0) <
-                         SPLAT_FIT_MIN_S)
+            # P5-minimal freeze: the DRAWN mix re-fits at the move/settle gates
+            # (small drags keep the loaded set stable -> no mid-drag flicker).
+            # The governor budget enters via `key`; the 0.25 s throttle bounds
+            # mid-move refits (the earlier unthrottled mid-move bypass flickered).
+            due = (fit is None or moved or stopped or fit.get("key") != key)
+            throttled = (fit is not None and not stopped
+                         and now - fit.get("t", 0.0) < SPLAT_FIT_MIN_S)
             if due and not throttled:
-                need = level_need(st.counts, dist, r_ref, scale, focal,
+                need = level_need(st.counts, sel_dist, r_ref, scale, focal,
                                   min_level=cap)
-                q, lo, hi, s, drawn, _over = fit_ramp_q(
-                    st.counts, need, vis, self.splat_lod_budget,
+                q, lo, hi, s, drawn, st.over_budget = fit_ramp_q(
+                    st.counts, need, vis, budget,
                     prev_q=getattr(st, "ramp_q", None), min_level=cap)
                 st.fit = {"view": np.array(view, "f8"), "key": key, "q": q,
                           "lo": lo, "hi": hi, "s": s, "drawn": drawn,
-                          "moved_last": bool(moved),
-                          "t": time.perf_counter()}
+                          "moved_last": bool(moved), "t": now}
             else:
                 q, lo, hi, s = fit["q"], fit["lo"], fit["hi"], fit["s"]
                 drawn = fit["drawn"]
                 st.fit["moved_last"] = bool(moved)
-            st.ramp_q = q
+            st.ramp_q, st.budget = q, budget
             st.ring_d = (boundary_radii(st.counts, r_ref, scale, focal, q,
                                         min_level=cap)
                          if st.r_ref is not None else [])
             st.prev = lo
             self._refine_stage_b(st, lo, dist, frame, hi, s)
+            # Progressive foreground load while the drawn mix is frozen during
+            # motion (bounded top-priority; a full-mix target stalled refinement).
+            if moved and not stopped:
+                self._prefetch_foreground(st, vis, frame)
             wanted = lo >= 0
             self.asset_stats["lod_selected_splats"] = drawn
             self.asset_stats["lod_ramp_q"] = round(float(q), 2)
@@ -346,7 +375,8 @@ class SplatRefineMixin:
         self.asset_stats["lod_order_ambiguous"] = amb
         return out
 
-    def _refine_stage_b(self, st, levels, dist, frame, blend_hi=None, blend_s=None):
+    def _refine_stage_b(self, st, levels, dist, frame, blend_hi=None,
+                        blend_s=None):
         todo = []
         st.prefetch = {}
         st.blend = {}
@@ -361,7 +391,7 @@ class SplatRefineMixin:
             st.used[key] = frame
             if key in st.chunks:
                 if self.chunk_ready(st.chunks[key]["sha"]):
-                    st.drawn[b] = want
+                    st.drawn[b] = want           # switch when ready (stable fit)
                 else:
                     st.prefetch[b] = want
             elif key not in st.failed:         # a permanently failed record must
@@ -404,6 +434,31 @@ class SplatRefineMixin:
                 break
             self._bundle_request(st, b, lv)
         self._bundle_evict(st)
+
+    def _prefetch_foreground(self, st, vis, frame, k=6):
+        """During motion, request the fine record for the k highest-priority
+        visible blocks (background load), ready to switch in at settle. Bounded:
+        a full-mix load target overwhelmed the atlas upload budget (2026-12-24)."""
+        prio = getattr(st, "prio", None)
+        if prio is None:
+            return
+        cand = np.flatnonzero(vis)
+        if cand.size == 0:
+            return
+        order = cand[np.argsort(-prio[cand], kind="stable")][:k]
+        for b in order:
+            b = int(b)
+            present = np.flatnonzero(st.counts[b] >= 0)
+            if present.size == 0:
+                continue
+            lv = int(present[0])               # finest present = foreground detail
+            key = (b, lv)
+            if key in st.chunks or key in st.failed or key in st.futures:
+                continue
+            if len(st.futures) >= REFINE_INFLIGHT:
+                break
+            st.used[key] = frame
+            self._bundle_request(st, b, lv)
 
     def _fade_start(self, st, before, frame):
         """Cross-fade bookkeeping for block level switches: a block whose drawn level

@@ -63,12 +63,14 @@ from mindmap.app.video_overlay import OverlayMixin
 from mindmap.app.viewport_relayout import RelayoutMixin
 from mindmap.app.viewport_scene import SceneMixin
 from mindmap.app.viewport_diag import DiagMixin, ZonePreviewMixin
+from mindmap.app.viewport_lod_osd import LodOsdMixin
 from mindmap.app.viewport_lod_rings import LodRingsMixin
 from mindmap.app.viewport_splat_atlas import SplatAtlasMixin
 from mindmap.app.viewport_splat_bundle import SplatBundleMixin
 from mindmap.app.viewport_splat_refine import SplatRefineMixin
 from mindmap.app.viewport_splat_lod import SplatLodMixin
 from mindmap.app.viewport_splat_pick import SplatPickMixin
+from mindmap.app.viewport_splat_stoch import StochMixin
 from mindmap.app.viewport_splat_upload import SplatUploadMixin
 from mindmap.app.viewport_splats import SplatMixin
 from mindmap.app.walk import WalkController
@@ -86,20 +88,18 @@ from mindmap.render.sao import (FRAG_BLUR, FRAG_COMPOSITE, FRAG_SAO, VERT_QUAD,
 from mindmap.render.sceneops import PoseHistory
 from mindmap.render.tween import TweenSystem
 from mindmap.render.typeface import TypeFace
-
 __all__ = [
     "Viewport", "boot_topics", "boot_links", "boot_fillers",
     "VERT_LAMBERT", "FRAG_LAMBERT", "FRAG_TEXT", "VERT_BASIC", "FRAG_BASIC",
     "VERT_GROUND", "FRAG_GROUND", "VERT_GLITCH", "FRAG_GLITCH",
     "VERT_TEX", "FRAG_TEX", "VERT_MASK", "FRAG_MASK", "FRAG_SEL_OUTLINE",
-    "VERT_SPLAT", "FRAG_SPLAT",
-    "_cube_geometry", "_box_edges", "_catmull", "_arrow",
+    "VERT_SPLAT", "FRAG_SPLAT", "_cube_geometry", "_box_edges", "_catmull", "_arrow",
 ]
 
 
-class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
-               SplatUploadMixin, SplatRefineMixin, SplatLodMixin, SplatMixin,
-               SplatPickMixin, AssetJobMixin, AssetMixin,
+class Viewport(DiagMixin, LodRingsMixin, LodOsdMixin, SplatAtlasMixin, SplatBundleMixin,
+               SplatUploadMixin, SplatRefineMixin, SplatLodMixin, StochMixin,
+               SplatMixin, SplatPickMixin, AssetJobMixin, AssetMixin,
                 PostFxMixin, PaintMixin, OverlayMixin, ImagePlaneMixin,
                OutlineMixin, PickMixin, RelayoutMixin, ActionsMixin, SceneMixin,
                FrameMixin, MetaMixin,
@@ -217,10 +217,10 @@ class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
         # creates or releases GL objects checks this and defers to paint if False.
         self._gl_current = False
         self._timer = QTimer(self)
+        self._timer.setTimerType(Qt.PreciseTimer)  # 8 ms tick -> 120 Hz-capable animation
         self._timer.timeout.connect(self._tick)
         self._last_ms = 0
-        QTimer.singleShot(50, lambda: self._timer.start(16))
-
+        QTimer.singleShot(50, lambda: self._timer.start(8))
     # ------------------------------------------------------------------ GL setup
     def initializeGL(self):
         self._gl_current = True
@@ -490,7 +490,7 @@ class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
         return res
 
     def wheelEvent(self, e):
-        if self._ov_guard_wheel():
+        if self._ov_guard_wheel() or self._lod_play_scrub(e.angleDelta().y()):
             return
         if self.walk.active:
             self.walk.speed_step(e.angleDelta().y())

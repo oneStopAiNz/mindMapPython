@@ -37,6 +37,17 @@ SPLAT_LOD_CEILING = 4.0           # adaptive gate never opens past 4 px
 SPLAT_LOD_STEP = 1.35             # multiplicative step when out of band
 SPLAT_LOD_BAND = 1.25             # ±25 % deadband around the budget
 SPLAT_LOD_COOLDOWN = 2            # survivor samples between gate steps (1 per 8 paints)
+#: Budget governor steps on every survivor sample (8 paints): coarsening during
+#: motion switches to warm coarse records (cheap), so the drawn count converges
+#: to the target while orbiting instead of only at settle. The EMA + ±25% band
+#: damp it (the min_px gate's burst-lag came from forcing full-payload draws,
+#: which a budget coarsen does not).
+SPLAT_BUDGET_COOLDOWN = 0
+#: Budget governor floor: the adaptive mode never shrinks the effective LOD
+#: budget below this fraction of the configured splat.lod_budget (the refine
+#: pass also clamps to an absolute 100 k splats). Keeps a floor of detail even
+#: when the survivor target is far below what the scene wants to draw.
+SPLAT_BUDGET_FLOOR = 0.05
 
 # View ▸ Max Splat LOD: the FINEST bundle level the loader may use. Bundle
 # levels run L0 (full resolution) down to the coarsest; "none" leaves the ramp
@@ -61,6 +72,9 @@ class SplatLodMixin:
     _splat_lod = None               # EMA of survivor totals (adaptive modes)
     _splat_lod_wait = 0             # cooldown samples between gate steps
     _splat_kept_tick = 0            # paints since the last survivor sample
+    _splat_budget_ema = None        # EMA of survivors for the budget governor
+    _splat_budget_wait = 0          # cooldown samples between budget steps
+    _splat_budget_scale = 1.0       # effective LOD-budget multiplier (governor)
 
     def set_splat_lod_cap(self, value) -> int | None:
         """View ▸ Max Splat LOD: the FINEST bundle level the loader may use —
@@ -104,6 +118,9 @@ class SplatLodMixin:
         self.splat_detail_mode = mode
         self._splat_lod = None
         self._splat_lod_wait = 0
+        self._splat_budget_ema = None
+        self._splat_budget_wait = 0
+        self._splat_budget_scale = 1.0
         self.splat_min_px = SPLAT_DETAIL_LEVELS.get(mode, SPLAT_MIN_PX)
         self._splat_sort_invalidate()
         self.update()
@@ -145,3 +162,53 @@ class SplatLodMixin:
         self.splat_min_px = px
         self._splat_lod_wait = SPLAT_LOD_COOLDOWN
         return True
+
+    def _splat_budget_step(self, survivors: int) -> bool:
+        """Adaptive budget governor for LOD bundle scenes: steer the effective
+        ramp budget (``_splat_budget_scale``) so the GPU survivor count holds
+        the mode's target — the supersplat-viewer's budget-cut lever, rather
+        than the per-record min_px gate. Returns True when the scale moved; the
+        refine pass carries the budget in its re-fit key, so the level mix
+        re-selects on the next gate (no sort-cache invalidation needed here).
+        A no-op unless the mode is adaptive."""
+        budget = SPLAT_DETAIL_ADAPTIVE.get(self.splat_detail_mode)
+        if budget is None or survivors <= 0:
+            return False
+        self._splat_budget_ema = _ema(self._splat_budget_ema, float(survivors))
+        self._splat_budget_wait = max(0, int(self._splat_budget_wait) - 1)
+        if self._splat_budget_wait:
+            return False
+        ratio = self._splat_budget_ema / budget
+        scale = float(getattr(self, "_splat_budget_scale", 1.0))
+        if ratio > SPLAT_LOD_BAND:
+            scale = max(scale / SPLAT_LOD_STEP, SPLAT_BUDGET_FLOOR)
+        elif ratio < 1.0 / SPLAT_LOD_BAND:
+            scale = min(scale * SPLAT_LOD_STEP, 1.0)
+        else:
+            return False
+        if abs(scale - self._splat_budget_scale) < 1e-3:
+            return False
+        self._splat_budget_scale = scale
+        self._splat_budget_wait = SPLAT_BUDGET_COOLDOWN
+        return True
+
+    def _splat_adaptive_tick(self, sorted_recs, st) -> None:
+        """Per-paint adaptive-detail driver (called from _paint_splats). Samples
+        GPU survivor totals every SPLAT_KEPT_EVERY paints and steers the LOD
+        budget (bundle scenes) or the min_px gate (per-record-only scenes) toward
+        the mode's target. Fixed modes never read back. ``st`` is asset_stats."""
+        from mindmap.app.viewport_splats import SPLAT_KEPT_EVERY
+        st["splat_budget_scale"] = round(
+            float(getattr(self, "_splat_budget_scale", 1.0)), 3)
+        if self.splat_detail_mode not in SPLAT_DETAIL_ADAPTIVE:
+            return
+        self._splat_kept_tick += 1
+        if self._splat_kept_tick % SPLAT_KEPT_EVERY:
+            return
+        kept_rec = sum(self._splat_kept_read(r) for r, _m in sorted_recs)
+        kept_total = kept_rec + int(st.get("atlas_m", 0))
+        st["splat_kept"] = kept_total
+        if self._splat_bundles:
+            self._splat_budget_step(kept_total)
+        elif sorted_recs and self._splat_lod_step(kept_rec):
+            self._splat_sort_invalidate()

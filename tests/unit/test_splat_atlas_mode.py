@@ -349,6 +349,27 @@ def test_mirror_serves_primaries_and_refuses_secondaries_when_tight():
     assert {"pf1", "fb1", "fo1"} <= set(vp._atlas.placed)
 
 
+def test_mirror_sticky_blend_cap_keeps_resident_partners():
+    """A blend partner already resident keeps its slot even when higher-priority
+    incoming partners overflow the cap — the drawn blend set must not reshuffle
+    (which re-triggered the global sort on a still camera)."""
+    from mindmap.app.viewport_splat_atlas import ATLAS_BLEND_CAP
+    vp = _make_vp()
+    vp._atlas_active = "draw"
+    vp._atlas = _FakeAtlas(0.5)                   # not tight
+    vp._splat_bundles = {}                        # no warm pass
+    nodes = [{"_bundle": True, "sha": "fb_low", "_role": "fb", "_lod_prio": 0.0}]
+    for i in range(ATLAS_BLEND_CAP + 12):         # overflow the cap with newcomers
+        nodes.append({"_bundle": True, "sha": f"fb{i}", "_role": "fb",
+                      "_lod_prio": 100.0 + i})
+    vp._splat_payloads = {n["sha"]: {"sha": n["sha"], "n": 10} for n in nodes}
+    vp._atlas.place("fb_low", 10, 0)              # resident BEFORE this paint
+    vp._atlas.placed.clear()
+    vp._atlas_mirror(nodes, frame=1)
+    assert "fb_low" in vp._atlas.placed           # sticky: resident survives
+    assert vp.asset_stats["atlas_skipped"] == 13  # 1 resident + 47 new = cap 48
+
+
 def test_mirror_check_mode_never_throttles():
     vp = _make_vp()
     vp._atlas_active = "check"

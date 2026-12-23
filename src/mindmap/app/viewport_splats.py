@@ -476,17 +476,8 @@ class SplatMixin:
         st["splat_draw_ms"] = round(_ema(st.get("splat_draw_ms"), _draw_ms), 2)
         st["splat_drawn"] = drawn
         st["splat_min_px"] = round(min_px, 2)
-        # F4: adaptive detail steers the gate toward the mode's budget. Survivor
-        # counts live GPU-side now; only the adaptive modes read them back, and
-        # only every SPLAT_KEPT_EVERY sorted paints, so fixed modes never stall.
-        from mindmap.app.viewport_splat_lod import SPLAT_DETAIL_ADAPTIVE
-        if sorted_recs and self.splat_detail_mode in SPLAT_DETAIL_ADAPTIVE:
-            self._splat_kept_tick += 1
-            if self._splat_kept_tick % SPLAT_KEPT_EVERY == 0:
-                kept_total = sum(self._splat_kept_read(r) for r, _m in sorted_recs)
-                st["splat_kept"] = kept_total
-                if self._splat_lod_step(kept_total):
-                    self._splat_sort_invalidate()
+        # F4: adaptive detail (budget governor for bundles, min_px otherwise).
+        self._splat_adaptive_tick(sorted_recs, st)
         # prune sort caches of nodes that no longer exist
         live = {id(n) for n in self.asset_nodes} | {id(n) for n in nodes}
         for k in [k for k in self._splat_sort if k not in live]:

@@ -275,7 +275,7 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
             "save_snapshot": self.act_snapshot,
             "load_snapshot": lambda: self.act_load_snapshot(),
             "toggle_trigger_preview": self.viewport.toggle_zone_preview,
-            "toggle_diagnostics": self.viewport.toggle_diagnostics, "toggle_lod_rings": self.viewport.toggle_lod_rings, "toggle_walk": self.viewport.walk.toggle,
+            "toggle_diagnostics": self.viewport.toggle_diagnostics, "toggle_lod_rings": self.viewport.toggle_lod_rings, "toggle_walk": self.viewport.walk.toggle, "toggle_lod_osd": self.viewport.toggle_lod_osd, "toggle_lod_playback": self.viewport.toggle_lod_playback, "lod_playback_step": self.viewport.lod_playback_step,
         })
 
     def act_jump_video(self):

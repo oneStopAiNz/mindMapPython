@@ -47,7 +47,19 @@ crash mid-navigation (the 2026-12-19 TDR incident; the refused capacity is visib
 the perf stat `atlas_vram_clamped`, 0 = no clamp). `splat.lod_budget` (100000–20000000,
 default 6000000) is the drawn-splat
 budget for LOD bundles (§7.1a); it is read at startup and takes effect once LOD selection
-lands. `splat.lod_density` (0.05–16, default 1.0) was the target splats per projected screen
+lands. `splat.lod_behind_penalty` (1–10, default **5**) multiplies the selection distance
+of blocks that are behind the view plane AND out of view, so hidden detail the viewer is
+not looking at loads coarser and refines when it rotates into view; visible foreground is
+never penalised (2026-12-24 — a hard plane test had coarsened peripheral foreground).
+Culling still uses the padded boxes (no edge pops) and `1` restores the old behaviour.
+`splat.osd_font_px` (integer 6–48, default **13**) sizes the LOD budget OSD panel's font
+(`\` key) — CSS pixels, baked at devicePixelRatio so the panel scales crisply with the
+whole box (padding, line height) from the font metrics; full field guide in
+`docs/lodDiagnostics.md`.
+`splat.stochastic` (`true`/`false`, default **false**) enables the experimental P6
+stochastic renderer (§7.1b); `splat.stochastic_samples` (4–256, default 64) is its
+rest accumulation cap. Both are opt-in — the sorted path stays the reference.
+`splat.lod_density` (0.05–16, default 1.0) was the target splats per projected screen
 pixel for the old density-based LOD choice; neither the ring ramp nor its replacement
 (§7.1a) reads it — the ramp calibrates each block by its own splat size instead. `splat.lod_bundles` (`true`/`false`, default
 `false`) turns on SOG LOD bundles (`lod-meta.json`, §7.1a); `config/mindmap.json` in this
@@ -86,10 +98,19 @@ geometric fullscreen detection never fires), `MINDMAP_FS_MPO=0` (skip the
 per-window `DWMWA_MPO_PREFERENCE=NEVER` attribute — see §2, the Windows
 HDR/colour-flip fix), `MINDMAP_SPLAT_ATLAS=off|check|draw` (overrides the
 `splat.atlas` config for one run; legacy value `1` means `check` — §7.1a),
+`MINDMAP_SPLAT_DETAIL=full|balanced|fast|adaptive60|adaptive120` (sets View ▸ Splat
+detail at boot — the adaptive modes engage the LOD-budget governor on bundle scenes,
+holding the survivor target so the frame rate stays up; §7.1),
+`MINDMAP_SPLAT_STOCH=1` (boot the EXPERIMENTAL stochastic splat renderer — P6,
+`render/splatstoch.py`; sort-free opaque depth-tested quads with probabilistic alpha
+coverage + temporal accumulation, opt-in, default OFF; §7.1b),
 `MINDMAP_SPLAT_TIMER=1` (opts INTO the GL_TIME_ELAPSED stage-timer queries —
 the `splat_sort_gpu_ms`/`splat_draw_gpu_ms` stats — which are OFF by default
 because open query pairs turn a recoverable desktop GPU hiccup into a process
 abort; benches/harnesses set it themselves — §7.1a),
+`MINDMAP_LOD_REC_DIR=<folder>` (where the `\` LOD OSD auto-saves its camera +
+telemetry captures; default `lodRecordings/` beside the repo root or the exe —
+§7.1a, `docs/lodDiagnostics.md`),
 `MINDMAP_SNAPSHOT_FADE=<seconds>` (default 3.0 — the viewport→first-video-frame
 fade duration **embedded into every F9 snapshot's metadata**; a loaded PNG's
 own value always wins at playback — §6.18),
@@ -1812,17 +1833,31 @@ gating, outliner suffix + slashed glyph + signature, export drop, the full
   `viewport.splat_min_px` feeds both sorters' cull (`u_min_px` on the GPU,
   `visible_mask(min_px=…)` on the CPU), so the survivor head — and with it
   the survivor head — and with it the draw. Adaptive modes start at Full and
-  step the gate ×1.35 (clamped to 0.35–4 px) from an EMA of the survivor
-  totals whenever that EMA leaves a ±25% deadband around a drawn-splat budget
-  (2.4M / 1.1M). The controller reads the survivor counts back from the GPU
-  only in the adaptive modes, once every 8 paints (fixed modes never read
-  back), and steps at most once per 2 samples (~16 paints). The first
-  controller's ±8%-every-frame chase made every gate step re-force a
-  full-payload draw frame during drags (burst-lag; regression-tested). The
-  budget labels are sizing targets for current hardware, not guarantees on
-  older GPUs. Switching modes drops the per-node sort snapshots so the next
-  paint re-sorts at the new gate; `asset_stats` gains `splat_kept` (adaptive
-  modes only) / `splat_min_px`.
+  step toward a drawn-splat budget (2.4M for Adaptive 60 / 1.1M for Adaptive 120)
+  from an EMA of the survivor totals whenever that EMA leaves a ±25% deadband,
+  stepping ×1.35 at most once per 2 samples (~16 paints). **Which lever moves
+  depends on the scene:** a LOD-bundle scene steers the effective **LOD budget**
+  (`_splat_budget_scale`, the supersplat-viewer budget-cut lever — the ramp
+  re-selects coarser levels until the atlas survivor count `atlas_m` holds the
+  target, floored at 5% of `splat.lod_budget`); a per-record-only scene steers the
+  `splat_min_px` gate (clamped 0.35–4 px) as before. The controller reads survivor
+  counts back from the GPU only in the adaptive modes, once every 8 paints (fixed
+  modes never read back). The first controller's ±8%-every-frame chase made every
+  gate step re-force a full-payload draw frame during drags (burst-lag;
+  regression-tested). The budget labels are sizing targets for current hardware,
+  not guarantees on older GPUs. Switching modes drops the per-node sort snapshots
+  and resets the governor so the next paint re-converges; `asset_stats` gains
+  `splat_kept` (adaptive modes only) / `splat_min_px` / `splat_budget_scale`.
+  **Stability while moving (2026-12-24, user flicker report):** the DRAWN mix
+  re-fits only at the move/settle gates (a stable loaded set, no mid-drag
+  oscillation; the governor budget is throttled to one refit per 0.25 s, not the
+  earlier unthrottled mid-move bypass that flickered). While the drawn mix is
+  frozen during motion, `_prefetch_foreground` requests the fine record for the
+  few highest-priority visible blocks (bounded top-6) so the foreground loads in
+  the background and switches in once the view settles — foreground no longer
+  waits for settle to start loading. (A full-mix load target was tried first but
+  overwhelmed the atlas upload budget and stalled refinement; bounded prefetch
+  is the fix.)
 - **View ▸ Max Splat LOD**: exclusive submenu — *No cap (all levels)* (the default),
   *L1 — no L0 chunks* … *L6 — coarsest only* — sets the FINEST bundle level the LOD
   loader may use (`viewport.splat_lod_max_level`; `set_splat_lod_cap` in
@@ -1942,7 +1977,11 @@ viewport); plan: `.opencode/plan/splatLODimplmentation.md`)
   from a bounded **level-0** sample (262k splats, fixed seed) of the bundle's own
   means textures — not from the coarsest level — so its pivot (median), seat
   (1st-percentile floor) and fit (p1–p99 extent) match what the same capture produces
-  as a `.ply`. (An earlier version placed from the COARSEST level; decimation thins
+  as a `.ply`. The sample spans EVERY level-0 chunk: a bounded chunk subset was
+  tried (2026-12-24) to speed the open, but it shifts the seat/fit percentiles
+  (~5 world units of seat, ~20 % of fit on the heavy bundle) and misaligns GLBs
+  authored against the full-sample placement — reverted; load speed comes from
+  P4 worker pre-packing instead. (An earlier version placed from the COARSEST level; decimation thins
   the sparse tail that p1/p99 measure, so the bundle loaded ~3 % mis-scaled and
   floated ~10 world units vs the PLY. Placement falls back to the coarsest-level
   stats only if the level-0 means cannot be sampled.) Transform, gizmo, picking and
@@ -2105,7 +2144,8 @@ viewport); plan: `.opencode/plan/splatLODimplmentation.md`)
   from disk instead of reusing the viewport's chunk cache.
 - **Global splat atlas — the default bundle path** (plan phase 4 steps 2–3,
   P1 + P1.5 of redesignSplatRender.md; `render/splatatlas_gpu.py`,
-  `render/splatsort_dense.py`, `app/viewport_splat_atlas.py`): every bundle
+  `render/splatsort_dense.py`, `app/viewport_splat_atlas.py`, mode/fade helpers
+  in `app/splat_atlas_mode.py`): every bundle
   chunk record lives in ONE shared texture set (core/shape/SH, one slot range
   per record) instead of a private `SplatGpu` per record. Config
   `splat.atlas`: `"auto"` (the shipped default — `"draw"` whenever
@@ -2122,7 +2162,11 @@ viewport); plan: `.opencode/plan/splatLODimplmentation.md`)
   switches and prefetches upload through the atlas's own budget
   (`ATLAS_UPLOAD_BYTES`/paint, front-to-back completion order), and the coarse
   drawn set is warmed through it before a block ever enters view (the
-  walk-tilt hole fix, atlas edition).
+  walk-tilt hole fix, atlas edition). Since 2026-12-24 (P4) the SOG decode
+  workers PRE-PACK the shift-invariant shape/SH streams (`_pk_shape`/`_pk_sh`,
+  exactly `pack_shape`/`pack_sh` output), so the paint pass uploads those bytes
+  and packs only the pivot-shifted core — the ~1 GB `pack_sh` numpy temporary
+  (the ~630 ms load hitch) no longer runs inside a frame.
   The sort is DENSE: the prep dispatch culls (frustum/alpha/sub-pixel/live
   mask) AND compacts — every survivor claims a row in a shared attribute
   texture (the F3 bake: clip pos, conic, quad basis, colour — a 32 B packed
@@ -2148,7 +2192,13 @@ viewport); plan: `.opencode/plan/splatLODimplmentation.md`)
   draw. While the attribute bake is active the sort re-runs on EVERY
   camera move (baked screen positions are view-dependent — the exact-key
   rule of the per-record F3 path); at rest it is fully cached, and a weight
-  change never re-sorts. Uploaded records stranded by a switch — partial
+  change never re-sorts. The sort cache keys on the LIVE RANGE SET + camera
+  bake key + model, NOT on the global atlas layout version: the dense order
+  holds attribute RANKS, so placing/evicting a record OUTSIDE the live set
+  does not invalidate the draw (2026-12-24 perf fix — the old layout-version
+  gate re-ran the full ~50 ms prep+bake+radix on a STILL camera whenever the
+  mirror aged a stray record out and re-placed it, measured 193 sorts/900
+  still frames). Uploaded records stranded by a switch — partial
   or complete — free their slots after 12 unplaced paints (`age_out`, the
   atlas LRU teeth; a re-visible block re-places and re-uploads). The
   attribute texture doubles when survivors approach its cap; since the
@@ -2162,7 +2212,10 @@ viewport); plan: `.opencode/plan/splatLODimplmentation.md`)
   A pressure throttle (intake stops above 92 % capacity, resumes below 80 %,
   secondary records — blend partners, fade-olds, prefetches, off-screen warm —
   refused first; upload budget goes to finishing started records first, then a
-  window of 12 fresh ones; ≤48 blend/fade placements per paint) keeps the
+  window of 12 fresh ones; ≤48 blend/fade placements per paint, STICKY —
+  already-resident partners keep their slots and only the remaining cap admits
+  new ones, so the drawn blend set does not reshuffle and re-trigger the sort
+  as priorities drift) keeps the
   drawn set from being evicted.
   The atlas draw still runs after the per-record pass, so a bundle is not
   interleaved with other splat assets in the same scene (documented limit).
@@ -2206,9 +2259,88 @@ viewport); plan: `.opencode/plan/splatLODimplmentation.md`)
   after the splat pass with the diagnostics shader (`app/viewport_lod_rings.py`,
   `LodRingsMixin`). Pressing the key again hides it. Not written to the scene or the HTML
   export.
+- **LOD budget OSD (`\`, app addition 2026-12-24, off by default)**: a QPainter-baked text
+  panel in the viewport's top-left corner listing every number that explains a vanishing
+  chunk, refreshed 4×/second (`app/viewport_lod_osd.py`, `LodOsdMixin`; drawn as a
+  screen-locked quad at the end of the post chain, so F9 snapshot grabs capture it too).
+  Rows: the **budget line** — `splat.lod_budget` × the adaptive governor's
+  `_splat_budget_scale` → the effective ramp budget (never below the 100 k floor);
+  per bundle — visible blocks, splats actually drawn (+blend partners) as a **percentage of
+  that budget**, what the ramp wants vs what is drawn, ramp `q`, placed / in-flight /
+  prefetch / blend / fade / **failed** / **stuck** record counts (stuck = a wanted level
+  nobody is placing, queueing or failing: a guaranteed hole), CPU payload bytes, want/drawn
+  level histograms, Stage-A progress and bundle errors; a TOTAL consumption line; atlas
+  occupancy (slots used, resident, **holes**, tight, VRAM clamps, live bytes); GPU counters
+  (kept survivors, level switches, pruned records, ambiguous sort order, streaming upload
+  %); splat node health (hidden via `h`, errored, pending, queued, decoding) and the asset
+  queue (quarantined/healed); and a final **flags** line — `over-budget` (even the coarsest
+  ramp exceeds the budget → everything clamps coarse), `decode-failed:n` (records that
+  failed to decode are never re-requested), `stuck:n`, `atlas-holes`, `atlas-tight`,
+  `hidden-node`, `node-error`, `bundle-error`, `stage-A:%`. Amber/red colouring marks
+  pressure/breakage; `flags: none` means the pipeline is healthy. The over-budget flag comes
+  from `fit_ramp_q`'s verdict, now recorded per bundle as `st.over_budget` (and the budget
+  the fit ran against as `st.budget`). Off with the same key; nothing persists, nothing
+  enters the HTML export. Panel text size is configurable: `splat.osd_font_px`
+  (6–48, default 13; a broken value warns and falls back to 13). Companion tools:
+  `` ` `` box overlay and `*` ring overlay above; every field, flag and the
+  vanishing-chunk decision guide are documented in **`docs/lodDiagnostics.md`**.
+- **LOD capture recording + playback (`.`, app addition 2026-12-24)**: while the OSD is
+  open, every paint (throttled to 30 Hz) pairs the orbit-camera pose + eye position with
+  a JSON-safe telemetry snapshot (`lod_osd_text.snap_from_viewport`), and every change of
+  the flags string is logged as a timestamped **flag event**. Toggling the OSD off
+  **auto-saves** the whole track to `lodRecordings/lodcap_<utc>_<scene>.json`
+  (`MINDMAP_LOD_REC_DIR` overrides; cap 20 000 samples ≈ 11 min, the file records
+  `truncated`; the folder is git-ignored — these are shareable evidence files).
+  `.` replays the newest capture (in-memory first, else newest on disk): a 16 ms pump
+  walks the camera along the interpolated recorded path at playing pace, the OSD panel
+  switches to `PLAYBACK i/N t +s` and re-renders the **recorded** snapshot through the
+  same formatter (`lod_osd_text.lines_for_snap`) — the numbers shown are what was on
+  screen then, never a re-derivation against a mutated scene; `app/lod_path.py` draws
+  the cyan eye polyline, a yellow playhead box and red boxes at flag events through the
+  diag paint hook. `.` pauses/resumes (a stalled event loop can never fast-forward — dt
+  capped at 100 ms), `,` steps a second back, the mouse wheel scrubs ±1 s (consumed only
+  while playing), toggling the OSD off ends playback and restores the camera, and
+  pressing `.` at the recorded end restarts from 0. Nothing records while playing, and
+  captures never touch `scene.json`. Modules: `app/lod_recorder.py` (Qt-free `LodTrack`:
+  take/save/load/interp), `app/lod_osd_text.py` (snapshot + formatter shared by live and
+  replay), tests `tests/unit/test_lod_osd.py`.
 - **Heavy scene**: `heavySplatsLOD.json` is `heavySplats.json` with the asset
   pointed at `assets/splats/scene/lod-meta.json`; open it with File ▸ Load scene (or
   `main.py heavySplatsLOD.json`) with `splat.lod_bundles` on.
+
+### 7.1b Experimental stochastic splat renderer (P6, opt-in)
+
+**Off by default** — the sorted atlas path (§7.1a) is the reference and is untouched.
+Enable with `splat.stochastic: true` in config or `MINDMAP_SPLAT_STOCH=1` at boot
+(`render/splatstoch.py`, `render/splatstoch_shaders.py`, `app/viewport_splat_stoch.py`).
+It targets the orbit frame's dominant cost — the per-move depth sort + blended
+overdraw — by porting the supersplat-viewer "Performance Mode" idea:
+
+- **Sort-free.** The dense prep still culls/compacts/bakes the attribute rows
+  (`GpuDenseSorter.compact_only`), but the 3-pass radix is skipped: the order buffer
+  is the identity permutation of survivor ranks. Hardware depth test orders the
+  splats, so no depth permutation is needed.
+- **Stochastic coverage.** Splats draw as OPAQUE depth-tested quads into a private
+  colour+depth target; each fragment keeps itself with probability = its gaussian
+  alpha (`FRAG_STOCH`, a per-pixel hash seeded per frame). Over accumulated frames
+  the kept fraction converges to the alpha composite.
+- **Temporal accumulation.** An exponential history (`splat.stochastic_samples`,
+  default 64 at rest; a short ~8-frame window while moving) smooths the noise;
+  the composite normalises it and blends over the scene at the splat pass slot,
+  clipping splats behind opaque geometry by a depth comparison and writing the SAO
+  coverage channel like the sorted pass. Camera cuts/teleports reset the history.
+- **Limits (experimental).** Moving frames show residual stochastic noise (the
+  short window trades ghosting for grain); picking/screenshots read the composite,
+  which is clean only once settled at rest. The sorted path remains the quality
+  reference; convergence-vs-sorted SSIM and a human motion check are the plan's
+  P6.2/P6.3 gates. Requires the atlas draw path + a GL 4.3 GPU sorter.
+- **Measured (RTX 2060 @ boost, adaptive120, heavy bundle):** converged static
+  ~10 ms (**≈100 fps**, rest-cached composite only) vs the sorted path's ~12.5 ms
+  (80 fps); orbit p50 ~27 ms (**≈37 fps**) vs sorted ~36 ms (27 fps) — the radix
+  skip cuts orbit GPU sort ~13→2.7 ms. Known trade: the load/refinement phase runs
+  longer under the mode (heavier per-paint work), and a just-reset view is grainy
+  until the history converges. Default OFF; enable to trade a little load time and
+  motion grain for the higher steady frame rate.
 
 ### 7.2 Text-to-3D asset **stubs** + prompt sidecars (video distill, §6.14)
 
@@ -2554,6 +2686,9 @@ the tree forwards every press to the keymap/menu chain first (§2).
 | `[` / `]` | Camera pose history prev / next |
 | `` ` `` (backtick) | Diagnostics overlay on/off: bounding boxes of the visible splat-bundle blocks; green = the 12 nearest, dark red = the rest (§7.1a) |
 | `*` | LOD ring overlay on/off: wire spheres around the eye at each ring boundary, visible blocks coloured by wanted LOD level (§7.1a) |
+| `\` | **LOD budget OSD** on/off — on-screen text panel with the live splat-LOD numbers: effective ramp budget and % of it consumed, per-bundle blocks/levels/pipeline counts, atlas intake and plain-language flags for why chunks vanish (size: config `splat.osd_font_px`; guide: `docs/lodDiagnostics.md`; §7.1a). **While shown it records** the camera + telemetry track; toggling off auto-saves a capture to `lodRecordings/` |
+| `.` | **Play LOD capture** — start / pause / resume a replay of the newest recording (in-memory, else the newest `lodRecordings/lodcap_*.json`): the camera walks the recorded orbit path, the OSD panel shows the **recorded** snapshot at the playhead, and the eye path draws in world space (cyan) with a yellow playhead box and red boxes where the flags changed; at the recorded end, `.` restarts from the start (§7.1a, `docs/lodDiagnostics.md`) |
+| `,` | During LOD playback: pause and step ~1 s back (the **mouse wheel scrubs** ±1 s while a replay is active; `\` toggling the OSD off ends playback and restores your camera; §7.1a) |
 | `/` | **Walk mode** on/off — first-person WASD move + **right-drag** look, Q/E rise/sink, **Ctrl+click a splat** = pivot + marker on that face at exit, **Ctrl+double-click** faces it and walks to it — a pivot clearly above or below the eye is met at its own height, looking orthogonal into the face; editing stays live (§8) |
 | `Ctrl+Enter` | (inside text popup) commit text / create topic |
 | `F12` | Toggle **fullscreen viewport mode** — whole display, chrome hidden (§2) |
@@ -3035,12 +3170,12 @@ viewport keys even when the gallery is open beside the 3D view.
 | Scene back/home/forward history + header pills (§6.11) | `src/mindmap/app/scenenav.py` |
 | Undo/redo snapshots | `src/mindmap/app/history.py` |
 | GLB pipeline | `src/mindmap/app/viewport_assets.py`, `src/mindmap/app/viewport_asset_job.py` (threaded decode pump + upload budget), `src/mindmap/assets/` |
-| Gaussian splats: decode / sort / GPU draw / scene pass / HTML export | `src/mindmap/assets/splat.py` (streaming decoder, `file_fraction` for the load bar), `src/mindmap/assets/splat_math.py` (quaternion/sigmoid helpers, robust stats `_bbox_and_percentiles`), `src/mindmap/render/splatsort.py` (CPU oracle + `visible_mask`/`CULL_SLOT`/`kept_count`), `src/mindmap/render/splatpack.py` (shared texel packers), `src/mindmap/render/splatsort_gpu.py` (GL 4.3 compute sort + M6 cull + barriers + indirect draw count, F1), `src/mindmap/render/splatsort_passes.py` (deterministic GPU sort passes: group histogram, column scan, in-group bitonic scatter), `src/mindmap/render/splatattr.py` (F3 prep-dispatch attribute chunks + `attr_cpu` oracle), `src/mindmap/render/splatgpu.py` (textures incl. attr, streamed upload, slim/fat indirect draw), `src/mindmap/render/splatshaders.py` (`VERT_SPLAT`/`FRAG_SPLAT`/`VERT_SPLAT_ATTR`), `src/mindmap/app/viewport_splats.py` (pump, cull params, draw pass), `src/mindmap/app/viewport_splat_lod.py` (View ▸ Splat detail F2/F4 + adaptive LOD controller, View ▸ Max Splat LOD cap `set_splat_lod_cap`; the CLI `--lod N` boot pin applies the same cap in `gui()` and ticks the radio via `sync_splat_lod_cap` in `app/menubar.py`); viewer twin `src/mindmap/htmlexport/static/mm-splat.js` + the GLSL in `mm-shaders.js`; spike `scripts/diag_splat_standalone.py`, bench `scripts/bench_splat_sort.py`, scene FPS `scripts/bench_splat_fps.py`, e2e smoke `scripts/smoke_export_splat.py`; tests `tests/unit/test_splat_cull.py`, `test_splat_sort_gpu.py`, `test_splat_render.py`, `test_splat_attr.py` (F1/F3 GPU gates), `test_splat_integration.py` (detail modes/menu/adaptive, LOD cap/menu) |
+| Gaussian splats: decode / sort / GPU draw / scene pass / HTML export | `src/mindmap/assets/splat.py` (streaming decoder, `file_fraction` for the load bar), `src/mindmap/assets/splat_math.py` (quaternion/sigmoid helpers, robust stats `_bbox_and_percentiles`), `src/mindmap/render/splatsort.py` (CPU oracle + `visible_mask`/`CULL_SLOT`/`kept_count`), `src/mindmap/render/splatpack.py` (shared texel packers), `src/mindmap/render/splatsort_gpu.py` (GL 4.3 compute sort + M6 cull + barriers + indirect draw count, F1), `src/mindmap/render/splatsort_passes.py` (deterministic GPU sort passes: group histogram, column scan, in-group bitonic scatter), `src/mindmap/render/splatattr.py` (F3 prep-dispatch attribute chunks + `attr_cpu` oracle), `src/mindmap/render/splatgpu.py` (textures incl. attr, streamed upload, slim/fat indirect draw), `src/mindmap/render/splatshaders.py` (`VERT_SPLAT`/`FRAG_SPLAT`/`VERT_SPLAT_ATTR`), `src/mindmap/app/viewport_splats.py` (pump, cull params, draw pass), `src/mindmap/app/viewport_splat_lod.py` (View ▸ Splat detail F2/F4 + adaptive LOD controller — min_px gate for per-record scenes, LOD-budget governor `_splat_budget_scale` for bundle scenes — and View ▸ Max Splat LOD cap `set_splat_lod_cap`; the CLI `--lod N` boot pin applies the same cap in `gui()` and ticks the radio via `sync_splat_lod_cap` in `app/menubar.py`); viewer twin `src/mindmap/htmlexport/static/mm-splat.js` + the GLSL in `mm-shaders.js`; spike `scripts/diag_splat_standalone.py`, bench `scripts/bench_splat_sort.py`, scene FPS `scripts/bench_splat_fps.py`, e2e smoke `scripts/smoke_export_splat.py`; tests `tests/unit/test_splat_cull.py`, `test_splat_sort_gpu.py`, `test_splat_render.py`, `test_splat_attr.py` (F1/F3 GPU gates), `test_splat_integration.py` (detail modes/menu/adaptive, LOD cap/menu) |
 | Scene codec (`scene.json`) | `src/mindmap/io/scene_json.py` |
 | **Session thinking maps (`sessions/`, §10.1)** | project skill `.opencode/skills/session-mindmap/` — `SKILL.md`, `scripts/build_thoughtmap.py` (spec→scenes via the real codec), `scripts/audit_scenes.py` (contract audit), `scripts/sync_exe.ps1`, `references/`, bundled `bin/MindMapApp.exe` (git-ignored) |
 | Staged loading + progress wheel | `src/mindmap/app/loading.py`; per-frame text-label build budget + dead-uid-only cache eviction in `src/mindmap/app/viewport_paint.py` / `viewport_actions.py` (mesh math `src/mindmap/render/textgeom.py`, batched `_band_chain`) |
 | **Update Scene (`Ctrl+U`)**: overwrite + `.versions/<stem>_vNNN.json` archive + progress narration; SAVE/LOAD actions live here too (split from `window.py`) | `src/mindmap/app/scenefile.py`, tests `tests/unit/test_scene_update.py` |
-| SOG LOD bundles (`lod-meta.json`): tree index, chunk decode, viewport chunk nodes, ramp LOD | `src/mindmap/assets/sog_lod_tree.py`, `src/mindmap/assets/sog_lod.py` (chunk decode + `sample_positions` level-0 placement sample), `src/mindmap/app/viewport_splat_bundle.py`, `src/mindmap/app/viewport_splat_refine.py` (`_bundle_refine` + `block_cull_boxes` padded culling + staleness-gated `_bundle_prune_gpu`), `src/mindmap/app/viewport_splat_upload.py` (`SplatUploadMixin`: `_bundle_warm_drawn` first-exposure warm uploads + `_splat_priority_uploads`) + `src/mindmap/assets/sog_lod_rings.py` (level ramp + blend + the View ▸ Max Splat LOD window, `window_finest`), `src/mindmap/app/viewport_lod_rings.py` (overlay) (Qt-free decoders; draw path in `viewport_splats.py`) |
+| SOG LOD bundles (`lod-meta.json`): tree index, chunk decode, viewport chunk nodes, ramp LOD | `src/mindmap/assets/sog_lod_tree.py`, `src/mindmap/assets/sog_lod.py` (chunk decode + `sample_positions` level-0 placement sample), `src/mindmap/app/viewport_splat_bundle.py`, `src/mindmap/app/viewport_splat_refine.py` (`_bundle_refine` + `block_cull_boxes` padded culling + staleness-gated `_bundle_prune_gpu`), `src/mindmap/app/viewport_splat_upload.py` (`SplatUploadMixin`: `_bundle_warm_drawn` first-exposure warm uploads + `_splat_priority_uploads`) + `src/mindmap/assets/sog_lod_rings.py` (level ramp + blend + the View ▸ Max Splat LOD window, `window_finest`), `src/mindmap/app/viewport_lod_rings.py` (overlay), `src/mindmap/app/viewport_lod_osd.py` (`\` LOD budget OSD: text panel of budget consumption + disappearance flags, `st.budget`/`st.over_budget` recorded by `_bundle_refine`, font size from config `splat.osd_font_px`, camera+telemetry **recording** while shown + `.` **playback** engine; field guide `docs/lodDiagnostics.md`), `src/mindmap/app/lod_osd_text.py` (Qt-free snapshot + panel formatter shared by live panel and replay), `src/mindmap/app/lod_recorder.py` (`LodTrack` capture file, `lodRecordings/`), `src/mindmap/app/lod_path.py` (world-space replay path painter) (Qt-free decoders; draw path in `viewport_splats.py`) |
 | Camera, tweens, gizmo, SAO, text geometry | `src/mindmap/render/` |
 | **Black Fog toggle (§9, View ▸ `Ctrl+B`)** | state `fog_enabled` in `app/viewport.py`, `set_fog`/`_apply_fog_uniform` in `app/viewport_paint.py`, `u_fog_off` gate in the six fog programs of `app/shaders.py`, menu + action `app/menubar.py`/`app/window.py` |
 | Tuning constants | `src/mindmap/spec_constants.py` |

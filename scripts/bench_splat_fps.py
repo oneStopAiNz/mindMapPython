@@ -47,6 +47,24 @@ def pct(values, q):
     return v[min(len(v) - 1, int(q * len(v)))] if v else 0.0
 
 
+def gpu_state():
+    """(util%, sm_clock_MHz, mem_used_MiB) via nvidia-smi, or None. The plan's
+    house rule: log GPU utilization with every timing claim — background wake-ups
+    and base-vs-boost clocks drift same-code A/Bs by 2x, so a number without its
+    GPU state is not honest."""
+    import subprocess
+    try:
+        out = subprocess.run(
+            ["nvidia-smi",
+             "--query-gpu=utilization.gpu,clocks.sm,memory.used",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=5).stdout.strip()
+        u, c, m = out.splitlines()[0].split(",")
+        return int(u.strip()), int(c.strip()), int(m.strip())
+    except Exception:
+        return None
+
+
 def splats_settled(vp) -> bool:
     """Every splat node decoded, its GPU record uploaded, and the cache holds it.
 
@@ -142,6 +160,13 @@ def main(argv=None) -> int:
 
     t_open = time.perf_counter()
     win.open_scene(args.scene, staged=False)
+    detail = os.environ.get("MINDMAP_SPLAT_DETAIL")
+    if detail:
+        vp.set_splat_detail(detail)
+        print(f"[fps] splat detail mode: {vp.splat_detail_mode}")
+    if os.environ.get("MINDMAP_SPLAT_STOCH") == "1":
+        vp.splat_stochastic = True
+        print("[fps] stochastic renderer: ON (experimental P6)")
     home_pos = np.array(vp.camera.position(), "f8")
     home_tgt = np.array(vp.camera.target, "f8")
     load_costs = []
@@ -186,7 +211,8 @@ def main(argv=None) -> int:
               f"draw {vp.asset_stats.get('splat_draw_ms')}ms "
               f"gpu sort {vp.asset_stats.get('splat_sort_gpu_ms')}ms "
               f"gpu draw {vp.asset_stats.get('splat_draw_gpu_ms')}ms "
-              f"nodes drawn {vp.asset_stats.get('splat_drawn')})")
+              f"nodes drawn {vp.asset_stats.get('splat_drawn')}) "
+              f"gpu={gpu_state()}")
 
     measure("warm-up", True)
     if not args.no_orbit:

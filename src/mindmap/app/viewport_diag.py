@@ -89,6 +89,11 @@ class DiagMixin:
         return centers, halves, near
 
     def _paint_diag(self, mvp, eye):
+        # playback eye-path + flag markers (LOD capture, viewport_lod_osd) —
+        # world-space pass hooked here because _paint_frame is at its size cap
+        path_hook = getattr(self, "_paint_lod_path", None)
+        if path_hook is not None:
+            path_hook(mvp)
         if not self.diag_on or not getattr(self, "_splat_bundles", None):
             return
         centers, halves, near = self._diag_boxes(eye)
