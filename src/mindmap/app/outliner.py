@@ -232,6 +232,38 @@ class OutlinePanel(QWidget):
                       ("asset", n.get("uid")), "asset", node=n,
                       tip=tip, muted=state != "ready" or not n.get("visible", True))
 
+        # ---- Camera (imagePlane rides it, §6.19) --------------------------------
+        plane = getattr(vp, "image_plane", None)
+        g = self._group_row(tree, "Camera", 1 if plane else 0, "camera")
+        if plane is not None:
+            op = round(float(plane.get("opacity", 0.5)) * 100)
+            tip = (f"{plane.get('file', '')}\nname  {plane.get('name') or '-'}"
+                   f"\nopacity  {op}%  pixels  {plane.get('w', 0)}×{plane.get('h', 0)}"
+                   + ("\nhidden" if not plane.get("visible", True) else "")
+                   + "\ncamera-locked backdrop — not pickable in the viewport")
+            self._row(g, display_name(plane.get("name"), "plane", 1),
+                      ("plane", plane.get("uid")), "plane", node=plane, tip=tip,
+                      muted=not plane.get("visible", True))
+
+        # ---- Scene trigger zones (§6.20): selectable + gizmo-editable ------
+        zones = [r for r in (getattr(vp, "triggers", None) or [])
+                 if isinstance(r, dict)
+                 and (r.get("on") or {}).get("event") == "zone"]
+        g = self._group_row(tree, "Triggers", len(zones), "zone")
+        for i, z in enumerate(zones):
+            bb = (z.get("on") or {}).get("bbox") or {}
+            lo, hi = bb.get("min"), bb.get("max")
+            rng = ("-" if not (lo and hi) else
+                   " ".join(f"{lo[k]:.0f}..{hi[k]:.0f}" for k in range(3)))
+            tip = (f"uid  {z.get('uid')}\nname  {one_line(z.get('name')) or '(none)'}"
+                   f"\nbbox  {rng}"
+                   f"\ndwell  {(z.get('on') or {}).get('dwell_ms', 0):.0f} ms"
+                   + ("" if z.get("enabled", True) else "\ndisabled")
+                   + "\nselect to edit with the gizmo — moves/resizes the box")
+            self._row(g, display_name(z.get("name"), "zone", i + 1),
+                      ("zone", z.get("uid")), "zone", node=z, tip=tip,
+                      muted=not z.get("enabled", True))
+
         # ---- Skyline fillers (lazy cube rows) --------------------------------
         g = self._group_row(tree, "Skyline", len(fillers), "cluster")
         for ci, cl in enumerate(fillers):
@@ -279,6 +311,15 @@ class OutlinePanel(QWidget):
             node = next((n for n in getattr(vp, "asset_nodes", ())
                          if n.get("uid") == desc[1]), None)
             return ("asset", node) if node is not None else None
+        if kind == "plane":
+            p = getattr(vp, "image_plane", None)
+            return ("plane", p) if p is not None \
+                and p.get("uid") == desc[1] else None
+        if kind == "zone":                     # §6.20 trigger zone
+            z = next((r for r in (getattr(vp, "triggers", None) or ())
+                      if isinstance(r, dict) and r.get("uid") == desc[1]),
+                     None)
+            return ("zone", z) if z is not None else None
         if kind == "filler":
             try:
                 vp.fillers[desc[1]]["cubes"][desc[2]]
@@ -347,6 +388,10 @@ class OutlinePanel(QWidget):
         elif kind == "asset":
             obj = s.get("obj")
             key = ("asset", obj.get("uid")) if obj is not None else None
+        elif kind == "plane" and s.get("uid") is not None:
+            key = ("plane", s["uid"])
+        elif kind == "zone" and s.get("uid") is not None:
+            key = ("zone", s["uid"])
         elif kind == "filler" and s.get("filler"):
             ci, idx = s["filler"]
             key = ("filler", ci, idx) if ("filler", ci, idx) in self._index \

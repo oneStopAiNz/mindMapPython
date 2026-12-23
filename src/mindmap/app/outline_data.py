@@ -50,10 +50,13 @@ TYPE_COLORS = {"topic": "#5d9cec", "asset": "#58c97b", "filler": "#8b939c",
                "cluster": "#6b7480", "group": None}
 
 # Column-0 glyphs differentiate the item families: sub-scene portals ride a
-# teal ring, Gaussian splats a purple diamond, GLBs an outlined cube and the
-# skyline clusters their own silhouette.
+# teal ring, Gaussian splats a purple diamond, GLBs an outlined cube, the
+# skyline clusters their own silhouette — and the imagePlane a framed-picture
+# glyph in amber (it hides the world behind it, so it reads like a screen).
 SPLAT_COLOR = "#b57cee"
 PORTAL_COLOR = "#2fd4c4"
+PLANE_COLOR = "#e8b45a"
+ZONE_COLOR = "#4fd6e8"          # trigger zones: the preview's armed cyan
 
 # Rows that carry children (group headers, nested topics, populated skyline
 # clusters) get a distinct background band so branches read as containers.
@@ -93,7 +96,7 @@ R_POP = Qt.UserRole + 1
 R_ICON = Qt.UserRole + 2
 
 _KIND_LABEL = {"topic": "Topic", "asset": "Asset", "filler": "Cube",
-               "cluster": "Skyline"}
+               "cluster": "Skyline", "plane": "Image Plane", "zone": "Zone"}
 
 _DOT_CACHE: dict[str, QIcon] = {}
 
@@ -124,8 +127,8 @@ _ICON_CACHE: dict[str, QIcon] = {}
 
 
 def _icon(name: str, color: str) -> QIcon:
-    """One 16px row glyph (dot | portal | cube | splat | skyline | square),
-    cached per (shape, colour) — the Icon column's whole alphabet."""
+    """One 16px row glyph (dot | portal | cube | splat | skyline | square |
+    plane), cached per (shape, colour) — the Icon column's whole alphabet."""
     key = f"{name}:{color}"
     icon = _ICON_CACHE.get(key)
     if icon is not None:
@@ -166,6 +169,25 @@ def _icon(name: str, color: str) -> QIcon:
         p.drawRect(2, 8, 3, 6)
         p.drawRect(6, 4, 3, 10)
         p.drawRect(10, 6, 3, 8)
+    elif name == "plane":                    # imagePlane (camera backdrop)
+        p.setPen(QPen(c, 1.4))               # framed picture: border + sun + peaks
+        p.setBrush(QColor("#14161a"))
+        p.drawRect(2, 3, 12, 10)
+        p.setPen(Qt.NoPen)
+        p.setBrush(c)
+        p.drawEllipse(4, 5, 3, 3)
+        p.drawPolygon(QPolygonF([QPointF(3, 12), QPointF(7, 7.5),
+                                 QPointF(10, 12)]))
+        p.drawPolygon(QPolygonF([QPointF(8.5, 12), QPointF(11, 9),
+                                 QPointF(13.5, 12)]))
+    elif name == "zone":                     # trigger zone (§6.20): dashed box
+        pen = QPen(c, 1.6)
+        pen.setStyle(Qt.DashLine)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(3, 3, 10, 10)
+        p.setPen(QPen(c, 1.6))
+        p.drawPoint(8, 8)
     else:                                    # "square" — one skyline cube
         p.setPen(Qt.NoPen)
         p.setBrush(c)
@@ -183,7 +205,8 @@ def row_visual(kind: str, node=None) -> tuple:
     """(icon, Type text, Time text) for an entity row. Assets split GLB/Splat
     on their manifest kind; a topic/asset carrying a "subscene" portal gets
     the ringed glyph and a Sub-scene type; stamped topics report their
-    '▶ mm:ss' in the Time column (§6.14)."""
+    '▶ mm:ss' in the Time column (§6.14). An imagePlane (§6.19) always shows
+    the framed-picture glyph and the 'Image Plane' type."""
     n = node or {}
     if kind == "topic":
         if n.get("subscene"):
@@ -194,6 +217,10 @@ def row_visual(kind: str, node=None) -> tuple:
         if n.get("kind") == "splat":
             return _icon("splat", SPLAT_COLOR), "Splat", ""
         return _icon("cube", TYPE_COLORS["asset"]), "GLB", ""
+    if kind == "plane":
+        return _icon("plane", PLANE_COLOR), "Image Plane", ""
+    if kind == "zone":
+        return _icon("zone", ZONE_COLOR), "Zone", ""
     if kind == "cluster":
         return _icon("skyline", TYPE_COLORS["cluster"]), "Skyline", ""
     return _icon("square", TYPE_COLORS["filler"]), "Cube", ""
@@ -241,4 +268,13 @@ def scene_signature(vp) -> tuple:
                     n.get("kind"), bool(n.get("subscene")))
                    for n in getattr(vp, "asset_nodes", ()))
     fillers = tuple(len(c.get("cubes") or ()) for c in getattr(vp, "fillers", ()))
-    return (topics, links, assets, fillers)
+    plane = getattr(vp, "image_plane", None)          # §6.19: identity +
+    planes = () if plane is None else ((              # visibility only — an
+        plane.get("uid"), one_line(plane.get("name")),   # opacity tweak moves
+        bool(plane.get("visible", True)),),)          # no row text or icon
+    zones = tuple((r.get("uid"), one_line(r.get("name")),   # §6.20: the zone
+                   bool(r.get("enabled", True)))             # rules only
+                  for r in (getattr(vp, "triggers", None) or ())
+                  if isinstance(r, dict)
+                  and (r.get("on") or {}).get("event") == "zone")
+    return (topics, links, assets, fillers, planes, zones)

@@ -92,7 +92,9 @@ because open query pairs turn a recoverable desktop GPU hiccup into a process
 abort; benches/harnesses set it themselves — §7.1a),
 `MINDMAP_SNAPSHOT_FADE=<seconds>` (default 3.0 — the viewport→first-video-frame
 fade duration **embedded into every F9 snapshot's metadata**; a loaded PNG's
-own value always wins at playback — §6.18).
+own value always wins at playback — §6.18),
+`MINDMAP_NO_SOUND=1` (silent `AudioBus` — ambient/SFX trigger actions §6.20
+no-op entirely; the CI default).
 
 Local-AI environment variables (video distill, §6.14): `MINDMAP_OLLAMA_URL`
 (chat/distill server, default `http://127.0.0.1:11434`), `MINDMAP_OLLAMA_TIMEOUT`
@@ -205,8 +207,8 @@ CI live in `docs/captures/2026-12-22_ci_linux_xvfb.png` and
   | LOAD | Load scene → file dialog (opens to the web corpus folder) |
   | OUTLINER | Toggles the Scene Outliner window (§2, "Scene Outliner") |
 - **Native menu bar** (replaces the web app's blue floating-button rail, D25):
-  - **File**: Save Scene… `Ctrl+S` · **Update Scene** `Ctrl+U` (overwrite the current file, archiving the old copy in `.versions/`, §10) · Load Scene… `Ctrl+O` · Go Back `Alt+Left` / Scene Home `Alt+Home` / Go Forward `Alt+Right` (§6.11) · Add 3D Assets… `Ctrl+I` (GLB + splats, §7) · **Import Video → Mind Map…** `Ctrl+Shift+V` (§6.14) · **Save Viewport Snapshot…** `F9` / **Load Snapshot + Play Video…** (§6.18) · **Export HTML Viewer…** `Ctrl+Shift+H` (§6.13) · Exit `Ctrl+Q`
-  - **Edit**: Undo `Ctrl+Z` · Redo `Ctrl+Shift+Z` · Add Topic… `Ctrl+T` · Duplicate `Ctrl+D` · Delete · Focus Selection `Ctrl+F` · **Re-Arrange Map** `Ctrl+R` (by video time) / **scene order** `Ctrl+Shift+R` (§6.15) · **Re-Arrange Map Tuning…** (spring-knob popup, §6.15) · **Camera Clipping Planes…** (§6.16) · Edit Text · Topic Color · **Attach Images…** `Ctrl+Shift+I` (`i`) (§6.12) · **Sub-Scene (open/create)** `Ctrl+Shift+O` (§6.10) · **Jump to Video Point** `Ctrl+Shift+B` (`v`) (§6.14)
+  - **File**: Save Scene… `Ctrl+S` · **Update Scene** `Ctrl+U` (overwrite the current file, archiving the old copy in `.versions/`, §10) · Load Scene… `Ctrl+O` · Go Back `Alt+Left` / Scene Home `Alt+Home` / Go Forward `Alt+Right` (§6.11) · Add 3D Assets… `Ctrl+I` (GLB + splats, §7) · **Import Video → Mind Map…** `Ctrl+Shift+V` (§6.14) · **Save Viewport Snapshot…** `F9` / **Load Snapshot + Play Video…** `F8` (§6.18) · **Load Image Plane…** (§6.19) · **Export HTML Viewer…** `Ctrl+Shift+H` (§6.13) · Exit `Ctrl+Q`
+  - **Edit**: Undo `Ctrl+Z` · Redo `Ctrl+Shift+Z` · Add Topic… `Ctrl+T` · Duplicate `Ctrl+D` · Delete · Focus Selection `Ctrl+F` · **Re-Arrange Map** `Ctrl+R` (by video time) / **scene order** `Ctrl+Shift+R` (§6.15) · **Re-Arrange Map Tuning…** (spring-knob popup, §6.15) · **Camera Clipping Planes…** (§6.16) · **Image Plane…** (plane manager — opacity / visibility / replace / remove, §6.19) · **Scene Triggers…** (rule authoring dialog + live zone preview, §6.20) · Edit Text · Topic Color · **Attach Images…** `Ctrl+Shift+I` (`i`) (§6.12) · **Sub-Scene (open/create)** `Ctrl+Shift+O` (§6.10) · **Jump to Video Point** `Ctrl+Shift+B` (`v`) (§6.14)
   - **Transform**: Translate/Rotate/Scale gizmo · **Pure Select (hide gizmo)** `q` (checkable, 2026-12-19) · Local/World space toggle `Ctrl+Shift+Q` · Gizmo Bigger `Ctrl++` · Gizmo Smaller `Ctrl+-` · Gizmo Size Reset `Ctrl+0`
   - **View** (checkable, kept in sync with keyboard state): Camera Home `Ctrl+H` · **Fullscreen Viewport** `F12` (§2) · Show Link Helpers `Ctrl+L` · Select/Edit Mode `Ctrl+E` · Screen-Space Panning `Ctrl+Shift+S` · **Free Zoom** (§8) · Shadow Toggle (SAO) `Ctrl+A` · **Black Fog** `Ctrl+B` (§9) · **Splat Detail ▸ Full / Balanced / Fast / Adaptive 60 / Adaptive 120** radio (§7.1) · **Max Splat LOD ▸ No cap / L1…L6** radio — finest level loaded (§7.1a; the boot CLI `--lod N` preselects it, §1) · **Image Gallery…** `Ctrl+Shift+G` (§6.12) · **Scene Outliner** `Ctrl+G` (the checkmark mirrors the window state — closing it from its own title bar unticks it too)
   - **Help**: Mouse && Shortcuts… — a controls sheet **generated live from the keymap**, so it can never drift from actual bindings.
@@ -297,9 +299,11 @@ CI live in `docs/captures/2026-12-22_ci_linux_xvfb.png` and
     item delegate (`outline_view.py`) that draws the 16px pixmap directly:
     **blue dot** = topic, **teal ring** = owns a sub-scene portal (`o`, §6.10),
     **green wire cube** = GLB asset, **purple diamond** = Gaussian splat,
-    **grey bars** = skyline cluster, **small square** = one skyline cube. The
+    **grey bars** = skyline cluster, **small square** = one skyline cube,
+    **amber framed picture** = imagePlane (§6.19), **cyan dashed
+    box** = a scene trigger zone (§6.20). The
     Type column spells the same out (`Topic` / `Sub-scene` / `GLB` / `Splat` /
-    `Skyline` / `Cube`); the Time column carries a seekable video-distill
+    `Skyline` / `Cube` / `Image Plane` / `Zone`); the Time column carries a seekable video-distill
     topic's orange `▶ mm:ss` (§6.14).
   - **Rows that have children ride a shaded background band** — group headers,
     topics with linked children, and populated skyline clusters read as
@@ -308,7 +312,12 @@ CI live in `docs/captures/2026-12-22_ci_linux_xvfb.png` and
     so linked topics break down as child rows under their parent's root item,
     exactly like the mind map actually is;
     **3D ASSETS** — one row per model (GLB or splat capture), with `· loading` / `· failed` /
-    `· hidden` state suffixes; **SKYLINE** — the three filler clusters, and a
+    `· hidden` state suffixes; **CAMERA** — the scene's single imagePlane (a
+    framed-picture row named by its PNG, muted while hidden; §6.19) rides under
+    it as the camera's child; **TRIGGERS** — one `Zone` row per zone rule
+    (§6.20; italic while disabled, tooltip shows uid / bbox / dwell — selecting
+    the row attaches the transform gizmo so `w`/`r` move and resize the box
+    live), and a
     cluster lists its cubes lazily when expanded (a 1500-cube skyline costs
     nothing until opened).
   - **Row naming rule:** the text assigned to the entity wins — the topic /
@@ -340,6 +349,7 @@ CI live in `docs/captures/2026-12-22_ci_linux_xvfb.png` and
 | **Link** | Directed yellow CatmullRom curve (20 segments, +10 y mid-raise) with an arrow cone **snapped on the line at its midpoint** | yes — sphere raycast around the arrow (`Ctrl+L` must show it) | gizmo (translates the arrow; the curve re-bends to keep passing through it) | arrow selected → `Delete`; or delete an end topic; or undo (§5) |
 | **Filler cube** | One of the 3×500 skyline towers (20×20 footprint, height 10–90, spec colors, unclamped) | yes | gizmo | `Delete`; `d` duplicates |
 | **GLB asset** | Imported 3D model (textures, mipmaps, auto ground-seating) with optional light + text label | yes (AABB) | gizmo via transform adapter | `Delete`; `d` duplicates |
+| **Image plane** | Maya-style PNG backdrop parented to the render camera (rotoscope alignment against an edited snapshot; §6.19) | **no — outliner row only** | no (camera-locked; opacity + visibility only) | `Delete` while its row is selected; undo restores |
 | **Insertion marker** | XYZ axis helper, size 80, marks where the next topic/asset is placed; can float mid-air (`axis_marker_y` + `axis_marker_floats`) after a walk-mode splat pivot — Add Topic then places AT the helper, height included | no | double-click ground to move (re-seats on the ground); Ctrl+click a splat while walking | — |
 | **Ground** | Infinite grid plane (grid.jpg, repeat 2048×8192) | yes (as "no object") | — | — |
 
@@ -399,7 +409,9 @@ Lighting: two directional lights (pure blue + 0x002288, intensity 3), ambient
   through to the normal selection above.
 - **Outliner rows** (§2): click = select through the same pick-apply path,
   double-click / Enter = select + fly. The highlighted row always mirrors
-  the current selection.
+  the current selection. **ImagePlane rows are the exception** (§6.19): they
+  are the plane's ONLY selectable surface (viewport picks never see it);
+  selecting it detaches the gizmo and double-click does not fly the camera.
 - Selection state is captured/restored by undo/redo.
 
 ---
@@ -1244,7 +1256,7 @@ structured knowledge fields:
 
 ---
 
-### 6.18 Viewport snapshot + in-viewport video playback (`F9` · File ▸ …)
+### 6.18 Viewport snapshot + in-viewport video playback (`F9` save · `F8` load+play)
 
 (`app/snapshot.py` + `app/video_overlay.py` + `app/overlay_session.py`, added
 2026-12-22 — the video-diffusion round trip)
@@ -1267,7 +1279,8 @@ the **`fade_seconds`** the later replay should use (default 3.0,
 **The loop:** feed `snapshot.png` into any image→video diffusion model — it
 reads the pixels and ignores the chunk.
 
-**Playback (File ▸ Load Snapshot + Play Video…)** runs the replay in the
+**Playback (`F8`, or File ▸ Load Snapshot + Play Video…)** (shortcut added
+2026-12-23; the dialog always asks which PNG to load) runs the replay in the
 **same F12 fullscreen the capture used** (a windowed viewport has a different
 projection aspect, which is why a plain restore never looked like the saved
 view). Precisely:
@@ -1313,13 +1326,20 @@ view). Precisely:
    RGBA and upload inside the paint pass to a full-viewport quad composited
    onto the final buffer right before the present blit;
 5. the clip plays **exactly once**; media end then fades back to the live
-   viewport, **leaves the replay fullscreen** and restores the pre-load
-   window state **including the maximized flag** (§2), camera parked at the
-   snapshot pose (`Ctrl+H` home).
+   viewport and **the replay fullscreen STAYS** (changed 2026-12-23: it used
+   to leave the fullscreen and restore the pre-load window state
+   **including the maximized flag** (§2) — `F12` exits manually now), camera
+   parked at the snapshot pose (`Ctrl+H` home).
    **Esc or a click** fades out at any time (cancelling a still-running walk).
    A clip that fails to decode fades straight back with a status note. If no
    video exists **and** the picker is cancelled, only the camera walks — no
    overlay, no fullscreen.
+6. the overlay lifecycle also broadcasts **game events** (§6.20):
+   `overlay.started {video}` when the fade completes and the clip rolls, and
+   `overlay.closed {reason, video}` at teardown — `reason` `"finished"` on
+   natural media end vs `"aborted"` for Esc/click/decode-error. Scene
+   trigger rules react to **finished** replays only (locked design decision,
+   2026-12-23); the abort distinction comes from `OverlayState.natural_end`.
 
 Playback decodes with Qt's bundled FFmpeg backend on this machine, so
 `[av1_mf]/[hevc_mf] could not find any MFT` chatter and the `Input #0 …`
@@ -1328,11 +1348,215 @@ errors.
 
 Tests: `tests/unit/test_snapshot.py` (metadata round-trip, restore ordering,
 animate-vs-snap pose handling, **band-widen no-yank regression**, capture
-state machine, sibling detection, camera-only fallback) and
+state machine, sibling detection, camera-only fallback, **replay-close keeps
+fullscreen**) and
 `tests/unit/test_video_overlay.py` (two-gate loading/fade machine, smooth
 eased-glide + exact-landing regression, azimuth 2π-wrap, frame-0 priming +
 timeout fallback, fake-injected player, the copied-frame use-after-free
-regression, overlay lifecycle).
+regression, overlay lifecycle, **finished-vs-aborted close reasons**).
+
+---
+
+### 6.20 Scene triggers — events, zones & ambient sound (`mindmap/game/` + `app/game.py`, 2026-12-23)
+
+The game-mode layer: **rules stored in the scene file** watch the overlay
+lifecycle (§6.18) and the camera, and run actions — restyle nodes after a
+video played, chain the next snapshot, wake ambience when the player walks
+into a region. The scene.json codec carries them as the additive top-level
+**`triggers`** key (§10): the web app ignores it, old scenes decode unchanged,
+and the key is only written when rules exist (byte-stable saves otherwise).
+
+**Rule shape** (everything optional except `on.event` + ≥1 valid `do` action;
+`mindmap/game/triggers.py::norm_triggers` sanitises — malformed rules or
+actions are DROPPED, never fatal, same discipline as `norm_plane`):
+
+```json
+{"uid": "intro", "name": "wake the dragon after the clip", "enabled": true,
+ "on": {"event": "overlay.closed", "video": "intro.mp4"},
+ "do": [
+   {"action": "set_attr", "target": "drgn", "attr": "color", "value": "#ff2200"},
+   {"action": "load_snapshot", "path": "shots/beast.png"},
+   {"action": "ambient", "file": "assets/audio/cave.ogg", "volume": 0.5, "fade_ms": 1500},
+   {"action": "sfx", "file": "assets/audio/roar.ogg", "volume": 1.0}],
+ "once": false, "cooldown_ms": 3000}
+```
+
+- **Events** (`on.event`):
+  * `overlay.closed` — a replay ended **naturally** (Esc/click aborts are
+    filtered out by the window glue, per the locked decision; decode errors
+    count as aborted). Payload carries the clip path.
+  * `overlay.started` — the fade completed and the clip rolled.
+  * `scene.loaded` — fires once per scene open (intro ambience, dress-up).
+  * `zone` — camera-volume rule, evaluated per frame (§8 pump): see below.
+- **Subject filter** `on.video`: basename match (case-insensitive substring,
+  `"*"` = any clip) — so a scene can react to one specific playback.
+- **Zone rules** (`"event": "zone"`): `on.bbox = {"min": [x,y,z], "max": …}`
+  world AABB tested against the **camera position**; optional
+  `on.facing = {"azimuth_deg": 90, "tolerance_deg": 25, "elevation_deg": 0}`
+  constrains WHERE THE CAMERA LOOKS — azimuth 0 = toward −Z, CCW-positive,
+  compared as the angle between the forward vector (camera→target) and the
+  desired direction, so the ±180° seam can't misfire; `elevation_deg` absent
+  means horizontal-only (pitch ignored). `on.dwell_ms` = how long the test
+  must hold continuously (losing facing before it lands restarts the clock);
+  the rule then fires once per visit and re-arms when the camera LEAVES the
+  box. `on.exit: true` flips the fire edge: it triggers on leaving a
+  completed visit — pair them for "ambience in / ambience out".
+- **Loop guards**: `once` (max one fire per scene session) and `cooldown_ms`
+  (min gap) — a rule that loads a snapshot whose end feeds the next rule is
+  safe by construction. Rules reset their state on every scene load.
+- **Actions** (dispatch registry owned by MainWindow; unknown names and
+  raising actions only land in the status bar — a game must not crash on
+  data):
+  * `set_attr` — one undoable (`Ctrl+Z`) edit of a topic/asset/splat node:
+    `target` resolves by **uid first, then exact label text / asset name**;
+    attrs: `color` (base colour, component overrides cleared), `text_color`,
+    `light_color` (single overrides, codec contract `#rrggbb`/rgb01),
+    `message`, `pos`, `rot`, `scale`, `light_off`, `light_intensity`,
+    `text_size`, `glitch`; assets additionally `visible`, `has_light`,
+    `brightness`/`gamma`/`contrast`/`saturation`. Changes render live, persist
+    through SAVE and refresh the outliner.
+  * `load_snapshot` — replays a PNG (metadata selector + sibling video,
+    §6.18) **without a dialog**; path scene-dir-relative like assets.
+  * `ambient` — looping track on the one ambient channel (`file: ""` = stop);
+    swaps **crossfade** with a QtMultimedia volume ramp (`fade_ms`).
+  * `sfx` — one-shot from a pool of 4 recycled voices (oldest stolen when
+    full). Missing files log + no-op.
+- **Wiring**: `app/game.py::TriggersMixin` (composed into MainWindow) owns the
+  `TriggerEngine` + `app/audio.py::AudioBus`; the viewport stays engine-
+  agnostic behind two callbacks — `vp.on_overlay_event(name, payload)` fired
+  by the overlay pump (`app/video_overlay.py`) and `vp.on_camera_poll(now_ms)`
+  from the 16 ms `_tick` (early-out via `poll_wanted()` when no zone rules
+  exist). Rules re-arm and ambient hard-stops on every scene load; nothing
+  runs while a scene stream is still building.
+- **Audio kill switch**: `MINDMAP_NO_SOUND=1` (§1) constructs a silent bus —
+  every call no-ops; the CI default.
+- **Copy-paste recipes** live in `docs/gameActionExamples.md` (whole-rule
+  examples: post-video node wake-up, zone ambience in/out pairs, look-gated
+  snapshot chains).
+- **Editing rules without JSON (2026-12-23, same day):** see the Authoring
+  dialog + Zone preview bullets below.
+
+---
+
+**Authoring & zone editing**
+
+- **Authoring dialog (Edit ▸ Scene Triggers…; `app/trigger_ui.py`):** a modeless manager — rule list (add zone / add event
+  / duplicate / delete), a form for the CONDITION (event + video filter,
+  enabled/once/cooldown, zone center+size, facing cone, dwell, exit) and a
+  **validated JSON editor for the actions** (the action set stays open-ended;
+  unknown action names are listed and rejected with the valid set, broken JSON
+  says why, and nothing half-applied reaches the engine). Two capture buttons
+  read the LIVE camera: **From camera** parks the zone box on the current
+  position, **From view** captures where you're looking (azimuth + pitch) into
+  the facing cone — aim, click, done. Apply writes `viewport.triggers` +
+  re-arms the running engine immediately (fires while you edit, no reload);
+  persistence is the ordinary SAVE / `Ctrl+U`. Rule edits are NOT an undo
+  step (§13).
+- **Zone preview boxes (`F7`; `ZonePreviewMixin` in `app/viewport_diag.py`):**
+  every zone rule draws a depth-tested wireframe box ~10 px THICK — a small
+  screen-space fat-line ribbon shader (`_ZONE_VERT`: each edge ships both
+  endpoints + a side flag, the perpendicular is computed aspect-corrected and
+  applied as a constant-PIXEL NDC offset; `glLineWidth > 1` is a silent no-op
+  on NVIDIA, hence the triangles) — colour is the live engine phase from
+  `TriggerEngine.zone_vis()` (cyan armed · amber dwell-accumulating ·
+  green visit-complete · red cooldown · grey disabled · magenta for the rule
+  currently selected), pushed from the per-frame camera poll so walking
+  the zone in `/` mode animates the state in real time. Boxes show whenever
+  the dialog is open (even with F7 off); the dialog's spinboxes repaint the
+  box live while dragging values.
+- **Zones are scene objects you can grab (2026-12-23):** the **Outliner**
+  gained a **Triggers** group — one dashed-cyan `Zone` row per zone rule
+  (tooltip: uid, bbox extents, dwell; italic when disabled). Clicking the row
+  selects the zone (`_sel kind "zone"`), the box turns magenta, and the
+  **transform gizmo attaches**: `w` drags the box center, `r`-scale resizes
+  it about the center (`ZoneAdapter` in `render/sceneops.py` maps gizmo
+  pos/scale onto the bbox, clamps a 0.2 minimum extent, drops rotation —
+  zones are axis-aligned), `f`/double-click flies to it, and **Delete**
+  removes the rule (the live engine re-arms via `on_triggers_changed`, the
+  open dialog follows). Bbox edits write the SAME lists the engine rules
+  alias, so a drag retargets the rule instantly — no re-arm, dwell states
+  keep running. The dialog re-reads its spinboxes whenever it regains focus,
+  so gizmo drags never leave stale numbers. Undo still does NOT cover rule
+  edits (§13).
+
+Tests: `tests/unit/test_triggers.py` (schema total-sanitisation, event
+matching + video filter, once/cooldown, error isolation, zone dwell/re-arm/
+facing-wrap/exit edges, codec round-trip + legacy inertness, window glue incl.
+undoable set_attr and aborted-overlay silence, `zone_vis` phases),
+`tests/unit/test_audio.py` (fake-player ramps, crossfade swap, pool
+recycling/steal, mute) and `tests/unit/test_trigger_ui.py` (dialog:
+capture-from-camera/apply/reject paths, duplicate/delete, selection→preview
+focus, F7 wiring, single-instance + scene-reload tracking; `ZoneAdapter`
+center/size mapping + in-place aliasing to the live engine, outliner Triggers
+rows + select bridge, Delete-key removal with engine re-arm, undo-restore of
+a zone selection, and a REAL-GL proof that the fat-line shader compiles and
+rasterises ~10 px edges — skipped where no GL context exists).
+
+---
+
+### 6.19 Image planes — Maya-style `imagePlane` entity (File / Edit ▸ …, 2026-12-23)
+
+The rotoscope workflow: an F9 snapshot is edited with an image model
+(nano banana) and reloaded so GLB assets can be **lined up against the
+edited pixels** while the camera sits at the snapshot pose. The scene carries
+**ONE** image plane — an `imagePlane` entity conceptually parented to the
+render camera.
+
+- **File ▸ Load Image Plane…** picks the PNG (any PNG/JPG/BMP/WEBP — edited
+  files work because **no embedded metadata is required**). The pixels become
+  a camera-locked backdrop at 50 % opacity; the outliner row + status name it
+  by the **PNG file name** (e.g. `snapshot.png`). If the PNG still carries the
+  `MindMapCamera` tEXt chunk (an un-edited F9 capture), the full snapshot
+  state is honoured first: `apply_meta` (clip planes, fog/shadow flags, free-
+  zoom band) and the camera **WALKS to the exact capture pose** — the same
+  eased glide the video replay uses.
+- **What "fits exactly how the video overlay would play" means:** the plane is
+  the *same* screen-locked full-bleed quad the snapshot replay composites —
+  shared `VERT_OVERLAY`/`FRAG_OVERLAY` (flip-V, `SRC_ALPHA` blend, depth off),
+  painted from the post chain in `viewport_postfx.py` **right before** the
+  video-overlay hook. So the plane's pixels land identically to the replayed
+  video at any window size/aspect, fog/SAO/glitch cannot touch it, and an F9
+  grab or the replay includes/covers it exactly like the overlay (the video,
+  when playing, paints ON TOP of the plane).
+- **Parented to the camera, not selectable in the viewport:** the pass is
+  glued to the camera framing forever (orbit/dolly/pan slide the WORLD under
+  it, the image stays), which is how Maya's parented imagePlane reads through
+  its own camera. The record lives outside `asset_nodes`, so ray-picking,
+  the gizmo, duplicate and fly-to ignore it by construction. Its **only**
+  selectable surface is its outliner row — the **CAMERA** group (amber
+  framed-picture glyph, Type `Image Plane`, tooltip = file · opacity · pixel
+  size), nested as the camera's child. Selecting the row detaches the gizmo;
+  double-click does NOT fly.
+- **Opacity (adjustable) + visibility:** **Edit ▸ Image Plane…** opens the
+  manager dialog — *Show plane* checkbox + a live **Opacity slider (0–100 %)**
+  + **Replace PNG…** + **Remove plane**. Edits preview straight into the live
+  record inside ONE undo scope (tone-popup gesture pattern): OK commits a
+  single undo step, Cancel/Esc reverts uncommitted values. With no plane
+  loaded the same menu entry jumps straight to loading one. `Delete` on the
+  selected row removes the plane (status `removed image plane '…'`; undo
+  restores it with its original uid).
+- **Persistence:** the scene saves the additive `"image_plane"` key (§10;
+  `{uid, file, name, opacity, visible, w, h}` + the §6.17 knowledge fields,
+  `io/scene_json.norm_plane` keeps readers total). `file` follows the
+  scene-relative-path convention (stored relative to the scene folder when
+  inside it, absolute otherwise; resolution falls back to the scene dir like
+  assets). Undo/redo snapshot the plane (add / opacity / visibility / delete
+  are each one step, and loading a scene replaces the plane instead).
+  `k` (§6.17) works on the plane row too.
+- **GL lifecycle (D24):** pixels decode only in paint (`snapshot.load_rgba` →
+  one RGBA texture cached per uid); hiding the row skips the draw; a uid
+  change releases the old texture right there in paint; a vanished/broken file
+  warns ONCE per uid instead of spamming every frame. Re-loading the same
+  scene keeps the uid → the texture stays warm; **loading a new PNG always
+  makes a fresh uid**, so replaced pixels always reload.
+
+Tests: `tests/unit/test_image_plane.py` (codec totals/clamps + legacy-key
+inertness, scene-relative path store + resolve, single-plane replace with
+fresh uid, undo/redo one-step-per-gesture incl. selection restore, paint-hook
+parity: draws once per uid / hidden & alpha-0 skip / texture release on
+replace / warn-once dead file, gizmo-detached selection, real-Viewport
+save→load round-trip) plus the CAMERA-group rows in
+`tests/unit/test_outliner.py`.
 
 ---
 
@@ -2095,7 +2319,7 @@ drop-in survives a re-import.
 
 ## 10. Persistence — `scene.json`
 
-(`io/scene_json.py`, `app/loading.py`, `app/scenefile.py`, `viewport_actions.py`)
+(`io/scene_json.py`, `app/loading.py`, `app/scenefile.py`, `app/viewport_scene.py`)
 
 - **SAVE** writes 4-space-indented JSON with camera position/rotation, orbit
   target, topics (uid, posList/colorList/scaleList, message, addLight, mesh
@@ -2152,6 +2376,20 @@ drop-in survives a re-import.
   emitted only when non-empty and always after the frozen key run — the web
   ignores all three. `io/entity_meta.py` normalises hostile/missing values on
   every read, so old saves and foreign manifests stay valid.
+- **Image plane** (§6.19): the camera-parented PNG backdrop saves as an
+  additive top-level `"image_plane"` object (`{uid, file, name, opacity,
+  visible, w, h}` + optional §6.17 knowledge fields) after `video`, emitted
+  only when a plane exists. `file` follows the scene-relative-path convention
+  (relative to the scene folder when inside it, absolute otherwise; loading
+  resolves scene-relative paths against the opened scene's folder like
+  assets/documents). `io/scene_json.norm_plane` keeps the reader total; the
+  old web app ignores the key harmlessly, and legacy files decode to `None`.
+- **Scene triggers** (§6.20): the game rules save as an additive top-level
+  `"triggers"` LIST after `image_plane`, emitted only when the scene has rules
+  (so untouched files keep their exact byte shape). `game/triggers.py::
+  norm_triggers` sanitises on every decode — malformed entries drop, unknown
+  actions drop, the engine only ever sees playable rules; the web ignores the
+  key entirely.
 - **Image attachments** (§6.12) do NOT live in `scene.json`: the pictures are
   files under `assets/images/` (the GLB folder's sibling; `MINDMAP_IMAGES_DIR`
   relocates) named by uid, and each uid has a matching `<uid>.json` sidecar
@@ -2233,8 +2471,10 @@ the tree forwards every press to the keymap/menu chain first (§2).
 | `/` | **Walk mode** on/off — first-person WASD move + **right-drag** look, Q/E rise/sink, **Ctrl+click a splat** = pivot + marker on that face at exit, **Ctrl+double-click** faces it and walks to it — a pivot clearly above or below the eye is met at its own height, looking orthogonal into the face; editing stays live (§8) |
 | `Ctrl+Enter` | (inside text popup) commit text / create topic |
 | `F12` | Toggle **fullscreen viewport mode** — whole display, chrome hidden (§2) |
-| `F9` | **Viewport snapshot** — fullscreen PNG with the render camera embedded (`MindMapCamera` tEXt incl. `fade_seconds`); File ▸ Load Snapshot + Play Video… replays from the exact same pose (§6.18) |
-| `Esc` | (inside text popup) close + revert un-applied preview · exit fullscreen mode (§2) · exit walk mode first (§8) · fade back from a snapshot/video overlay (§6.18) |
+| `F9` | **Viewport snapshot** — fullscreen PNG with the render camera embedded (`MindMapCamera` tEXt incl. `fade_seconds`); `F8` / File ▸ Load Snapshot + Play Video… replays from the exact same pose (§6.18) |
+| `F8` | **Load Snapshot + Play Video…** — file dialog picks the PNG; camera walks to the embedded pose, the viewport dissolves into the sibling video's frame 0, the clip plays once **and the fullscreen stays** when it ends (changed 2026-12-23; `F12`/`Esc` exit manually); natural ends feed the scene trigger rules (§6.20) |
+| `F7` | Toggle **trigger zone preview** — wireframe box per `zone` rule, coloured by live state (cyan armed · amber dwell · green visit · red cooldown · grey disabled · magenta selected in the dialog); boxes also show whenever Edit ▸ Scene Triggers… is open (§6.20) |
+| `Esc` | (inside text popup) close + revert un-applied preview · exit fullscreen mode (§2) · exit walk mode first (§8) · fade back from a snapshot/video overlay (§6.18 — an ABORT, so scene triggers stay silent, §6.20) |
 | `Ctrl+S` / `Ctrl+O` | Save / Load scene |
 | `Ctrl+U` | **Update Scene** — save over the current scene file, first archiving the old copy to `.versions/<stem>_vNNN.json` (§10) |
 | `Ctrl+I` | Add 3D assets (GLB models + Gaussian splat captures) |
@@ -2296,6 +2536,24 @@ viewport keys even when the gallery is open beside the 3D view.
 ---
 
 ## 13. Deliberate quirks, retired features & known gaps
+
+- **Changed behaviour (2026-12-23): the video replay keeps its fullscreen.**
+  §6.18 playback used to leave the F12 mode and restore the pre-load window
+  state when the clip ended; now it fades back to the live scene **inside**
+  the fullscreen (`F12`/`Esc` exit manually, then the maximized-flag restore
+  of §2 applies as usual). Same for the capture side: unchanged, `F9` still
+  restores whatever window state preceded the grab. Reason: replay is the
+  entrance to the trigger-driven game flow (§6.20) — popping back into
+  windowed chrome between chained clips breaks immersion.
+
+- **Known gap (2026-12-23): rule edits live outside undo.** Zones are now
+  selectable in the Outliner and draggable with the gizmo (§6.20), and the
+  F7 boxes show live state — but trigger edits (dialog Apply, zone gizmo
+  drags, Delete-key removal) are NOT undo steps: `triggers` sits outside the
+  history fingerprint, so `Ctrl+Z` won't restore a removed rule — SAVE
+  versioning (`.versions/`, §10) is the safety net. A game-mode shell
+  (chrome-off run mode, input lockdown) is also still open; Steam packaging
+  exists, the mode doesn't.
 
 - **Retired bug (2026-12-22): distilled maps starved the tail of the video.**
   Three stacked causes: the detail prompt overflowed Ollama's silent
@@ -2629,6 +2887,15 @@ viewport keys even when the gallery is open beside the 3D view.
   floor/table tops — never arm it, and small height gaps keep the classic
   floor-height stride; from a hover, a low pick whose splat has no usable
   normal may still sink toward its height via the ray fallback.
+- **Image plane (§6.19) quirks**: the plane is ONE per scene in v1 (loading a
+  new PNG replaces it); it is deliberately NOT a world-space quad — it fills
+  the viewport like the snapshot replay, so windowed views stretch an
+  off-aspect PNG exactly the way the replay does (align in the capture
+  geometry, ideally F12/fullscreen). While visible it also lands inside F9
+  grabs (the grab reads the same final buffer, by design — hide the plane to
+  capture clean pixels), and the video replay paints on top of it. The HTML
+  viewer export does NOT render planes: the `image_plane` key rides along
+  inert and the PNG is not bundled.
 - **Not wired**: USDZ export/import existed latently in the web bundle and is
   not exposed here.
 - **Known gaps** (PLAN §7): framing-matched SSIM harness (Phase 13),
@@ -2643,7 +2910,7 @@ viewport keys even when the gallery is open beside the 3D view.
 |---|---|
 | App entry / CLI | `src/mindmap/app/main.py` |
 | Exe packaging: spec, launcher, icon, build scripts | `packaging/` (`mindmapapp.spec`, `launcher.py`, `version.txt`), `scripts/build_exe.ps1` / `build_linux.sh` / `build_mac.sh`, `scripts/make_icon.py`; CI: `.github/workflows/release.yml`, proof gate `scripts/verify_shot.py`, remote-desktop check `scripts/verify_runpod.ps1`, handbook `docs/CI.md` |
-| Window shell, popups, actions | `src/mindmap/app/window.py` (+ popup glue `color_popup.py`, `tone_popup.py` (Tone popup `b`, §6.4b), `text_popup.py`, fullscreen mode `fullscreen.py`, Transform-menu actions `window_transform.py`) |
+| Window shell, popups, actions | `src/mindmap/app/window.py` (+ popup glue `color_popup.py`, `tone_popup.py` (Tone popup `b`, §6.4b), `text_popup.py`, fullscreen mode `fullscreen.py`, Transform-menu actions `window_transform.py`, popup undo-scoping `window_edit.py` (`WindowEditMixin`, split 2026-12-23), game wiring `game.py` (`TriggersMixin`, §6.20)) |
 | Scene Outliner dock (element tree, float/dock/maximize) | `src/mindmap/app/outliner.py` |
 | Outliner tree classes (branch-safe tree, Icon-column delegate) | `src/mindmap/app/outline_view.py` |
 | Menu bar + controls sheet | `src/mindmap/app/menubar.py` |
@@ -2651,7 +2918,7 @@ viewport keys even when the gallery is open beside the 3D view.
 | Mouse, picking, selection | `src/mindmap/app/viewport.py`, `viewport_pick.py` (splat-vs-topic overlap rule §4, twin `htmlexport/static/mm-pick.js`, tests `tests/unit/test_pick_splat_overlap.py`) |
 | Selection stroke (silhouette mask + post edge) | `src/mindmap/app/viewport_outline.py`, `app/shaders.py` (`FRAG_SEL_OUTLINE`), `viewport_postfx.py` |
 | Link curves + draggable arrow anchors | `src/mindmap/render/procedural.py` (`link_anchor`), `src/mindmap/render/sceneops.py` (`LinkHelperAdapter`, `TransformAdapter` — asset gizmo target, re-exported from `render/gizmo.py`), `viewport_paint.py` (`_rebuild_dynamic`) |
-| Edits: add/delete/duplicate, **links**, tours, camera api | `src/mindmap/app/viewport_actions.py` |
+| Edits: add/delete/duplicate, **links**, tours, camera api | `src/mindmap/app/viewport_actions.py`; scene save/load split to `src/mindmap/app/viewport_scene.py` (`SceneMixin`, 2026-12-23, §10) |
 | **Transform gizmo api + pure selection (`q`, §6.5)** | viewport mixin `src/mindmap/app/viewport_gizmo.py` (`GizmoMixin`: `toggle_pure_select`, `gizmo_set_mode`, space + size), handle geometry/drag `src/mindmap/render/gizmo.py`, bare-key rows `app/keymap.py`, menu/status actions `app/menubar.py`/`app/window_transform.py`, visibility gates in `viewport.py`/`viewport_actions.py`/`viewport_pick.py`, tests `tests/unit/test_pure_select.py` |
 | **Re-Arrange Map (§6.15)**: timestamp order + no-overlap layout | pure algorithm `src/mindmap/render/relayout.py` (networkx forest + `spring_layout` seed → AABB relax → compact → scale-out; deps `networkx`+`numpy`), tuning knobs + clamp `src/mindmap/render/spring_tuning.py`, sliders popup `src/mindmap/app/relayout_tuning.py`, viewport action + window helper `src/mindmap/app/viewport_relayout.py`, tests `tests/unit/test_relayout.py` + `tests/unit/test_relayout_tuning.py` |
 | **Camera Clipping Planes (§6.16)**: live near/far sliders | state + clamps `src/mindmap/render/camera.py` (`set_clipping`), viewport action `app/viewport_actions.py`, modeless dialog `src/mindmap/app/clipping.py`, consumers `viewport_paint.py`/`viewport_pick.py`/`viewport_postfx.py`, tests `tests/unit/test_clipping.py` |
@@ -2664,7 +2931,9 @@ viewport keys even when the gallery is open beside the 3D view.
 | Image Gallery window: filter, thumbnails, tag chips | `src/mindmap/app/gallery.py`, `src/mindmap/app/gallery_tags.py` |
 | **Video → Mind Map (§6.14)**: full flow + models | `src/mindmap/ai/` (`ollama.py` client, `audio.py` ffmpeg+chunking, `asr.py` pluggable transcribers, `subtitles.py` .vtt/.srt cue ingestion + beside-video discovery, `distill.py` map→digest→outline→detail→links→notes passes (prompts in `prompts.py`, data shaping + validators in `plan_schema.py`, truncation-tolerant `salvage.py` JSON repair), `tree2scene.py` plan→scene (topic-craft via `topicbox.py` — the session-mindmap skill's wrapped/backdropped-text, contrast-override and light-budget rules — plus a build-time no-overlap pass using `render/relayout.py`'s collision engine), `timecode.py` transcript→topic timestamps, `stubglb.py` stub GLB+prompt sidecar, `videojump.py` player seek, `pipeline.py` orchestration), GUI glue `src/mindmap/app/videoimport.py` (dialog + QThread), viewport double-click/hover seek in `src/mindmap/app/viewport.py` (`seek_source_video`, `hover_hint`), outliner **`[tree] | Icon | Label | Type | Time`** columns — orange `▶ mm:ss` Time stamp, per-family glyphs (dot / portal ring / GLB cube / splat diamond / skyline / cube) painted by the Icon-column delegate — in `src/mindmap/app/outliner.py` + `src/mindmap/app/outline_view.py` (`_GlyphDelegate`) + pure helpers `src/mindmap/app/outline_data.py` (`row_visual`, `_icon`), CLI/env `MINDMAP_VIDEO_IMPORT` / `MINDMAP_SUBTITLES` |
 | **Entity knowledge fields (§6.17)**: shapes + caps | `src/mindmap/io/entity_meta.py` (normalisers + `resolve_doc`), methods on `SceneEntity` in `src/mindmap/entities.py`, additive codec keys in `src/mindmap/io/scene_json.py`, asset whitelist `src/mindmap/assets/manifest.py` (`_annotation`) + `src/mindmap/app/viewport_assets.py` (`nodes_to_manifest`), undoable edits + hover badge `src/mindmap/app/viewport_meta.py` (`MetaMixin`), panel + `k` action `src/mindmap/app/entity_panel.py` (`EntityMetaDialog`, `EntityPanelMixin`), binding `src/mindmap/app/keymap.py`, viewer badge `src/mindmap/htmlexport/static/mm-viewer.js` (`metaSuffix`) |
-| **Viewport snapshot + in-viewport video playback (§6.18)**: `MindMapCamera` tEXt round-trip, F12 capture dance, two-gate fade machine, QtMultimedia overlay | `src/mindmap/app/snapshot.py` (`build_meta`/`save_rgba_png`/`load_meta`/`apply_meta`/`find_sibling_video` + window `SnapshotMixin`), viewport glue `src/mindmap/app/video_overlay.py` (`OverlayMixin`: walk/fullscreen orchestration, input guards, re-exports), session core `src/mindmap/app/overlay_session.py` (`OverlayState`, `VideoPlayer`, `SnapshotOverlay` + quad shaders), `grab_next(meta=…)` in `src/mindmap/app/viewport_paint.py`, overlay+grab block in `src/mindmap/app/viewport_postfx.py`, binding `F9` `src/mindmap/app/keymap.py`, env `MINDMAP_SNAPSHOT_FADE`, tests `tests/unit/test_snapshot.py` + `tests/unit/test_video_overlay.py` |
+| **Viewport snapshot + in-viewport video playback (§6.18)**: `MindMapCamera` tEXt round-trip, F12 capture dance, two-gate fade machine, QtMultimedia overlay | `src/mindmap/app/snapshot.py` (`build_meta`/`save_rgba_png`/`load_meta`/`apply_meta`/`find_sibling_video` + window `SnapshotMixin`), viewport glue `src/mindmap/app/video_overlay.py` (`OverlayMixin`: walk/fullscreen orchestration, input guards, re-exports), session core `src/mindmap/app/overlay_session.py` (`OverlayState`, `VideoPlayer`, `SnapshotOverlay` + quad shaders), `grab_next(meta=…)` in `src/mindmap/app/viewport_paint.py`, overlay+grab block in `src/mindmap/app/viewport_postfx.py`, binding `F9` save + `F8` load `src/mindmap/app/keymap.py`, env `MINDMAP_SNAPSHOT_FADE`, tests `tests/unit/test_snapshot.py` + `tests/unit/test_video_overlay.py` |
+| **Scene triggers, zones & sound (§6.20)**: rules → events → actions | Qt-free rule engine `src/mindmap/game/triggers.py` (`norm_triggers` schema sanitiser + `TriggerEngine`: `feed_event`/`poll_camera`, facing cone `facing_angle_deg`), window glue + action registry + `apply_attr` `src/mindmap/app/game.py` (`TriggersMixin`), ambient/SFX `src/mindmap/app/audio.py` (`AudioBus`), codec key `src/mindmap/io/scene_json.py` (+ `save_state`/`iter_load_state` wiring in `app/viewport_scene.py`), event sources `app/video_overlay.py` (`on_overlay_event`, `OverlayState.natural_end`) + `app/loading.py` (`_game_scene_loaded`), authoring UI `src/mindmap/app/trigger_ui.py` (`TriggerDialog`/`TriggerUIMixin`/`look_angles`) + F7 zone boxes `app/viewport_diag.py` (`ZonePreviewMixin`, painted from `viewport_paint.py`, phases from `TriggerEngine.zone_vis`, fat-line `_ZONE_VERT` + `_zone_thick_data`) + gizmo/outliner zone editing (`ZoneAdapter` in `render/sceneops.py`, `zone` kind in `viewport_pick._select_at`/`sel_center`, Triggers rows in `app/outliner.py` + `outline_data.py`, `delete_trigger_zone`), recipes `docs/gameActionExamples.md`, tests `tests/unit/test_triggers.py` + `tests/unit/test_audio.py` + `tests/unit/test_trigger_ui.py`, env `MINDMAP_NO_SOUND` |
+| **Image plane (§6.19)**: Maya-style camera-parented PNG backdrop | entity + paint pass `src/mindmap/app/image_plane.py` (`ImagePlaneMixin`: record api, uid-keyed texture, `_paint_planes` hook), manager dialog + File/Edit actions `src/mindmap/app/image_plane_ui.py` (`ImagePlaneDialog`, `ImagePlaneUIMixin`), codec key `src/mindmap/io/scene_json.py` (`norm_plane`), load/save wiring `app/viewport_scene.py` (`save_state`/`iter_load_state`, split from `viewport_actions.py` 2026-12-23), selection `app/viewport_pick.py` (`_select_at` "plane"), undo `app/history.py` (`_plane_fp`), outliner CAMERA group + amber glyph `app/outliner.py`/`app/outline_data.py` (`_icon("plane")`), post-chain hook `app/viewport_postfx.py`, tests `tests/unit/test_image_plane.py` + outliner rows in `tests/unit/test_outliner.py` |
 | Gallery zoom/pan canvas, attach tag dialog | `src/mindmap/app/image_canvas.py`, `app/dialogs.py` (`AttachImagesDialog`) |
 | Scene back/home/forward history + header pills (§6.11) | `src/mindmap/app/scenenav.py` |
 | Undo/redo snapshots | `src/mindmap/app/history.py` |

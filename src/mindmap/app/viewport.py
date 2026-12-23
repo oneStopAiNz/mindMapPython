@@ -18,7 +18,9 @@ setup and the Qt event handlers. The rest arrives via mixins:
     viewport_outline.py selection outlines (snug box edges + asset hull rims)
     viewport_paint.py  paintGL sections + dynamic/filler geometry rebuilds
     viewport_postfx.py render targets, SAO chain, present blit, grab, perf
-    viewport_actions.py camera tweens, map edits, scene save/load
+    viewport_actions.py camera tweens, map edits, per-frame pump
+    viewport_scene.py  scene save/load (staged) + boot map rebuild (§6.20 rules)
+    image_plane.py      imagePlane entity — camera-locked PNG backdrop pass (§6.19)
     viewport_relayout.py Edit ▸ Re-Arrange Map (§6.15)
     walk.py              '/' first-person walk mode (WASD + mouse look)
 
@@ -46,6 +48,7 @@ from mindmap.app.shaders import (FRAG_BASIC, FRAG_GLITCH, FRAG_GROUND,
                                  VERT_MASK, VERT_SPLAT, VERT_SPLAT_ATTR,
                                  VERT_TEX)
 from mindmap.app.history import HistoryMixin
+from mindmap.app.image_plane import ImagePlaneMixin
 from mindmap.app.viewport_actions import ActionsMixin
 from mindmap.app.viewport_asset_job import AssetJobMixin
 from mindmap.app.viewport_assets import AssetMixin
@@ -57,7 +60,8 @@ from mindmap.app.viewport_pick import PickMixin
 from mindmap.app.viewport_postfx import PostFxMixin
 from mindmap.app.video_overlay import OverlayMixin
 from mindmap.app.viewport_relayout import RelayoutMixin
-from mindmap.app.viewport_diag import DiagMixin
+from mindmap.app.viewport_scene import SceneMixin
+from mindmap.app.viewport_diag import DiagMixin, ZonePreviewMixin
 from mindmap.app.viewport_lod_rings import LodRingsMixin
 from mindmap.app.viewport_splat_atlas import SplatAtlasMixin
 from mindmap.app.viewport_splat_bundle import SplatBundleMixin
@@ -95,10 +99,10 @@ __all__ = [
 class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
                SplatUploadMixin, SplatRefineMixin, SplatLodMixin, SplatMixin,
                SplatPickMixin, AssetJobMixin, AssetMixin,
-                PostFxMixin, PaintMixin, OverlayMixin,
-               OutlineMixin, PickMixin, RelayoutMixin, ActionsMixin,
+                PostFxMixin, PaintMixin, OverlayMixin, ImagePlaneMixin,
+               OutlineMixin, PickMixin, RelayoutMixin, ActionsMixin, SceneMixin,
                MetaMixin,
-               GizmoMixin, HistoryMixin, QOpenGLWidget):
+               GizmoMixin, HistoryMixin, ZonePreviewMixin, QOpenGLWidget):
     # Every selection flip (pick click, outliner row, undo restore) funnels
     # through _set_selection, which emits this — app/outliner.py syncs on it.
     selection_changed = Signal()
@@ -162,6 +166,7 @@ class Viewport(DiagMixin, LodRingsMixin, SplatAtlasMixin, SplatBundleMixin,
         # ---- video-distill seek (§6.14): source path + scene folder (set on load)
         self.source_video = ""
         self.scene_dir = ""
+        self.triggers = []                   # §6.20 scene rules (set on load)
         self.video_seek = True
         self._hover_seek_hint = None          # §6.14 hover-hint de-dupe (MetaMixin)
         # ---- GLB asset subsystem (Phase 12)

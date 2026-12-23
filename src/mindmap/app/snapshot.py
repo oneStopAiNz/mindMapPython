@@ -248,8 +248,10 @@ class SnapshotMixin:
         never rendered), WALK the camera to the stored pose inside the same
         F12 fullscreen the capture used (so the live framing matches the
         saved view), fade viewport -> the video's frame 0 over fade_seconds,
-        play the clip once, then fade back and restore the window state.
-        `_checked` swallows the QAction.triggered bool."""
+        play the clip once, then fade back to the live scene — leaving the
+        fullscreen the replay ran in (changed 2026-12-23: it used to restore
+        the window state). `_checked` swallows the QAction.triggered bool.
+        Bound to F8 (app/keymap.py)."""
         if not isinstance(path, str):
             from PySide6.QtWidgets import QFileDialog
             last = getattr(self, "_snap_dir", None) or str(Path.cwd())
@@ -319,10 +321,10 @@ class SnapshotMixin:
             self.set_status(f"snapshot replay failed: {job['video']}")
             self._snap_replay_closed()
 
-    def _snap_replay_closed(self):
-        """on_overlay_closed hook: leave the replay fullscreen we entered
-        ourselves (user-kept fullscreen is left untouched)."""
-        if getattr(self, "_snap_fs", False):
-            self._snap_fs = False
-            if self._fullscreen:
-                self._fs_leave()
+    def _snap_replay_closed(self, reason: str = "finished"):
+        """on_overlay_closed hook: the replay STAYS in the F12 fullscreen it
+        ended in (2026-12-23: no auto-leave — F12/Esc exit manually, and a
+        follow-up replay reuses the same geometry). The hook stays as the
+        window-side landing point for close bookkeeping; the game trigger
+        engine listens to the viewport's on_overlay_event directly."""
+        self._snap_fs = False

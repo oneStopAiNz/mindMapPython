@@ -24,7 +24,8 @@ EXPECTED_ACTIONS = {
     "tour_child_back", "tour_child_forward",
     "pose_prev", "pose_next", "commit_text",
     "toggle_fullscreen", "exit_fullscreen", "toggle_diagnostics",
-    "toggle_lod_rings", "toggle_walk", "save_snapshot",
+    "toggle_lod_rings", "toggle_walk", "save_snapshot", "load_snapshot",
+    "toggle_trigger_preview",
 }
 
 
@@ -115,6 +116,36 @@ def test_snapshot_key_bound():
     km.state["show_text_popup"] = True
     assert km.dispatch("F9") is None            # popup guard
     assert hits == ["snap"]
+
+
+def test_load_snapshot_key_bound():
+    """App addition (2026-12-23): F8 = Load Snapshot + Play Video… (§6.18).
+    Dialog-every-time flow, popup-suppressed like F9, NOT in NEVER_SUPPRESSED."""
+    rows = [b for b in SPEC_BINDINGS if b.action == "load_snapshot"]
+    assert [b.key for b in rows] == ["F8"]
+    assert rows[0].when == ()
+    assert "F8" in GLOBAL_KEYS
+    assert "F8" not in NEVER_SUPPRESSED
+    km = Keymap()
+    hits = []
+    km.handlers["load_snapshot"] = lambda: hits.append("load")
+    assert km.dispatch("F8") == "load_snapshot"
+    assert hits == ["load"]
+    km.state["show_text_popup"] = True
+    assert km.dispatch("F8") is None            # popup guard
+    assert hits == ["load"]
+
+
+def test_zone_preview_key_bound():
+    """App addition (2026-12-23): F7 toggles the trigger zone preview (§6.20)."""
+    rows = [b for b in SPEC_BINDINGS if b.action == "toggle_trigger_preview"]
+    assert [b.key for b in rows] == ["F7"]
+    assert "F7" in GLOBAL_KEYS and "F7" not in NEVER_SUPPRESSED
+    km = Keymap()
+    hits = []
+    km.handlers["toggle_trigger_preview"] = lambda: hits.append(1)
+    assert km.dispatch("F7") == "toggle_trigger_preview"
+    assert hits == [1]
 
 
 def test_every_expected_action_is_bound():

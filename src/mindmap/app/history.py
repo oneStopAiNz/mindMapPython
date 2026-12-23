@@ -62,6 +62,19 @@ def _fp(d, keys) -> tuple:
     return tuple(_dig(d.get(k)) for k in keys)
 
 
+def _plane_fp(p):
+    """imagePlane record fingerprint (None = no plane): identity + file +
+    visibility + opacity, so add/replace/remove/hide/opacity each flip the
+    scene fingerprint and earn their undo step (app/image_plane.py)."""
+    if p is None:
+        return None
+    try:
+        op = round(float(p.get("opacity", 0.5)), 4)
+    except (TypeError, ValueError):
+        op = None
+    return (str(p.get("uid")), str(p.get("file")), bool(p.get("visible", True)), op)
+
+
 def record_edit(fn):
     """Decorator for viewport actions that ARE one user edit (add/delete/
     duplicate/link/light/message/import/annotate). Nested decorated calls
@@ -101,6 +114,7 @@ class HistoryMixin:
                    tuple(_fp(q, _CUBE_FP) for q in c.get("cubes", [])))
                   for c in self.fillers),
             tuple(_fp(n, _ASSET_FP) for n in self.asset_nodes),
+            _plane_fp(getattr(self, "image_plane", None)),
         )
 
     def _selection_desc(self) -> dict:
@@ -114,6 +128,8 @@ class HistoryMixin:
         return {"kind": kind,
                 "uid": s.get("uid") if kind == "topic" else None,
                 "asset_uid": obj.get("uid") if kind == "asset" and obj is not None else None,
+                "plane_uid": s.get("uid") if kind == "plane" else None,
+                "zone_uid": s.get("uid") if kind == "zone" else None,
                 "filler": list(s["filler"]) if s.get("filler") else None,
                 "link": link}
 
@@ -122,6 +138,8 @@ class HistoryMixin:
                 "links": copy.deepcopy(list(self.links)),
                 "fillers": copy.deepcopy(self.fillers),
                 "asset_nodes": copy.deepcopy(list(self.asset_nodes)),
+                # imagePlane (app/image_plane.py): one record dict or None
+                "image_plane": copy.deepcopy(getattr(self, "image_plane", None)),
                 "sel": self._selection_desc()}
 
     # --------------------------------------------------------------- scoping
@@ -191,6 +209,10 @@ class HistoryMixin:
         self.links = copy.deepcopy(snap["links"])
         self.fillers = copy.deepcopy(snap["fillers"])
         self.asset_nodes = copy.deepcopy(snap["asset_nodes"])
+        # imagePlane: assigning the (possibly None) record flips the paint pass;
+        # the uid-keyed texture cache reloads itself in _paint_planes.
+        if hasattr(self, "image_plane"):
+            self.image_plane = copy.deepcopy(snap.get("image_plane"))
         self.asset_manifest = self.nodes_to_manifest() if self.asset_nodes else []
         self.nodes_selected = []
         # a restored pending node may have missed its pump slot (undo right
@@ -229,6 +251,22 @@ class HistoryMixin:
             if node is not None:
                 self._set_selection("asset", node, None, None,
                                     adapter=TransformAdapter(node))
+                return
+        elif kind == "plane" and desc.get("plane_uid"):
+            p = getattr(self, "image_plane", None)
+            if p is not None and p.get("uid") == desc["plane_uid"]:
+                self._set_selection("plane", None, desc["plane_uid"], None)
+                return
+        elif kind == "zone" and desc.get("zone_uid"):
+            from mindmap.render.sceneops import ZoneAdapter
+            z = next((r for r in (getattr(self, "triggers", None) or [])
+                      if isinstance(r, dict)
+                      and r.get("uid") == desc["zone_uid"]
+                      and (r.get("on") or {}).get("event") == "zone"), None)
+            if z is not None:
+                self._zone_sel = desc["zone_uid"]
+                self._set_selection("zone", z, desc["zone_uid"], None,
+                                    adapter=ZoneAdapter(z))
                 return
         elif kind == "filler" and desc.get("filler"):
             ci, idx = desc["filler"]

@@ -96,6 +96,68 @@ class LinkHelperAdapter:
             return default
 
 
+class ZoneAdapter:
+    """Gizmo-target view of a scene TRIGGER ZONE rule (§6.20): `pos` = the
+    bbox CENTER, `scale` = the full edge SIZES (min<max kept, clamped to
+    MIN_EXTENT), `rot` reads zero and writes are DISCARDED (an AABB has no
+    orientation). bbox min/max lists are mutated IN PLACE, so the aliases the
+    scene list (viewport.triggers) and the running TriggerEngine hold see
+    every gizmo drag live — no re-arm, no state reset, the preview box follows
+    the handle because paint re-reads the same arrays."""
+
+    __slots__ = ("_rule",)
+    MIN_EXTENT = 0.2
+
+    def __init__(self, rule):
+        self._rule = rule
+
+    def _bb(self):
+        bb = (self._rule.get("on") or {}).get("bbox") or {}
+        lo, hi = bb.get("min"), bb.get("max")
+        if not (isinstance(lo, list) and isinstance(hi, list)
+                and len(lo) == 3 and len(hi) == 3):
+            raise KeyError("zone rule has no usable bbox")
+        return lo, hi
+
+    def __getitem__(self, k):
+        if k == "pos":
+            lo, hi = self._bb()
+            return [(lo[i] + hi[i]) / 2.0 for i in range(3)]
+        if k == "rot":
+            return [0.0, 0.0, 0.0]
+        if k == "scale":
+            lo, hi = self._bb()
+            return [max(self.MIN_EXTENT, hi[i] - lo[i]) for i in range(3)]
+        if k == "_box_y":          # the center IS the gizmo origin
+            return 0.0
+        raise KeyError(k)
+
+    def __setitem__(self, k, v):
+        if k == "rot":
+            return                 # orientation discarded — still an AABB
+        lo, hi = self._bb()
+        vals = [float(x) for x in v]
+        if k == "pos":             # translate: rigid move, size preserved
+            size = [hi[i] - lo[i] for i in range(3)]
+            for i in range(3):
+                lo[i] = vals[i] - size[i] / 2.0
+                hi[i] = vals[i] + size[i] / 2.0
+        elif k == "scale":         # resize about the centre, min extent held
+            c = [(lo[i] + hi[i]) / 2.0 for i in range(3)]
+            for i in range(3):
+                s = max(self.MIN_EXTENT, vals[i])
+                lo[i] = c[i] - s / 2.0
+                hi[i] = c[i] + s / 2.0
+        else:
+            raise KeyError(k)
+
+    def get(self, k, default=None):
+        try:
+            return self[k]
+        except (KeyError, TypeError):
+            return default
+
+
 class PoseHistory:
     """cameraPoses[] + cameraPoseIndex in the web app (index starts at 1, list
     starts empty; pushes happen on focus 'f' and double-click fly-to).

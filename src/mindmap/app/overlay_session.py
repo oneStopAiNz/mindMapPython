@@ -78,6 +78,7 @@ class OverlayState:
         self._walked = False
         self._frame = False
         self._from = 0.0                      # alpha at the current fade start
+        self._natural = False                 # media_end closed it (not Esc/error)
 
     def camera_walked(self) -> None:
         """The camera-glide gate (tween on_done / immediate fallback)."""
@@ -135,7 +136,15 @@ class OverlayState:
 
     def media_end(self) -> None:
         if self.phase == "playing":
+            self._natural = True      # the clip itself finished: "finished"
             self.stop()
+
+    @property
+    def natural_end(self) -> bool:
+        """True once the clip's EndOfMedia opened the exit fade — distinguishes
+        a full playback from an Esc/click/error abort for the done-event
+        reason (triggers fire on natural ends only, 2026-12-23)."""
+        return self._natural
 
 
 class VideoPlayer:

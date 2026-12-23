@@ -412,6 +412,36 @@ def test_stop_overlay_is_idempotent(qapp, meta, tmp_path):
     assert vp.abort_overlay() is False
 
 
+def test_done_hooks_report_finished_vs_aborted(qapp, meta, tmp_path):
+    """2026-12-23: the close hook + on_overlay_event carry the REASON — the
+    clip running to its end is "finished" (triggers may fire), everything
+    else (Esc/click/error) is "aborted" and must stay silent for triggers."""
+    vp, ov, fake = _mk(meta, tmp_path, qapp)
+    closed, events = [], []
+    vp.on_overlay_closed = lambda reason=None: closed.append(reason)
+    vp.on_overlay_event = lambda name, payload: events.append((name, payload))
+    fake.feed(_Frame())
+    ov.state._elapsed = 1e9
+    vp._ov_tick()                          # fade done -> "play"
+    vid = str(tmp_path / "clip.mp4")       # started event carries the clip
+    assert events == [("overlay.started", {"video": vid})]
+    fake.finish()                          # EndOfMedia -> natural exit fade
+    ov.state._elapsed = 1e9
+    vp._ov_tick()
+    assert closed == ["finished"]          # closed event, reason on the hook
+    assert events[1] == ("overlay.closed", {"reason": "finished", "video": vid})
+    vp2, ov2, fake2 = _mk(meta, tmp_path, qapp)
+    closed2 = []
+    vp2.on_overlay_closed = lambda reason=None: closed2.append(reason)
+    fake2.feed(_Frame())
+    ov2.state._elapsed = 1e9
+    vp2._ov_tick()                         # -> playing
+    assert vp2.abort_overlay() is True     # Esc mid-playback
+    ov2.state._elapsed = 1e9
+    vp2._ov_tick()                         # exit fade lands
+    assert closed2 == ["aborted"]
+
+
 def test_video_error_fades_the_overlay_away(qapp, meta, tmp_path):
     vp, ov, fake = _mk(meta, tmp_path, qapp)
     fake.feed(_Frame())

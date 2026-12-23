@@ -18,7 +18,7 @@ class MetaMixin:
     """Needs self.topics / self.asset_nodes / self.scene_dir / self.update()."""
 
     def entity_from_uid(self, uid):
-        """(kind, entity) for a topic or asset/splat uid, or (None, None)."""
+        """(kind, entity) for a topic, asset/splat or imagePlane uid, or (None, None)."""
         if not uid:
             return None, None
         t = self._topic(uid)
@@ -27,6 +27,9 @@ class MetaMixin:
         a = next((n for n in self.asset_nodes if n.get("uid") == uid), None)
         if a is not None:
             return "asset", a
+        p = getattr(self, "image_plane", None)
+        if p is not None and p.get("uid") == uid:
+            return "plane", p
         return None, None
 
     def selected_entity(self):

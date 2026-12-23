@@ -33,6 +33,14 @@ Verified against the real corpus (tests/compat/corpus):
     (topic + asset/splat) shares through SceneEntity (io/entity_meta shapes the
     values, only writes them when non-empty). The web never reads them; the
     frozen topic key order holds when all three are absent.
+  * Additive-only extension: "image_plane" ({uid, file, name, opacity, visible,
+    w, h} + optional knowledge fields) carries the single Maya-style imagePlane
+    entity parented to the render camera (app/image_plane.py, §6.19). The file
+    path is scene-relative posix like assets/documents; the web ignores it.
+   * Additive-only extension: "triggers" ([rule dicts], mindmap/game/triggers.py
+     §6.20) carries the scene trigger rules — events/conditions/actions for the
+     game-mode layer (§6.20). norm_triggers() sanitises on decode; encode emits
+     the key only when rules exist, so untouched scenes stay byte-stable.
 """
 
 from __future__ import annotations
@@ -40,6 +48,7 @@ from __future__ import annotations
 import json
 import math
 
+from mindmap.game.triggers import norm_triggers
 from mindmap.io import entity_meta
 
 BOX_Y_OFFSET = -20.0
@@ -159,7 +168,12 @@ def decode_scene(d: dict) -> dict:
                    "rotation": _ueuler(cam.get("rotation"))},
         "target": _uv3((d.get("target") or {}).get("position")),
         "video": str(d.get("video") or ""),
+        # additive-only: the Maya-style camera-parented PNG backdrop (§6.19)
+        "image_plane": norm_plane(d.get("image_plane")),
         "topics": [], "links": [], "fillers": [], "assets": d.get("assets") or [],
+        # additive-only game rules (mindmap.game.triggers); the web ignores it,
+        # old scenes without the key decode to [] exactly as before
+        "triggers": norm_triggers(d.get("triggers")),
     }
     for t in d.get("topics", []):
         tb = t.get("topicBox") or {}
@@ -215,6 +229,46 @@ def decode_scene(d: dict) -> dict:
                        "rot": [float(v) for v in q.get("rotation", (0, 0, 0))]}
                       for q in c.get("cubes", [])],
         })
+    return out
+
+
+PLANE_OPACITY_DEFAULT = 0.5
+
+
+def _dim_or_0(v):
+    try:
+        return max(0, int(v or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def norm_plane(rec):
+    """Sanitize the additive 'image_plane' record (Maya-style camera-parented
+    PNG backdrop, app/image_plane.py §6.19). TOTAL: anything unusable -> None,
+    so old scenes (no key) keep their exact decoded shape. Keys: uid, file
+    (scene-relative posix like documents/assets), name (PNG basename shown in
+    the outliner), opacity 0..1, visible, w/h (pixels, 0 until decoded)."""
+    if not isinstance(rec, dict) or not str(rec.get("file") or "").strip():
+        return None
+    file = str(rec["file"]).strip().replace("\\", "/")
+    try:
+        opacity = float(rec.get("opacity", PLANE_OPACITY_DEFAULT))
+    except (TypeError, ValueError):
+        opacity = PLANE_OPACITY_DEFAULT
+    w, h = _dim_or_0(rec.get("w")), _dim_or_0(rec.get("h"))
+    out = {"uid": str(rec.get("uid") or ""),
+           "name": str(rec.get("name") or "").strip() or file.rsplit("/", 1)[-1],
+           "file": file, "opacity": max(0.0, min(1.0, opacity)),
+           "visible": bool(rec.get("visible", True)), "w": max(0, w), "h": max(0, h)}
+    notes = entity_meta.read_notes(rec)
+    if notes:
+        out["notes"] = notes
+    tags = entity_meta.read_tags(rec)
+    if tags:
+        out["tags"] = tags
+    docs = entity_meta.read_documents(rec)
+    if docs:
+        out["documents"] = docs
     return out
 
 
@@ -307,6 +361,12 @@ def encode_scene(state: dict) -> dict:
         out["assets"] = state["assets"]          # additive-only, web ignores it
     if state.get("video"):
         out["video"] = str(state["video"])       # additive-only: source video path
+    if state.get("image_plane"):
+        # additive-only, web ignores it: camera-parented PNG backdrop (§6.19)
+        out["image_plane"] = norm_plane(state["image_plane"])
+    if state.get("triggers"):
+        # additive-only, web ignores it: scene trigger rules (§6.20)
+        out["triggers"] = norm_triggers(state["triggers"])
     return out
 
 

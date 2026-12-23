@@ -310,6 +310,8 @@ class SceneOpenMixin:
             if healed:
                 msg += f" — auto-healed {healed} legacy asset lift(s)"
             self.set_status(msg)
+            if hasattr(self, "_game_scene_loaded"):
+                self._game_scene_loaded()   # §6.20 triggers re-armed (app/game.py)
             if on_done:
                 on_done(n)
 

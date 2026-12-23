@@ -1,9 +1,11 @@
-"""Viewport action layer: ticking, camera tweens, map edits, scene state.
+"""Viewport action layer: ticking, camera tweens, map edits.
 
 Split out of app/viewport.py; composed into Viewport. Everything the keymap
 (window.py) and the tests drive — fly/tour/pose, add/delete/duplicate, links,
-messages, save_state/load_state — lives here. GL churn stays context-current
-(D24) because load_state needs the widget's makeCurrent().
+messages — lives here; scene save/load moved to app/viewport_scene.py on
+2026-12-23 (the §6.20 trigger hooks pushed this file past the 500-line gate).
+GL churn stays context-current (D24) because load needs the widget's
+makeCurrent().
 """
 
 from __future__ import annotations
@@ -14,13 +16,11 @@ import uuid
 
 import numpy as np
 
-from mindmap.app.bootscene import boot_fillers, boot_links, boot_topics
 from mindmap.app.history import record_edit
 from mindmap.entities import AssetEntity, TopicEntity
-from mindmap.io.scene_json import decode_scene, encode_scene
 from mindmap.render.gizmo import TransformAdapter
-from mindmap.render.sceneops import (PoseHistory, ground_plane_hit,
-                                     place_at_marker, tour_step)
+from mindmap.render.sceneops import (ground_plane_hit, place_at_marker,
+                                     tour_step)
 from mindmap.render.tween import Tween
 from mindmap.spec_constants import CAMERA, TOPIC, TWEEN
 
@@ -43,6 +43,18 @@ class ActionsMixin:
         if (self._asset_queue or self._asset_jobs or self.perf_frames
                 or self._splat_queue or self._splat_decoders or self.bundles_busy()):
             anim = True            # keep the pump / perf loop running
+        poll = getattr(self, "on_camera_poll", None)
+        if poll is not None:
+            try:
+                poll(now)          # §6.20 zone triggers (engine is self-guarding)
+            except Exception as ex:
+                self._poll_fails = getattr(self, "_poll_fails", 0) + 1
+                print(f"[triggers] camera poll failed: {ex}")
+                if self._poll_fails >= 5:        # transient data hiccups may
+                    self.on_camera_poll = None   # recover; persistent ones quit
+                    print("[triggers] camera polling disabled this session")
+            else:
+                self._poll_fails = 0
         if anim:
             self.tweens.tick(dt)
             self.update()
@@ -209,6 +221,8 @@ class ActionsMixin:
             self.nodes_selected = []
             self.update()
             return ("asset", node["name"])
+        if kind == "plane": return self.delete_image_plane()
+        if kind == "zone": return self.delete_trigger_zone()
         if kind == "topic":
             uid = self._sel["uid"]
             if uid is None:
@@ -384,116 +398,3 @@ class ActionsMixin:
         self.update()
         return True
 
-    def save_state(self) -> dict:
-        pos = np.array(self.camera.position(), "f8")
-        tgt = np.array(self.camera.target, "f8")
-        dvec = tgt - pos
-        dn = dvec / max(np.linalg.norm(dvec), 1e-9)
-        pitch = math.asin(max(-1.0, min(1.0, dn[1])))
-        yaw = math.atan2(-dn[0], -dn[2])
-        state = {
-            "camera": {"position": list(map(float, pos)), "rotation": [pitch, yaw, 0.0]},
-            "target": list(map(float, tgt)),
-            "topics": self.topics, "links": self.links,
-            "fillers": self.fillers,
-            "assets": self.nodes_to_manifest() if self.asset_nodes
-                      else getattr(self, "asset_manifest", []),
-            "video": getattr(self, "source_video", "") or "",
-        }
-        return encode_scene(state)
-
-    def iter_load_state(self, d: dict):
-        """Staged scene apply: each next() runs one build chunk and yields
-        (fraction, label) describing it, for the floating progress wheel
-        (app/loading.py). Driving this from a timer paints the wheel between
-        chunks instead of freezing on one long synchronous call. Consuming it
-        to exhaustion leaves exactly the state load_state() produces."""
-        st = decode_scene(d)
-        self.source_video = st.get("video", "") or ""   # §6.14 seek target
-        self._hover_seek_hint = None
-        self.camera.set_state(st["camera"]["position"], st["target"])
-        yield (0.15, "Decoding scene data")
-
-        for t in st["topics"]:
-            t["_box_y"] = TOPIC.box_y_offset
-            t.setdefault("glitch", False)
-        self.topics = [TopicEntity(t) for t in st["topics"]]
-        self.links = [{"a": l["parent"], "b": l["child"], "helper": l.get("helper")}
-                      for l in st["links"]]
-        yield (0.40, f"Building {len(self.topics)} topics")
-
-        for c in st["fillers"]:
-            for q in c["cubes"]:
-                q.setdefault("_box_y", 0.0)
-        self.fillers = st["fillers"]
-        healed = not self.fillers or sum(
-            len(c.get("cubes") or []) for c in self.fillers) == 0
-        if healed:
-            # D21/D22: legacy saves with absent/empty fillers (incl. clusters
-            # with zero cubes) must still show a skyline.
-            self.fillers = boot_fillers()
-        self._filler_dirty = "all"
-        yield (0.55, "Restoring skyline" if healed else "Rebuilding filler skyline")
-
-        n_assets = self.set_assets(st.get("assets", []))
-        yield (0.70, f"Queueing {n_assets} 3D assets" if n_assets else "No 3D assets")
-
-        self.pose_hist = PoseHistory()
-        self.tour_last = None
-        self.clear_history()      # a loaded scene starts its own undo timeline
-        self.selected_uid = self.topics[0]["uid"] if self.topics else None
-        self._sel = {"kind": "topic" if self.topics else None,
-                     "uid": self.selected_uid,
-                     "obj": self.topics[0] if self.topics else None,
-                     "filler": None, "adapter": None}
-        yield (0.80, "Arming selection")
-
-        # GL churn (release + rebuild) needs the widget context current (D24:
-        # outside GL callbacks it silently produced nothing). Evict only DEAD-uid
-        # text entries (a stale message is replaced in-paint); the old blanket
-        # clear made every open rebuild all label meshes (~180 ms × labels) twice.
-        for k in [k for k in self._text_cache if k not in self._live_text_keys()]:
-            self._text_gc.append(self._text_cache.pop(k)[1:])
-        if self.ctx:
-            self.makeCurrent()
-            self._gl_current = True
-            try:
-                self._text_gc_drain()
-                self._rebuild_dynamic()
-                self._rebuild_filler_gpu("all")
-            finally:
-                self._gl_current = False
-                self.doneCurrent()
-            self._filler_dirty = None
-            self._links_dirty = False
-        else:
-            self._links_dirty = True          # paint will rebuild once GL exists
-        self.gizmo.attach(self._sel["obj"])
-        self.gizmo.visible = (self.select_mode
-                              and self._sel["obj"] is not None
-                              and not self.pure_select)
-        self.update()
-        yield (0.92, "Scene built")
-
-    def load_state(self, d: dict) -> int:
-        """Apply a saved scene in one go (iter_load_state to exhaustion)."""
-        for _stage in self.iter_load_state(d):
-            pass
-        return len(self.topics)
-
-    def load_boot_scene(self) -> int:
-        """(Re)build the default opening map. Used as the fallback when a
-        scene given on the CLI failed to load after the boot scene was
-        skipped. Dirty flags defer all GL churn to the next paintGL (D24)."""
-        self.topics = [TopicEntity(t) for t in boot_topics()]
-        self.links = boot_links()
-        self.fillers = boot_fillers()
-        self._filler_dirty = "all"
-        self._links_dirty = True
-        self.selected_uid = self.topics[0]["uid"]
-        self._sel = {"kind": "topic", "uid": self.selected_uid,
-                     "obj": self.topics[0], "filler": None, "adapter": None}
-        self.gizmo.attach(self.topics[0])
-        self.gizmo.visible = (self.select_mode and not self.pure_select)
-        self.update()
-        return len(self.topics)

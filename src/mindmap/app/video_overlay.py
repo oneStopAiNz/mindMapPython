@@ -7,7 +7,8 @@ aspect — the "doesn't snap back to the same viewport" complaint), walks the
 orbit camera to the stored pose, decodes the VIDEO's frame 0, DISSOLVES the
 viewport into it over ``fade_seconds`` (embedded in the PNG, 3 s default, with
 a floor so legacy 0.0 values still dissolve), plays the clip ONCE, then fades
-back and leaves the fullscreen. Media end / Esc / a click dismisses.
+back to the live scene and STAYS in the replay fullscreen (2026-12-23: F12/Esc
+exit manually). Media end / Esc / a click dismisses.
 
 The session core (shaders, OverlayState machine, VideoPlayer, SnapshotOverlay)
 was split to app/overlay_session.py on 2026-12-22 to keep both modules under
@@ -41,7 +42,11 @@ class OverlayMixin:
     the player primes the VIDEO's frame 0 (the PNG never renders); when both
     gates land the viewport fades into frame 0 over fade_seconds, the clip
     plays ONCE, and media end / Esc / click fades back to the live scene —
-    then on_overlay_closed lets the window glue leave the replay fullscreen."""
+    then on_overlay_closed(reason) fires for the window glue (the replay
+    fullscreen is KEPT since 2026-12-23; the hook only does bookkeeping +
+    game events via the optional on_overlay_event(name, payload) callback).
+    Natural media end reports reason "finished"; Esc/click/error "aborted" —
+    the scene trigger system reacts to finished replays only."""
 
     WALK_MS = 1150.0          # camera glide duration ("walk to the pose")
     LOAD_TIMEOUT_MS = 2500.0  # no frame 0 by now -> fade anyway
@@ -192,13 +197,21 @@ class OverlayMixin:
         ev = ov.state.tick(dt)
         if ev == "play" and ov._player is not None:
             ov._player.play()
+            started = getattr(self, "on_overlay_event", None)
+            if started is not None:
+                started("overlay.started", {"video": str(ov.video_path)})
         elif ev == "done":
+            reason = "finished" if ov.state.natural_end else "aborted"
             self.stop_overlay()
             self.on_status("snapshot overlay closed — camera at the "
                            "snapshot pose")
             hook = getattr(self, "on_overlay_closed", None)
             if hook is not None:
-                hook()
+                hook(reason)
+            fire = getattr(self, "on_overlay_event", None)
+            if fire is not None:
+                fire("overlay.closed", {"reason": reason,
+                                        "video": str(ov.video_path)})
             return
         self.update()
 

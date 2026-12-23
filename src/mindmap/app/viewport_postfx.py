@@ -118,6 +118,13 @@ class PostFxMixin:
         self._quad_vaos[id(self.p_seloutline)].render(moderngl.TRIANGLES)
         ctx.enable(moderngl.DEPTH_TEST)
 
+        # image planes (app/image_plane.py §6.19) under the replay: the same
+        # screen-locked pass, so a playing snapshot video covers the plane and
+        # grabs capture it
+        ph = getattr(self, "_paint_planes", None)
+        if ph is not None:
+            ph(ctx, w, h)
+
         # snapshot/video overlay playback (app/video_overlay.py) on top of the
         # final buffer, so screen AND the grab below see exactly the same frame
         hook = getattr(self, "_paint_overlay", None)

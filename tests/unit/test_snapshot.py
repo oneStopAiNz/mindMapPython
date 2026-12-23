@@ -218,6 +218,7 @@ class _StubWin(snap.SnapshotMixin):
         self.scene_path = "s/scene.json"
         self.statuses = []
         self.entered = 0
+        self.left = 0
 
     def set_status(self, msg):
         self.statuses.append(msg)
@@ -229,7 +230,7 @@ class _StubWin(snap.SnapshotMixin):
         self.entered += 1
 
     def _fs_leave(self):
-        pass
+        self.left += 1
 
 
 def test_settle_arms_metadata_grab(tmp_path):
@@ -361,3 +362,34 @@ def test_menu_triggered_bool_keeps_default_fade(monkeypatch):
     win = _StubWin(_StubVP())
     win.act_snapshot(False)                         # menu signature
     assert win._snap["fade"] == snap.DEFAULT_FADE_SECONDS
+
+
+def test_replay_close_keeps_fullscreen(tmp_path):
+    """2026-12-23: after the video overlay closes the app STAYS in the replay
+    fullscreen — _snap_replay_closed only does bookkeeping, never _fs_leave."""
+    class _VP(_StubVP):
+        def start_snapshot_overlay(self, meta, video_path, fade_seconds=None,
+                                   player_factory=None):
+            return True
+
+        def overlay_active(self):
+            return False
+
+    png = tmp_path / "snapshot.png"
+    meta = snap.build_meta(_moved_camera())
+    meta.update(width=8, height=4, device_pixel_ratio=1.0)
+    snap.save_rgba_png(png, b"\x00" * 8 * 4 * 4, 8, 4, meta)
+    (tmp_path / "snapshot.mp4").write_bytes(b"x")
+
+    win = _StubWin(_VP())
+    win._fullscreen = False               # windowed: the replay enters F12
+    win.act_load_snapshot(path=str(png))
+    assert win.entered == 1 and win._snap_fs is True
+    win._snap_replay_settle(0)            # the QTimer arm beat, run by hand
+    vp = win.viewport
+    hook = vp.on_overlay_closed           # armed by _snap_replay_settle
+    hook("finished")
+    assert win.left == 0                  # never leaves
+    assert win._snap_fs is False
+    hook("aborted")                       # idempotent, still stays
+    assert win.left == 0

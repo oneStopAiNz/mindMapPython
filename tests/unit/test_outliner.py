@@ -44,12 +44,13 @@ class FakeViewport(QObject):
 
     selection_changed = Signal()
 
-    def __init__(self, topics=(), links=(), fillers=(), assets=()):
+    def __init__(self, topics=(), links=(), fillers=(), assets=(), plane=None):
         super().__init__()
         self.topics = list(topics)
         self.links = list(links)
         self.fillers = list(fillers)
         self.asset_nodes = list(assets)
+        self.image_plane = plane           # §6.19 imagePlane record (or None)
         self._sel = {"kind": None, "uid": None, "obj": None, "filler": None,
                      "adapter": None}
         self.picked = []
@@ -69,6 +70,9 @@ class FakeViewport(QObject):
             obj = self._topic(uid)
         elif kind == "asset":
             obj = sel[1]
+        elif kind == "plane":
+            obj = sel[1]
+            uid = sel[1].get("uid")
         elif kind == "filler":
             obj = self.fillers[filler[0]]["cubes"][filler[1]]
         self._sel = {"kind": kind, "uid": uid, "obj": obj, "filler": filler,
@@ -194,8 +198,9 @@ def test_icon_column_glyph_differentiates_families(vp):
         assert icon is not None and not icon.isNull(), desc
     icons = {row_visual(k, n)[0] for k, n in (
         ("topic", {"subscene": "a"}), ("topic", {}), ("asset", {"kind": "splat"}),
-        ("asset", {"kind": "glb"}), ("cluster", None), ("filler", None))}
-    assert len(icons) == 6                             # six distinct glyphs
+        ("asset", {"kind": "glb"}), ("plane", {}), ("cluster", None),
+        ("filler", None))}
+    assert len(icons) == 7                             # seven distinct glyphs
 
 
 def test_glyph_icons_keep_transparent_margins(vp):
@@ -452,3 +457,44 @@ def test_ctrl_chords_fire_from_the_outliner_tree(win_open):
     e = _key(tree, Qt.Key.Key_Z, "", Qt.KeyboardModifier.ControlModifier)
     assert e.isAccepted()
     assert len(vp.undo_stack) == before - 1 and vp.can_redo()
+
+
+# ------------------------------------------------------ imagePlane rows (§6.19)
+PLANE = {"uid": "p1", "name": "snapshot.png", "file": "shots/snapshot.png",
+         "opacity": 0.4, "visible": True, "w": 3840, "h": 2160}
+
+
+def test_camera_group_nests_the_image_plane(vp):
+    vp.image_plane = dict(PLANE)
+    panel = OutlinePanel(vp)
+    panel.refresh(force=True)
+    grp, item = panel._index[("group", "camera")], panel._index[("plane", "p1")]
+    assert grp.text(2).startswith("CAMERA")
+    assert grp.child(0) is item                     # child of the camera node
+    assert item.text(2) == "snapshot.png"           # row name == PNG name
+    assert item.text(3) == "Image Plane"
+    assert not item.data(1, R_ICON).isNull()        # the dedicated glyph
+    assert "3840" in item.toolTip(2) and "40%" in item.toolTip(2)
+
+
+def test_image_plane_row_selects_two_ways(vp):
+    vp.image_plane = dict(PLANE)
+    panel = OutlinePanel(vp)
+    panel.refresh(force=True)
+    panel.tree.setCurrentItem(panel._index[("plane", "p1")])
+    assert vp.picked[-1] == ("plane", vp.image_plane)
+    vp._select_at(("plane", vp.image_plane))        # viewport -> row sync back
+    assert panel.tree.currentItem().data(0, R_DESC) == ("plane", "p1")
+
+
+def test_hidden_plane_row_is_muted_and_signature_tracks_identity(vp):
+    panel = OutlinePanel(vp)                        # no plane: empty Camera group
+    panel.refresh(force=True)
+    assert ("group", "camera") in panel._index and ("plane", "p1") not in panel._index
+    vp.image_plane = dict(PLANE)
+    assert scene_signature(vp) != panel._signature  # the poll sees the add
+    panel.refresh()
+    assert not panel._index[("plane", "p1")].font(2).italic()
+    vp.image_plane["visible"] = False
+    panel.refresh()                                 # muted styling when hidden
+    assert panel._index[("plane", "p1")].font(2).italic()

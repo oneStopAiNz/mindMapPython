@@ -18,7 +18,7 @@ import numpy as np
 from mindmap.render.gizmo import TransformAdapter
 from mindmap.render.matrix import look_at, perspective
 from mindmap.render.procedural import anchor_to_control, link_anchor
-from mindmap.render.sceneops import LinkHelperAdapter
+from mindmap.render.sceneops import LinkHelperAdapter, ZoneAdapter
 from mindmap.spec_constants import CAMERA, TOPIC
 
 
@@ -208,6 +208,9 @@ class PickMixin:
 
     def sel_center(self):
         kind, obj = self._sel["kind"], self._sel["obj"]
+        if kind == "zone":
+            a = self._sel.get("adapter")          # ZoneAdapter pos = box center
+            return list(map(float, a["pos"])) if a is not None else None
         if obj is None:
             return None
         if kind == "asset":
@@ -224,6 +227,10 @@ class PickMixin:
         obj = self._sel["obj"]
         if self._sel["kind"] == "link":
             return c
+        if self._sel["kind"] == "zone":
+            a = self._sel.get("adapter")
+            return c if a is None else [c[0], c[1] + max(0.2, a["scale"][1])
+                                        / 2.0, c[2]]
         top = (obj["half"][1] if self._sel["kind"] == "asset"
                else obj["scale"][1] / 2.0)
         return [c[0], c[1] + top, c[2]]
@@ -232,9 +239,19 @@ class PickMixin:
         """Apply a pick result to selection state."""
         if sel is None:
             self.nodes_selected = []
+            self._zone_sel = None             # §6.20: zone focus follows sel
             self._set_selection(None, None, None, None)
             return
         kind, key = sel
+        if kind == "zone":
+            on = (key.get("on") or {}) if isinstance(key, dict) else {}
+            if on.get("event") != "zone" or not on.get("bbox"):
+                return "trigger rule is not an editable zone"
+            self._zone_sel = key.get("uid")
+            self._set_selection("zone", key, key.get("uid"), None,
+                                adapter=ZoneAdapter(key))
+            return (f"selected zone {key.get('name') or key.get('uid')}"
+                    " — gizmo moves/resizes the box")
         if kind == "topic":
             t = self._topic(key)
             self._set_selection("topic", t, key, None)
@@ -242,6 +259,11 @@ class PickMixin:
         if kind == "asset":
             self._set_selection("asset", key, None, None, adapter=TransformAdapter(key))
             return f"selected asset {key.get('name', 'asset')}"
+        if kind == "plane":
+            # imagePlane (§6.19): camera-locked, so NO gizmo/fly target — the
+            # outliner row is its only selectable surface; obj stays None.
+            self._set_selection("plane", None, key.get("uid"), None)
+            return f"selected image plane {key.get('name', 'plane')}"
         if kind == "link":
             lk = key
             self._set_selection("link", lk, None, None, adapter=self._link_adapter(lk))

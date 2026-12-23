@@ -89,6 +89,19 @@ SPEC_BINDINGS: tuple[Binding, ...] = (
                  "the render camera embedded (PNG tEXt 'MindMapCamera', "
                  "fade_seconds default included), window state restored "
                  "(app/snapshot.py, §6.18); suppressed while a popup is open"),
+    Binding("F8", "load_snapshot",
+            note="app addition (2026-12-23): File ▸ Load Snapshot + Play "
+                 "Video… — pick snapshot.png, the camera walks to the "
+                 "embedded pose and the viewport fades into the sibling "
+                 "video's frame 0; when the clip ends the F12 replay "
+                 "fullscreen STAYS (F12/Esc exit manually, §6.18); "
+                 "suppressed while a popup is open"),
+    Binding("F7", "toggle_trigger_preview",
+            note="app addition (2026-12-23): wireframe zone-preview boxes "
+                 "for the scene trigger rules (§6.20) — colour = live rule "
+                 "state (cyan armed / amber dwell / green visit / red "
+                 "cooldown / grey disabled); the boxes also show whenever "
+                 "Edit ▸ Scene Triggers… is open"),
     Binding("Escape", "exit_fullscreen",
             note="app addition: leaves F12 fullscreen; no-ops in windowed "
                  "mode (the focused text popup consumes its own Esc first)"),

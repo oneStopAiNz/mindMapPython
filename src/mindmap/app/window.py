@@ -30,7 +30,9 @@ from mindmap.app.dialogs import (AddTopicDialog, AssetImportDialog, ColorPanel,
                                  TextPanel)
 from mindmap.app.export_html import ExportHtmlMixin
 from mindmap.app.fullscreen import FullscreenMixin
+from mindmap.app.game import TriggersMixin
 from mindmap.app.images_ui import ImageUIMixin
+from mindmap.app.image_plane_ui import ImagePlaneUIMixin
 from mindmap.app.scenefile import SceneFileMixin
 from mindmap.app.keymap import Keymap
 from mindmap.app.loading import ProgressOverlay, SceneOpenMixin
@@ -43,6 +45,8 @@ from mindmap.app.entity_panel import EntityPanelMixin
 from mindmap.app.subscene import SubSceneMixin
 from mindmap.app.text_popup import TextPopupMixin
 from mindmap.app.tone_popup import TonePanel, TonePopupMixin
+from mindmap.app.trigger_ui import TriggerUIMixin
+from mindmap.app.window_edit import WindowEditMixin
 from mindmap.app.videoimport import VideoImportMixin, is_video_path
 from mindmap.app.viewport import Viewport
 from mindmap.app.viewport_relayout import RelayoutUIMixin
@@ -67,9 +71,11 @@ QStatusBar { background: #1e1e1e; color: #9ab; }
 
 class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
                  TextPopupMixin, EntityPanelMixin, TonePopupMixin,
-                 ColorPopupMixin, SubSceneMixin, ImageUIMixin, ExportHtmlMixin,
+                 ColorPopupMixin, SubSceneMixin, ImageUIMixin, ImagePlaneUIMixin,
+                 ExportHtmlMixin,
                  VideoImportMixin, RelayoutUIMixin, FullscreenMixin,
-                 SnapshotMixin, TransformActionsMixin):
+                 SnapshotMixin, TransformActionsMixin, WindowEditMixin,
+                 TriggersMixin, TriggerUIMixin):
     def __init__(self, boot_scene=True):
         """boot_scene=False: start empty (CLI scene-file mode, main.py) — the
         default map is never built, and open_scene() streams into the
@@ -185,6 +191,9 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
         self.keymap = Keymap()
         self._wire_keymap()
 
+        # ---- game layer: scene triggers + ambient/sfx (app/game.py §6.20) -----
+        self._init_game()
+
     # --------------------------------------------------------------------- util
     def set_status(self, msg: str):
         self.statusBar().showMessage(msg, 4000)
@@ -207,27 +216,8 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
         if not self._slider.step_once():
             self._slide_timer.stop()
 
-    # ------------------------------------------------------------- undo scoping
-    def _open_edit(self):
-        """Start a viewport undo scope for a popup lifetime (idempotent, so a
-        re-opened popup never double-opens the scope)."""
-        if not self._edit_open:
-            self.viewport.begin_edit()
-            self._edit_open = True
-
-    def _close_edit(self, commit: bool):
-        """End the popup's undo scope. ``commit=False`` (Cancel/Esc) discards:
-        the popup's own revert already restored the pre-open values."""
-        if self._edit_open:
-            self.viewport.end_edit(commit=commit)
-            self._edit_open = False
-
-    def _rebase_edit(self):
-        """Popup Apply: push the recorded step, then re-open the scope at the
-        newly baked state so each Apply is its own undo step."""
-        if self._edit_open:
-            self.viewport.end_edit(commit=True)
-            self.viewport.begin_edit()
+    # The popup undo-scoping helpers (_open_edit / _close_edit / _rebase_edit)
+    # moved to app/window_edit.py (WindowEditMixin) on 2026-12-23.
 
     def act_undo(self):
         if self.viewport.undo():
@@ -281,6 +271,8 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
             "pose_next": self.viewport.pose_next,
             "toggle_fullscreen": self.act_toggle_fullscreen, "exit_fullscreen": self.act_exit_fullscreen,
             "save_snapshot": self.act_snapshot,
+            "load_snapshot": lambda: self.act_load_snapshot(),
+            "toggle_trigger_preview": self.viewport.toggle_zone_preview,
             "toggle_diagnostics": self.viewport.toggle_diagnostics, "toggle_lod_rings": self.viewport.toggle_lod_rings, "toggle_walk": self.viewport.walk.toggle,
         })
 
@@ -359,6 +351,10 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
             key = "F12"          # viewport-only fullscreen toggle
         elif e.key() == Qt.Key_F9:
             key = "F9"           # viewport snapshot (F12 dance + save)
+        elif e.key() == Qt.Key_F8:
+            key = "F8"           # load snapshot + play video (replay flow)
+        elif e.key() == Qt.Key_F7:
+            key = "F7"           # trigger zone preview boxes
         elif e.key() == Qt.Key_Escape:
             key = "Escape"       # leave F12 fullscreen
         elif key == "" and e.key() in (Qt.Key_BracketLeft, Qt.Key_BracketRight):
@@ -436,6 +432,11 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
         res = self.viewport.delete_selected()
         if res and res[0] == "asset":
             self.set_status(f"removed asset '{res[1]}'")
+        elif res and res[0] == "plane":
+            self.set_status(f"removed image plane '{res[1]}'")
+        elif res and res[0] == "zone":
+            self.set_status(f"removed trigger zone {res[1]} — SAVE/Ctrl+U"
+                            " to persist")
         elif res and res[0] == "topic":
             self.set_status(f"deleted topic {res[1]}")
         elif res and res[0] == "link":

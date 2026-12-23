@@ -74,6 +74,11 @@ def _action_labels() -> dict:
         "commit_text": "commit text (inside popup, Ctrl)",
         "toggle_fullscreen": "viewport-only fullscreen (chrome hidden)",
         "exit_fullscreen": "leave fullscreen (F12 mode only)",
+        "save_snapshot": "viewport snapshot PNG with the camera embedded",
+        "load_snapshot": "load snapshot + play its video (keeps fullscreen "
+                         "after playback)",
+        "toggle_trigger_preview": "wireframe trigger-zone preview boxes "
+                                  "(colour = live rule state)",
         "toggle_walk": "WALK mode on/off: WASD move · right-drag look · Shift sprint · "
                        "Q/E rise/sink · Ctrl+click a splat = pivot + marker there "
                        "on exit, Ctrl+double faces it and walks there · wheel or +/- speed · "
@@ -139,9 +144,12 @@ def install_menus(window) -> dict:
         shortcut="Ctrl+Shift+V")
     m.addSeparator()
     # F9 snapshot.png w/ embedded render camera; load = same view + video
-    # playing in the viewport after the metadata fade (app/snapshot.py §6.18)
+    # playing in the viewport after the metadata fade (app/snapshot.py §6.18);
+    # the replay keeps its F12 fullscreen and F8 is its shortcut (2026-12-23).
     add(m, "Save Viewport Snap&shot…", window.act_snapshot)
-    add(m, "Loa&d Snapshot + Play Video…", window.act_load_snapshot)
+    add(m, "Loa&d Snapshot + Play Video…\t F8", window.act_load_snapshot)
+    # Maya-style imagePlane parented to the render camera (app/image_plane.py §6.19)
+    add(m, "Load Image &Plane…", window.act_load_image_plane)
     m.addSeparator()
     # self-sustaining read-only viewer: scenes + sub-scenes + GLB data inline
     add(m, "Export &HTML Viewer…", window.act_export_html,
@@ -170,6 +178,10 @@ def install_menus(window) -> dict:
     add(m, "Re-Arrange Map &Tuning…", window.act_relayout_tuning)
     # live frustum near/far sliders for the render camera (app/clipping.py)
     add(m, "Camera &Clipping Planes…", window.act_clipping)
+    # imagePlane manager: opacity / visibility / remove (app/image_plane_ui.py §6.19)
+    add(m, "&Image Plane…", window.act_image_plane)
+    # scene trigger rules manager + live zone preview (app/trigger_ui.py §6.20)
+    add(m, "Scene &Triggers…", window.act_triggers)
     m.addSeparator()
     add(m, "Edit &Text\t t", window.act_text)
     add(m, "Topic &Color\t c", window.act_color)
