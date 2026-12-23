@@ -610,9 +610,9 @@
     "semantic_hash": ""
   },
   "Functions.md": {
-    "mtime": 1798023850.902916,
-    "seen": 1798024019.1295583,
-    "ast_hash": "50ce806abe981dc006a98b462a017606",
+    "mtime": 1798024303.1829078,
+    "seen": 1798024353.72454,
+    "ast_hash": "2e49f5d63af88591056315d306020205",
     "semantic_hash": ""
   },
   "src/mindmap/app/subscene.py": {
@@ -2977,6 +2977,12 @@
     "mtime": 1798023588.527934,
     "seen": 1798024019.1295583,
     "ast_hash": "df8036d59912a77e2259009a1e251dc5",
+    "semantic_hash": ""
+  },
+  "tests/unit/test_overlay_hardening.py": {
+    "mtime": 1798024178.1653326,
+    "seen": 1798024353.72454,
+    "ast_hash": "6a43f945934ce4033aa2337e8151da8f",
     "semantic_hash": ""
   }
 }
