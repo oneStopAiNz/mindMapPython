@@ -35,6 +35,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
 from mindmap.assets.glb import AssetError
+from mindmap.assets.sog_fast import decode_record
 from mindmap.assets.sog_lod import decode_slices, sample_positions
 from mindmap.assets.sog_lod_blocks import build_blocks
 from mindmap.assets.sog_lod_tree import is_bundle_path, load_lod_index
@@ -42,7 +43,7 @@ from mindmap.assets.splat_math import _bbox_and_percentiles
 from mindmap.entities import AssetEntity
 from mindmap.render.matrix import trs
 
-BUNDLE_WORKERS = 6      # Stage B decode pool (was 4; the 2026-12-24 flight
+BUNDLE_WORKERS = 8      # Stage B decode pool (was 4; the 2026-12-24 flight
                         # replay showed the queue, not GL, was the catch-up
                         # bottleneck during budget refits)
 #: a block that changes level cross-fades old -> new over this many seconds
@@ -90,6 +91,9 @@ class _Bundle:
         self.visible = None                  # per block, last frame's frustum + depth test
         self.box_mn = self.box_mx = None     # (B, 3) robust box per block, pivot-shifted
         self.cull_mn = self.cull_mx = None   # (B, 3) padded cull box (bbox + 3σ)
+        self.seen = None                     # (B,) paint each block was last on screen
+        self.fade = {}                       # block -> (old level, start time)
+        self.budget = 0                      # splats the last fit was given
         self.used = {}                       # (block, level) -> frame last wanted / drawn
         self.error = None
 
@@ -167,9 +171,13 @@ class SplatBundleMixin:
         refs = st.blocks.refs.get(key)
         if not refs:
             return False
-        st.futures[key] = self._pool().submit(
-            decode_slices, st.index, refs, st.sh_degree,
-            f"{st.real}|{block}|{level}|{st.sh_degree}")
+        seed = f"{st.real}|{block}|{level}|{st.sh_degree}"
+        if self._atlas_mode() == "draw":     # GPU-ready bytes, shifted on the worker
+            st.futures[key] = self._pool().submit(
+                _decode_ready, st.index, refs, st.sh_degree, seed, st.piv)
+        else:
+            st.futures[key] = self._pool().submit(
+                decode_slices, st.index, refs, st.sh_degree, seed)
         return True
 
     def _bundle_record(self, st, block, level):
@@ -263,12 +271,15 @@ class SplatBundleMixin:
         """Move one decoded record onto the bundle pivot and seat it."""
         payload = st.raw.pop(key)
         piv = st.piv
-        payload["center"] = (payload["center"] - piv.astype("f4")).astype("f4")
-        for k in _PAYLOAD_SHIFT:
-            payload[k] = (payload[k] - piv).astype("f4")
-        pad = _cull_pad(payload)
-        payload["cull_mn"] = (payload["bbox_min"] - pad).astype("f4")
-        payload["cull_mx"] = (payload["bbox_max"] + pad).astype("f4")
+        if not payload.get("_shifted"):
+            if "_pk_core" in payload:            # center is a view into the stream
+                payload["center"] -= piv.astype("f4")
+            else:
+                payload["center"] = (payload["center"] - piv.astype("f4")).astype("f4")
+            for k in _PAYLOAD_SHIFT:
+                payload[k] = (payload[k] - piv).astype("f4")
+        if "cull_mn" not in payload:
+            _pad_cull_box(payload)
         payload["seat_min_y"] = st.summary["seat_min_y"]
         payload["sha"] = f"{st.sha}:{key[0]}:{key[1]}"
         self._splat_payloads[payload["sha"]] = payload
@@ -334,8 +345,10 @@ class SplatBundleMixin:
             for b, lv in st.prefetch.items():
                 payload = st.chunks.get((b, lv))
                 if payload is not None:
-                    out.append(self._bundle_node(st, parent, model, mk, (uid, b, "pf"),
-                                                 payload, True))
+                    node = self._bundle_node(st, parent, model, mk, (uid, b, "pf"),
+                                             payload, True)
+                    node["_down"] = lv > int(st.drawn[b])    # frees memory: never gated
+                    out.append(node)
             for b, lv in st.blend_prefetch.items():
                 payload = st.chunks.get((b, lv))
                 if payload is not None:
@@ -362,10 +375,10 @@ class SplatBundleMixin:
         if payload is None:
             return nodes
         node = nodes[0]
-        node["_fade"] = float(node.get("_fade", 1.0)) * (1.0 - w)
+        node["_fade"], partner = opaque_cross_fade(w)
         node["_fading"] = True
         sec = self._bundle_node(st, parent, model, mk, (uid, b, "fb"), payload, False)
-        sec["_fade"], sec["_fading"] = w, True
+        sec["_fade"], sec["_fading"] = partner, True
         return [node, sec]
 
     def _bundle_fade(self, st, parent, model, mk, uid, b, payload):
@@ -381,9 +394,10 @@ class SplatBundleMixin:
         if old is None:
             return [new]
         t = (now - fade[1]) / FADE_SECONDS
-        new["_fade"], new["_fading"] = t, True
+        old_w, new_w = opaque_cross_fade(t)
+        new["_fade"], new["_fading"] = new_w, True
         old_node = self._bundle_node(st, parent, model, mk, (uid, b, "fo"), old, False)
-        old_node["_fade"], old_node["_fading"] = 1.0 - t, True
+        old_node["_fade"], old_node["_fading"] = old_w, True
         return [old_node, new]
 
     def _bundle_node(self, st, parent, model, mk, key, payload, prefetch):
@@ -421,6 +435,20 @@ class SplatBundleMixin:
         return node
 
 
+def _decode_ready(index, refs, degree, seed, piv) -> dict:
+    """Pool worker: everything a record needs before its upload."""
+    payload = decode_record(index, refs, degree, seed, piv)
+    if piv is not None:
+        _pad_cull_box(payload)
+    return payload
+
+
+def _pad_cull_box(payload) -> None:
+    pad = _cull_pad(payload)
+    payload["cull_mn"] = (payload["bbox_min"] - pad).astype("f4")
+    payload["cull_mx"] = (payload["bbox_max"] + pad).astype("f4")
+
+
 def _cull_pad(payload) -> float:
     """World-unit pad a record's culling box needs beyond the hard centre bbox:
     a splat paints a quad reaching ~3 sigma past its centre. p95 of the
@@ -432,6 +460,14 @@ def _cull_pad(payload) -> float:
         return 0.0
     sig = np.cbrt(np.maximum(sc, 1e-9).prod(1))
     return 3.0 * float(np.percentile(sig, 95))
+
+
+def opaque_cross_fade(t: float) -> tuple:
+    """(outgoing, incoming) weights at ``t`` in [0, 1]: the incoming record fades
+    in OVER the still opaque outgoing one, which only then fades away. Weights
+    of ``1 - t`` and ``t`` let the background through: two half-weight layers of
+    a solid surface cover 75 % of it, a flash on every level switch."""
+    return min(1.0, 2.0 * (1.0 - t)), min(1.0, 2.0 * t)
 
 
 def _median_splat_radius(payload) -> float:

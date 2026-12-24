@@ -49,18 +49,21 @@ import numpy as np
 from mindmap.assets.culler import aabb_visible, frustum_planes
 from mindmap.app.viewport_splat_atlas import ATLAS_STALL_FRAMES
 from mindmap.app.viewport_splat_bundle import FADE_SECONDS
+from mindmap.app.splat_residency import DRAWN_SLACK, settle_drawn
 from mindmap.assets.sog_lod_rings import (boundary_radii, fit_ramp_budget,
-                                          level_need)
+                                          level_need, ramp_select, ramp_total)
 from mindmap.assets.splat_order import separating_order
 from mindmap.render.splatsort import view_resort_needed
 from mindmap.spec_constants import CAMERA
 
-REFINE_INFLIGHT = 10     # concurrent Stage B decodes per bundle (6 could not
-                         # pay a full-mix refit: ~100 wanted records land per
-                         # gate on the heavy bundle — the flight capture's
-                         # stuck storm; supersplat streams far more chunks in
-                         # parallel by design)
-REFINE_SUBMIT = 6        # new Stage B decodes queued per paint
+REFINE_INFLIGHT = 16     # concurrent Stage B decodes per bundle (2 x the pool)
+REFINE_INFLIGHT_MOVING = 3   # ... while the camera moves: decode threads share the
+                         # interpreter with the paint thread, and a full pool
+                         # tripled the frame time of an already light view
+REFINE_SUBMIT = 8        # new Stage B decodes queued per paint
+MAX_FADES = 16           # level switches cross-fading at once: more would ripple
+                         # over the view, and with ATLAS_BLEND_CAP partners they
+                         # fill the shader's 64-row fade table exactly
 PRUNE_STALL_FRAMES = 60  # paints a partial upload must sit untouched before the
                          # GPU prune releases it (re-entry then resumes, not
                          # restarts from zero — the frustum-flicker hole fix)
@@ -73,10 +76,8 @@ SPLAT_FIT_ANGLE = 30.0
 SPLAT_FIT_DIST = 0.25
 # moving re-fits happen at most every this many seconds (walking trips the
 # distance gate every frame; the settle re-fit bypasses the throttle).
-# A 0.6 s trial (flight replay 2026-12-24) measured WORSE tracking at the
-# 16 M budget (stuck p95 151 vs 105): slower refits delay catch-up without
-# shrinking the per-refit delta — the fix for the backlog is pool throughput
-# (REFINE_SUBMIT/INFLIGHT/WORKERS), not a blinder gate.
+# A 0.6 s trial (flight replay 2026-12-24) tracked worse: slower refits delay
+# catch-up without shrinking the per-refit delta.
 SPLAT_FIT_MIN_S = 0.25
 # Stability (user report 2026-12-24: flicker while moving + foreground stuck
 # coarse): the DRAWN mix re-fits only at the move/settle gates above (a stable
@@ -103,6 +104,7 @@ class SplatRefineMixin:
         planes = frustum_planes(mvp)
         eye = np.asarray(eye, "f8")
         pending = False
+        limit = self._splat_lod_limit(view, time.perf_counter())
         for parent in self.asset_nodes:
             if parent.get("kind") != "splat" or not parent.get("visible", True):
                 continue
@@ -138,11 +140,7 @@ class SplatRefineMixin:
                 sel_dist = np.where(behind, dist * pen, dist)
             else:
                 sel_dist = dist
-            # Adaptive budget governor (View ▸ Splat detail adaptive modes):
-            # _splat_budget_scale steers the effective ramp budget toward the
-            # mode's survivor target so a bundle scene holds its frame rate.
-            budget = max(100_000, int(self.splat_lod_budget
-                                      * getattr(self, "_splat_budget_scale", 1.0)))
+            budget = max(100_000, limit)
             # P5-minimal (2026-12-18, user flicker report): the ramp re-fits
             # only at LOD_FIT gates, not every paint. While the camera moves,
             # the level mix FREEZES — blocks entering view keep drawing their
@@ -160,12 +158,11 @@ class SplatRefineMixin:
                 if fit is not None else True
             stopped = (fit is not None and not moved
                        and fit.get("moved_last", False))
-            # P5-minimal freeze: the DRAWN mix re-fits at the move/settle gates
-            # (small drags keep the loaded set stable -> no mid-drag flicker).
-            # The governor budget enters via `key`; the SPLAT_FIT_MIN_S throttle
-            # bounds mid-move refits (the earlier unthrottled mid-move bypass
-            # flickered; 0.25 s still re-rolled faster than the pool could pay).
-            due = (fit is None or moved or stopped or fit.get("key") != key)
+            # The budget enters via `key`; SPLAT_FIT_MIN_S bounds mid-move re-fits.
+            due = (fit is None or moved or stopped or fit.get("key") != key
+                   or (ramp_total(st.counts, np.where(vis, fit["lo"], -1), fit["hi"],
+                                  np.where(vis, fit["s"], 0.0)) > DRAWN_SLACK * budget
+                       and not st.over_budget))
             throttled = (fit is not None and not stopped
                          and now - fit.get("t", 0.0) < SPLAT_FIT_MIN_S)
             if due and not throttled:
@@ -178,11 +175,18 @@ class SplatRefineMixin:
                 # splats (45 fps ceiling). The searched pin slack keeps the
                 # foreground honest while the budget fits, and makes the
                 # budget a real ceiling when it cannot.
+                # A raised budget searches afresh: slack left over from a tighter
+                # one kept the foreground coarse for good after a camera move.
+                keep = fit is not None and budget <= fit["key"][1]
                 slack, q, lo, hi, s, drawn, st.over_budget = fit_ramp_budget(
-                    st.counts, need, vis, budget,
-                    prev_q=getattr(st, "ramp_q", None), min_level=cap,
-                    prev_slack=getattr(st, "pin_slack", 0.0))
+                    st.counts, need, vis, budget, min_level=cap, min_q=0.0,
+                    prev_q=st.ramp_q if keep else None,
+                    prev_slack=st.pin_slack if keep else 0.0)
                 st.pin_slack = slack
+                # keep a level for EVERY block at this offset: one that turns
+                # into view before the next re-fit then loads at once
+                lo, hi, s = ramp_select(st.counts, need, np.ones(len(vis), bool), q,
+                                        min_level=cap, pin_slack=slack)
                 st.fit = {"view": np.array(view, "f8"), "key": key, "q": q,
                           "lo": lo, "hi": hi, "s": s, "drawn": drawn,
                           "slack": slack, "moved_last": bool(moved), "t": now}
@@ -191,12 +195,14 @@ class SplatRefineMixin:
                 drawn = fit["drawn"]
                 slack = fit.get("slack", 0.0)
                 st.fit["moved_last"] = bool(moved)
+            lo, s = np.where(vis, lo, -1), np.where(vis, s, 0.0)
             st.ramp_q, st.budget = q, budget
             st.ring_d = (boundary_radii(st.counts, r_ref, scale, focal, q,
                                         min_level=cap, pin_slack=slack)
                          if st.r_ref is not None else [])
             st.prev = lo
-            self._refine_stage_b(st, lo, dist, frame, hi, s)
+            self._bundle_prune_gpu(st, frame)     # before the resident check below:
+            self._refine_stage_b(st, lo, dist, frame, hi, s)    # never free what it kept
             # Progressive foreground load while the drawn mix is frozen during
             # motion (bounded top-priority; a full-mix target stalled refinement).
             if moved and not stopped:
@@ -220,21 +226,13 @@ class SplatRefineMixin:
                 lo[wanted], minlength=levels_n).tolist()
             self.asset_stats["lod_drawn_hist"] = np.bincount(
                 st.drawn[vis], minlength=levels_n).tolist()
-            self._bundle_prune_gpu(st, frame)
             pending = (pending or bool(st.futures) or bool(st.prefetch)
                        or bool(st.blend_prefetch)
                        or bool(getattr(st, "fade", {}))
                        or bool(np.any(wanted & (lo != st.drawn))))
-        # Paint keep-alive (user report 2026-12-18 "a handful upgrade, then
-        # nothing loads and nothing unloads"; A/B proven): the refinement
-        # pipeline advances ONLY on paints — decodes are polled, records
-        # placed, switches promoted, fades stepped — so ANY pending work must
-        # schedule the next frame. The mirror's streaming flag alone misses
-        # the state where a ready record simply waits for the next refine
-        # pass, and bundles_busy() alone misses the last-mile case where all
-        # decodes are done, the record is uploaded and only the promotion is
-        # outstanding (measured: frozen 30 s at refining=1, inflight=0,
-        # prefetch=1, atlas ready=True). One pending check rules them all.
+        # Paint keep-alive (2026-12-18): the pipeline advances ONLY on paints, so
+        # ANY pending work must schedule the next frame, including a ready
+        # record that merely waits for its promotion (once frozen for 30 s).
         if pending:
             self.update()
 
@@ -314,8 +312,8 @@ class SplatRefineMixin:
         """Phase 4: re-sequence the bundle draw nodes among the others by their
         separating planes (assets/splat_order), keeping every other node in place."""
         pos = [k for k, i in enumerate(order) if nodes[i].get("_bundle")]
-        if len(pos) < 2:
-            return order
+        if len(pos) < 2 or self._atlas_mode() == "draw":
+            return order                 # the atlas sorts splats, not blocks
         idx = order[pos]
         lo = centers[idx] - halves[idx]
         hi = centers[idx] + halves[idx]
@@ -338,7 +336,11 @@ class SplatRefineMixin:
         st.blend_prefetch = {}
         blend_todo = []
         before = st.drawn.copy()
-        for b in range(st.blocks.n):
+        prio = getattr(st, "prio", None)
+        rows = range(st.blocks.n) if prio is None else np.argsort(-prio, kind="stable")
+        slots = MAX_FADES - len(st.fade)
+        for b in rows:
+            b = int(b)
             want = int(levels[b])
             if want < 0:
                 continue                       # off screen: keep what is drawn
@@ -346,7 +348,9 @@ class SplatRefineMixin:
             st.used[key] = frame
             if key in st.chunks:
                 if self.chunk_ready(st.chunks[key]["sha"]):
-                    st.drawn[b] = want           # switch when ready (stable fit)
+                    if want != st.drawn[b] and slots > 0:
+                        st.drawn[b] = want       # switch when ready (stable fit)
+                        slots -= 1
                 else:
                     st.prefetch[b] = want
             elif key not in st.failed:         # a permanently failed record must
@@ -362,6 +366,8 @@ class SplatRefineMixin:
                     st.blend_prefetch[b] = int(blend_hi[b])
             elif bkey not in st.failed:
                 blend_todo.append(b)
+        if self._atlas_mode() == "draw":
+            settle_drawn(self, st, levels, frame, MAX_FADES)
         for b in range(st.blocks.n):
             st.used[(b, int(st.drawn[b]))] = frame
         self._fade_start(st, before, frame)
@@ -369,7 +375,6 @@ class SplatRefineMixin:
         st.switch_total = getattr(st, "switch_total", 0) + switched
         self.asset_stats["lod_switches"] = switched
         self.asset_stats["lod_switch_total"] = st.switch_total
-        prio = getattr(st, "prio", None)
 
         def rank(b):
             # the chunk the eye is on first; face distance only breaks ties
@@ -384,8 +389,10 @@ class SplatRefineMixin:
             # ahead that still need their primary refinement decode
             blend_todo = []
         queue += [(b, int(blend_hi[b])) for b in blend_todo]
+        most = (REFINE_INFLIGHT_MOVING if self.asset_stats.get("lod_moving")
+                else REFINE_INFLIGHT)
         for b, lv in queue[:REFINE_SUBMIT]:
-            if len(st.futures) >= REFINE_INFLIGHT:
+            if len(st.futures) >= most:
                 break
             self._bundle_request(st, b, lv)
         self._cancel_superseded(st, levels, blend_hi, blend_s)
@@ -447,7 +454,7 @@ class SplatRefineMixin:
             key = (b, lv)
             if key in st.chunks or key in st.failed or key in st.futures:
                 continue
-            if len(st.futures) >= REFINE_INFLIGHT:
+            if len(st.futures) >= REFINE_INFLIGHT_MOVING:
                 break
             st.used[key] = frame
             self._bundle_request(st, b, lv)
@@ -457,10 +464,10 @@ class SplatRefineMixin:
         just changed fades from the old record (if it is still on the GPU) to the new
         one over FADE_SECONDS. Expired fades are dropped; live ones keep their old record
         marked as used so the CPU budget does not evict it mid-fade."""
-        if not hasattr(st, "fade"):
-            st.fade = {}
         now = time.perf_counter()
         for b in np.flatnonzero(st.drawn != before):
+            if len(st.fade) >= MAX_FADES:
+                break                          # an emergency shed: no table room
             b, old = int(b), int(before[b])
             if old >= 0 and (b, old) in st.chunks and \
                     self.chunk_ready(st.chunks[(b, old)]["sha"]):

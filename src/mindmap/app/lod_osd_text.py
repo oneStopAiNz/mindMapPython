@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from mindmap.app.viewport_splat_lod import SPLAT_BUDGET_FLOOR
+from mindmap.app.splat_lod_control import FLOOR
 
 BUDGET_FLOOR = 100_000     # absolute ramp-budget floor (viewport_splat_refine)
 
@@ -258,8 +258,8 @@ def lines_for_snap(snap: dict, playback=None) -> list:
     if eff:
         scale = snap["gov"]
         L.append((f"budget cfg {_fmt_n(snap['budget_cfg'])} x gov {scale:.2f}"
-                  f" -> eff {_fmt_n(eff)}  (floor {_fmt_n(BUDGET_FLOOR)})",
-                  "bad" if scale <= SPLAT_BUDGET_FLOOR + 1e-9
+                  f" -> eff {_fmt_n(eff)}  (floor {_fmt_n(FLOOR)})",
+                  "bad" if eff <= FLOOR
                   else "warn" if scale < 0.6 else "val"))
     flags = flags_for_snap(snap)
     total = 0

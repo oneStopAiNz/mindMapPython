@@ -15,6 +15,7 @@ class SlotAtlas:
         self.capacity = int(capacity)
         self._free = [(0, self.capacity)]          # sorted (start, length)
         self._used = {}                            # key -> [start, length, last_frame]
+        self._pinned = set()                       # keys never evicted by alloc
         # Bumped on every placement change (new range, eviction, free): the
         # atlas draw's sort cache is only valid for the layout it ran on —
         # a slot moving under a stale order buffer turns recycled texels into
@@ -27,6 +28,14 @@ class SlotAtlas:
     def range_of(self, key):
         e = self._used.get(key)
         return None if e is None else (e[0], e[1])
+
+    def pin(self, key) -> None:
+        """Exempt a placed record from eviction (an explicit ``free`` still works)."""
+        if key in self._used:
+            self._pinned.add(key)
+
+    def is_pinned(self, key) -> bool:
+        return key in self._pinned
 
     def used(self) -> int:
         return sum(e[1] for e in self._used.values())
@@ -45,7 +54,8 @@ class SlotAtlas:
             return None
         start = self._take(length)
         while start is None:
-            victims = sorted((k for k, e in self._used.items() if e[2] < frame),
+            victims = sorted((k for k, e in self._used.items() if e[2] < frame
+                              and k not in self._pinned),
                              key=lambda k: self._used[k][2])
             if not victims:
                 return None
@@ -59,6 +69,7 @@ class SlotAtlas:
         e = self._used.pop(key, None)
         if e is None:
             return
+        self._pinned.discard(key)
         self.version += 1
         start, length = e[0], e[1]
         self._free.append((start, length))

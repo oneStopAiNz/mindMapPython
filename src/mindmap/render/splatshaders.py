@@ -241,9 +241,9 @@ void main() {{
 # texelFetches, their unpack and a corner offset. Same varyings, so FRAG_SPLAT
 # is shared unchanged (and the exporter keeps shipping VERT_SPLAT for WebGL,
 # which has no compute).
-# P1.5: the same program draws the GLOBAL ATLAS (slot-indexed attr texture),
-# where in_ord is an atlas slot — so the per-slot u_fade_ranges weight table
-# lives here too (identical lookup to VERT_SPLAT, same #define).
+# The same program draws the GLOBAL ATLAS, where in_ord is a dense survivor ROW,
+# not a slot: per-slot cross-fade weights cannot be looked up here, the prep pass
+# bakes them into alpha (splatsort_dense).
 VERT_SPLAT_ATTR = """
 #version 430
 in vec2 in_corner;                    // quad template, per-vertex (-1..1)
@@ -251,14 +251,11 @@ in int in_ord;                        // per-instance sorted attr row
 uniform sampler2D u_tex_attr;         // RGBA32F, 2 packed texels/splat
 uniform int u_w_attr;
 uniform vec2 u_viewport;              // px (ndc -> px corner offset)
-#define FADE_MAX 64
-uniform int u_n_ranges;               // per-slot cross-fade table (atlas draws)
-uniform vec4 u_fade_ranges[FADE_MAX];
 out vec2 v_xy;                        // fragment offset from center, px
 out vec3 v_conic;                     // inverse 2D cov (a, b, c)
 out vec3 v_col;                       // DC + SH sum (P2c 10-bit packed)
 out float v_alpha, v_fogd;
-out float v_fade;                     // per-slot weight (atlas), else 1.0
+out float v_fade;                     // always 1.0 (see main)
 
 vec4 fetch1(sampler2D t, int lin, int w) {
     return texelFetch(t, ivec2(lin % w, lin / w), 0);
@@ -275,20 +272,9 @@ vec3 unpack_col(float pw) {           // 10+10+10 mantissas | 2-bit shared scale
                 float((cw >> 20u) & 0x3FFu)) * (sc / 1023.0);
 }
 
-float slot_weight(int si) {           // binary search: range containing slot si
-    if (u_n_ranges <= 0) return 1.0;
-    int lo = 0, hi = u_n_ranges - 1;
-    while (lo < hi) {
-        int mid = (lo + hi) / 2;
-        if (float(si) >= u_fade_ranges[mid].y) lo = mid + 1; else hi = mid;
-    }
-    vec4 r = u_fade_ranges[lo];
-    return (float(si) >= r.x && float(si) < r.y) ? r.z : 1.0;
-}
-
 void main() {
     int si = in_ord;
-    v_fade = slot_weight(si);
+    v_fade = 1.0;                         // cross-fade weight is baked in alpha
     // culled slots never reach a sort's head, so their attr rows are stale —
     // reject before any fetch, exactly like VERT_SPLAT does.
     if (si < 0) { gl_Position = vec4(2.0, 2.0, 0.0, 1.0); return; }

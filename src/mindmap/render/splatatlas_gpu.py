@@ -18,12 +18,11 @@ import moderngl
 from mindmap.assets.splat_atlas import SlotAtlas
 from mindmap.render.glinfo import vram_slots
 from mindmap.render.matrix import mb
-from mindmap.render.splatattr import TEX_ATTR
+from mindmap.render.splatattr import TEX_ATTR, fade_array
 from mindmap.render.splatgpu import _depth_mask, _set
 from mindmap.render.splatpack import (TEX_SHAPE, pack_core, pack_sh, pack_shape,
                                       sh_stride, tile_width)
 from mindmap.render.splatsort import draw_command
-from mindmap.render.splatshaders import FADE_MAX
 
 __all__ = ["SplatAtlasGpu", "AtlasDraw", "ATTR_W", "bytes_per_splat",
            "live_words", "texel_runs"]
@@ -120,7 +119,8 @@ class SplatAtlasGpu:
         # texture growth, per-record uploads and the compositor. A clamped
         # capacity is business-as-usual for the mirror: the pressure
         # throttle + age_out simply run tighter.
-        slots = vram_slots(bytes_per_splat(self.sh_degree), floor=1_000_000,
+        # +28: the order buffer and the sorter's six per-slot work arrays
+        slots = vram_slots(bytes_per_splat(self.sh_degree) + 28, floor=1_000_000,
                            margin_kib=768 * 1024)
         self.vram_clamped = 0
         if slots is not None and slots < int(capacity):
@@ -232,6 +232,10 @@ class SplatAtlasGpu:
             self.attr_err = f"{type(ex).__name__}: {ex}"
         return self.tex_attr
 
+    def pin(self, key) -> None:
+        """Keep a placed record resident for good (the coarse fallback set)."""
+        self.atlas.pin(key)
+
     def all_ready(self, keys) -> bool:
         """True when every listed key is a complete atlas record."""
         return all(self.ready(k) for k in keys)
@@ -263,7 +267,8 @@ class SplatAtlasGpu:
         per-record prune path has always had."""
         gone = 0
         for key in [k for k in self._rec
-                    if frame - int(self._seen.get(k, -10 ** 9)) >= int(stalls)]:
+                    if frame - int(self._seen.get(k, -10 ** 9)) >= int(stalls)
+                    and not self.atlas.is_pinned(k)]:
             self.atlas.free(key)
             self._rec.pop(key, None)
             self._seen.pop(key, None)
@@ -280,13 +285,14 @@ class SplatAtlasGpu:
         while rec[0] < rec[1] and written + bps <= budget:
             i0 = rec[0]
             m = min(rec[1] - i0, max(1, (budget - written) // bps))
-            sub = _sub(payload, i0, i0 + m)
-            # P4: shape/SH are pre-packed on the decode worker (shift-invariant);
-            # core is packed here because its centres are pivot-shifted. Falls
-            # back to the CPU packers when the record carries no pre-pack (PLY
-            # per-record path, older payloads) — byte-identical either way.
+            # Pre-packed on the decode worker; the CPU packers serve payloads
+            # without a pre-pack (byte-identical either way).
             pk = payload.get("_pk_degree") == self.sh_degree
-            flats = [np.ascontiguousarray(pack_core(sub).reshape(-1, 4))]
+            if pk and "_pk_core" in payload:      # everything packed on the worker
+                flats = [payload["_pk_core"][i0:i0 + m]]
+            else:
+                sub = _sub(payload, i0, i0 + m)
+                flats = [np.ascontiguousarray(pack_core(sub).reshape(-1, 4))]
             if pk and "_pk_shape" in payload:
                 flats.append(payload["_pk_shape"][i0 * 3:(i0 + m) * 3])
                 flats.append(payload["_pk_sh"][i0 * self.stride:(i0 + m) * self.stride])
@@ -298,8 +304,8 @@ class SplatAtlasGpu:
                 flat = flats[s]
                 first = (start + i0) * self._k[s]
                 for x, y, w, h, src in texel_runs(first, m * self._k[s], self.w[s]):
-                    data = flat[src:src + w * h].tobytes()
-                    self.tex[s].write(data, viewport=(x, y, w, h))
+                    self.tex[s].write(np.ascontiguousarray(flat[src:src + w * h]),
+                                      viewport=(x, y, w, h))
             rec[0] = i0 + m
             written += m * bps
         return written
@@ -326,8 +332,7 @@ class SplatAtlasGpu:
         return out
 
     def read_texel(self, s, lin):
-        """One texel of stream s by linear texel index (probe only — an FBO
-        readback, not a per-frame path)."""
+        """One texel of stream s by linear texel index (FBO readback: probe only)."""
         x, y, w, h, _ = texel_runs(int(lin), 1, self.w[s])[0]
         raw = self._fbo(s).read(viewport=(x, y, w, h), components=4, dtype="f4")
         return np.frombuffer(raw, "f4").reshape(-1, 4)[0]
@@ -358,15 +363,24 @@ class SplatAtlasGpu:
         self._fbos = [None, None, None]
 
 
-def live_diff(cur, prev):
-    """(lo, hi) half-open word span covering every word where cur differs from
-    prev, or None when identical / prev is unusable (caller uploads all)."""
-    if prev is None or prev.shape != cur.shape:
-        return (0, int(cur.size)) if cur.size else None
-    ch = np.flatnonzero(cur != prev)
-    if ch.size == 0:
-        return None
-    return int(ch[0]), int(ch[-1]) + 1
+def live_patches(ranges, prev, capacity: int):
+    """[(first word, words)] turning the live mask of ``prev`` into that of
+    ``ranges`` (both sets of (start, length)): only words under a range that came
+    or went. Rebuilding and comparing the whole mask cost 3.5 ms per paint on a
+    24 M-slot atlas, for a change that touches a few blocks."""
+    if prev is None:
+        return [(0, live_words(ranges, capacity))]
+    out, spans = [], []
+    for s, n in sorted(set(ranges) ^ set(prev)):
+        a, b = int(s) // 32, -(-(int(s) + int(n)) // 32)
+        if spans and a <= spans[-1][1]:
+            spans[-1][1] = max(b, spans[-1][1])
+        else:
+            spans.append([a, b])
+    for a, b in spans:
+        near = [(s - a * 32, n) for s, n in ranges if s < b * 32 and s + n > a * 32]
+        out.append((a, live_words(near, (b - a) * 32)))
+    return out
 
 
 class AtlasDraw:
@@ -401,49 +415,33 @@ class AtlasDraw:
                 prog_attr, [(self.corners, "2f", "in_corner")])
             self.vao_attr.bind(prog_attr["in_ord"].location, "i4",
                                self.buf_order, "1i", 0, 0, 1, False)
-        self._prev_live = None                       # last mask, for the diff
+        self._prev_live = None                       # last range set, for the patches
         self.mask_pop = self.ranges_sum = 0          # diagnostics (set_live)
 
     def set_live(self, ranges) -> int:
         """Update the live-mask buffer from (start, length) slot ranges,
-        uploading only the word span that changed since the last call.
+        uploading only the words that changed since the last call.
         Returns the bytes written (0 when the mask is unchanged)."""
-        cur = live_words(ranges, self.capacity)
-        span = live_diff(cur, self._prev_live)
-        self.ranges_sum = sum(int(l) for _s, l in ranges)
-        # mask_pop is a diagnostic cross-check of the bit count vs the range
-        # sum; unpackbits expands the whole mask 8x (a 32 M-slot atlas = 32 MB
-        # per call). Only pay it under the profile probe — otherwise the range
-        # sum IS the population (live_words sets exactly those bits).
+        self.ranges_sum = self.mask_pop = sum(int(n) for _s, n in ranges)
         if _os.environ.get("MINDMAP_SPLAT_PROFILE") == "1":
-            self.mask_pop = int(np.unpackbits(cur.view(np.uint8),
-                                              bitorder="little").sum())
-        else:
-            self.mask_pop = self.ranges_sum
-        if span is None:
-            return 0
-        lo, hi = span
-        self.buf_live.write(np.ascontiguousarray(cur[lo:hi]).tobytes(),
-                            offset=lo * 4)
-        self._prev_live = cur
-        return (hi - lo) * 4
+            # diagnostic: count the bits instead of trusting the sum
+            self.mask_pop = int(np.unpackbits(
+                live_words(ranges, self.capacity).view(np.uint8)).sum())
+        sent = 0
+        for first, words in live_patches(ranges, self._prev_live, self.capacity):
+            self.buf_live.write(words.tobytes(), offset=first * 4)
+            sent += words.nbytes
+        self._prev_live = frozenset(ranges)
+        return sent
 
     def fade_uniform(self, p, fade_ranges) -> int:
         """Write the (slot_start, slot_end, weight) cross-fade table into the
-        drawn program's uniform array; returns entries written. The table must
-        be sorted by start (the shader binary-searches it)."""
-        n = min(len(fade_ranges), FADE_MAX)
-        if n and not _os.environ.get("MINDMAP_SPLAT_NOFADE") == "1":
-            arr = np.zeros((FADE_MAX, 4), "f4")
-            for k in range(n):
-                s, e, w = fade_ranges[k]
-                arr[k] = (float(s), float(e), float(w), 0.0)
-            # moderngl exposes the array uniform under its plain name (probed:
-            # prog["u_fade_ranges[0]"] is a KeyError) — one raw write covers
-            # all FADE_MAX entries.
-            _set(p, "u_fade_ranges", raw=arr.tobytes())
-        else:
-            n = 0
+        drawn program (slot-indexed draws only: the dense path bakes the
+        weights into alpha); returns entries written."""
+        n, arr = fade_array(fade_ranges)
+        # moderngl exposes the array uniform under its plain name: one raw
+        # write covers all FADE_MAX entries.
+        _set(p, "u_fade_ranges", raw=arr.tobytes())
         _set(p, "u_n_ranges", value=int(n))
         return n
 

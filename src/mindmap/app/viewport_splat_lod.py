@@ -22,6 +22,9 @@ Controller design notes (learned the hard way — burst-lag regression):
 
 from __future__ import annotations
 
+import numpy as np
+
+from mindmap.app.splat_lod_control import LodController, ceiling
 from mindmap.app.viewport_splats import SPLAT_MIN_PX, _ema
 
 # Fixed gates for SPLAT_DETAIL_LEVELS and survivor budgets for the adaptive
@@ -37,45 +40,10 @@ SPLAT_LOD_CEILING = 4.0           # adaptive gate never opens past 4 px
 SPLAT_LOD_STEP = 1.35             # multiplicative step when out of band
 SPLAT_LOD_BAND = 1.25             # ±25 % deadband around the budget
 SPLAT_LOD_COOLDOWN = 2            # survivor samples between gate steps (1 per 8 paints)
-#: Frame-time targets for the adaptive modes (ms). The paint interval joins the
-#: survivor ratio on the COARSEN side of the budget governor: a scene can hold
-#: its survivor count yet still miss fps (fat quads, overdraw, a heavy post
-#: chain), and fps is the promise the mode names. Only trusted above
-#: SPLAT_BUDGET_FLOOR_MS so a vsync cap (16.7 ms at 60 Hz) never reads as lag.
-SPLAT_DETAIL_MS = {"adaptive60": 16.7, "adaptive120": 8.34}
-SPLAT_BUDGET_FLOOR_MS = 22.0      # frame ms below which the fps signal is not used
-#: Budget governor ratchet (flight replay 2026-12-24: a symmetric x1.35 loop
-#: with zero cooldown outran the decode pipeline — the mix saw-toothed 0.8 M
-#: <-> 5 M splats at ~8 s, stuck spiked to 160, and the frame time got WORSE
-#: than the frozen pin it replaced). Coarsen stays fast (warm records, no
-#: decodes); every refine step is small, waited, and demands real headroom on
-#: BOTH signals, so the loaded set tracks the camera instead of chasing it.
-SPLAT_BUDGET_RAISE_STEP = 1.12    # quality creep when the frame is comfortably fast
-SPLAT_BUDGET_RAISE_WAIT = 12      # survivor samples (8 paints each) between creep steps
-SPLAT_BUDGET_BAND_UP = 1.6        # raise only under target/1.6 survivors AND no frame lag
-SPLAT_BUDGET_IDLE_MS = 500.0      # paint gaps past this are idle repaints, not frame cost
-#: The fps signal's vsync guard, LEARNED: the paint-interval EMA bottoms out at
-#: the display's refresh (60 Hz pin = 16.7 ms), so the LOWEST EMA seen this
-#: session estimates the pin, and lag is measured RELATIVE to it — a 13 ms
-#: frame on a 120 Hz-capable screen (pin 8.3) coarsens, while the same 13 ms
-#: on a pinned-16.7 screen is just vsync and does nothing. A fixed floor could
-#: not tell the two machines apart.
-SPLAT_BUDGET_LAG_OVER = 1.35      # coarsen above pin x this (min target x 1.5)
-SPLAT_BUDGET_LAG_ROOM = 1.10      # raise below pin x this (min target x 1.15)
-#: Coarsen steps still fire on every survivor sample (8 paints): switching
-#: coarser rides warm records (no decodes), so the drawn count converges to the
-#: target while orbiting instead of only at settle. Raises are the waited side
-#: (SPLAT_BUDGET_RAISE_WAIT) — see the ratchet note above.
-SPLAT_BUDGET_COOLDOWN = 0
-#: Budget governor floor: the adaptive mode never shrinks the effective LOD
-#: budget below this fraction of the configured splat.lod_budget (the refine
-#: pass also clamps to an absolute 100 k splats). Keeps a floor of detail even
-#: when the survivor target is far below what the scene wants to draw.
-#: (A 0.015 trial on the flight replay measured 13.0 ms vs 13.3 ms at 0.05 —
-#: below a bundle's PHYSICAL minimum mix, coarser buys ~no fps (the scene floor
-#: dominates) and costs visible detail: the floor stays at 0.05, and a budget
-#: under the scene's minimum simply lands there via the slack search.)
-SPLAT_BUDGET_FLOOR = 0.05
+#: Frame-time target while the camera moves, LOD bundle scenes (ms). Every mode
+#: adapts there (app/splat_lod_control.py); at rest all go to full detail.
+SPLAT_MOVING_MS = {"adaptive120": 8.34}
+SPLAT_MOVING_MS_DEFAULT = 16.7
 
 # View ▸ Max Splat LOD: the FINEST bundle level the loader may use. Bundle
 # levels run L0 (full resolution) down to the coarsest; "none" leaves the ramp
@@ -100,12 +68,34 @@ class SplatLodMixin:
     _splat_lod = None               # EMA of survivor totals (adaptive modes)
     _splat_lod_wait = 0             # cooldown samples between gate steps
     _splat_kept_tick = 0            # paints since the last survivor sample
-    _splat_budget_ema = None        # EMA of survivors for the budget governor
-    _splat_budget_wait = 0          # cooldown samples between budget steps
-    _splat_budget_scale = 1.0       # effective LOD-budget multiplier (governor)
-    _splat_frame_ms = None          # EMA of paint intervals (adaptive fps signal)
-    _splat_ms_pin = None            # best (lowest) frame-ms EMA seen: the vsync/pacing floor
-    _splat_paint_prev = None        # perf_counter of the previous adaptive tick
+    _splat_budget_scale = 1.0       # drawn-splat limit / splat_lod_budget (OSD, stats)
+    _lod_control = None             # LodController, made on the first bundle paint
+    _lod_view = None                # view matrix of the last bundle paint
+
+    def _splat_lod_limit(self, view, now: float) -> int:
+        """Splats the bundles may draw this paint (app/splat_lod_control.py)."""
+        ctl = self._lod_control
+        if ctl is None:
+            ctl = self._lod_control = LodController(SPLAT_MOVING_MS.get(
+                self.splat_detail_mode, SPLAT_MOVING_MS_DEFAULT))
+        key = np.asarray(view, "f4").tobytes()
+        moving = self._lod_view is not None and key != self._lod_view
+        self._lod_view = key
+        atlas = getattr(self, "_atlas", None)
+        cfg = int(self.splat_lod_budget)
+        ceil = ceiling(atlas.capacity, cfg) if atlas is not None else cfg
+        drawn = 0
+        for st in self._splat_bundles.values():
+            if st.visible is not None:
+                b = np.flatnonzero(st.visible)
+                drawn += int(np.maximum(st.counts[b, st.drawn[b]], 0).sum())
+        limit = ctl.tick(now, moving, drawn, ceil)
+        moving = ctl.in_motion(now)
+        self._splat_budget_scale = limit / cfg
+        s = self.asset_stats
+        s["splat_budget_scale"], s["lod_moving"] = round(limit / cfg, 3), int(moving)
+        s["lod_limit"], s["splat_frame_ms"] = limit, round(ctl.frame_ms() or 0.0, 1)
+        return limit
 
     def set_splat_lod_cap(self, value) -> int | None:
         """View ▸ Max Splat LOD: the FINEST bundle level the loader may use —
@@ -149,12 +139,8 @@ class SplatLodMixin:
         self.splat_detail_mode = mode
         self._splat_lod = None
         self._splat_lod_wait = 0
-        self._splat_budget_ema = None
-        self._splat_budget_wait = 0
         self._splat_budget_scale = 1.0
-        self._splat_frame_ms = None
-        self._splat_ms_pin = None
-        self._splat_paint_prev = None
+        self._lod_control = None
         self.splat_min_px = SPLAT_DETAIL_LEVELS.get(mode, SPLAT_MIN_PX)
         self._splat_sort_invalidate()
         self.update()
@@ -197,143 +183,17 @@ class SplatLodMixin:
         self._splat_lod_wait = SPLAT_LOD_COOLDOWN
         return True
 
-    def _splat_ms_over(self, frame_ms: float | None) -> bool:
-        """Frame-lag verdict against the LEARNED pacing pin: the paint-interval
-        EMA bottoms out at the display's refresh (60 Hz pin = 16.7 ms), so lag
-        is measured relative to the best pacing this session has shown, not a
-        fixed ms floor that could not tell a 120 Hz machine genuinely lagging
-        at 13 ms from a 60 Hz vsync cap."""
-        if frame_ms is None:
-            return False
-        target_ms = SPLAT_DETAIL_MS.get(self.splat_detail_mode, 16.7)
-        pin = getattr(self, "_splat_ms_pin", None)
-        return frame_ms > max(target_ms * 1.5,
-                              (pin if pin is not None else SPLAT_BUDGET_FLOOR_MS)
-                              * SPLAT_BUDGET_LAG_OVER)
-
-    def _splat_budget_step(self, survivors: int, frame_ms: float | None = None) -> bool:
-        """Adaptive budget governor for LOD bundle scenes: steer the effective
-        ramp budget (``_splat_budget_scale``) so the GPU survivor count — and
-        the measured frame rate — hold the mode's target. The supersplat-viewer
-        keeps its budget at a device-class ceiling; ours must also CLOSE THE
-        LOOP, because the pin slack only makes the budget enforceable, it does
-        not know which count hits 120 fps on this GPU with this scene.
-
-        Ratchet, not a spring: over-target (survivors or frame ms) coarsens
-        x1.35 immediately — switching coarser rides warm records, it is cheap
-        and monotone. Getting back to finer detail crawls: x1.12 per raise, one
-        raise per SPLAT_BUDGET_RAISE_WAIT samples, gated by the survivor band
-        and VETOED (both directions) by real frame lag. A symmetric fast loop
-        outran the decode pipeline (mix saw-tooth 0.8 M <-> 5 M, stuck:160) —
-        the pipeline is seconds-slow, the controller must be slower.
-        Returns True when the scale moved; the refine pass carries the budget
-        in its re-fit key, so the level mix re-selects on the next gate."""
-        budget = SPLAT_DETAIL_ADAPTIVE.get(self.splat_detail_mode)
-        if budget is None or survivors <= 0:
-            return False
-        self._splat_budget_ema = _ema(self._splat_budget_ema, float(survivors))
-        self._splat_budget_wait = max(0, int(self._splat_budget_wait) - 1)
-        ms_over = self._splat_ms_over(frame_ms)
-        ratio = self._splat_budget_ema / budget
-        scale = float(getattr(self, "_splat_budget_scale", 1.0))
-        if ratio > SPLAT_LOD_BAND or ms_over:
-            new = max(scale / SPLAT_LOD_STEP, SPLAT_BUDGET_FLOOR)   # never waited
-        elif (ratio < 1.0 / SPLAT_BUDGET_BAND_UP and not ms_over
-              and scale < 1.0 and not self._splat_budget_wait):
-            # Frame ms is a VETO, not a precondition, on the raise side: a
-            # scene with a heavy fixed floor (opaque geometry, post chain)
-            # can never show headroom vs an 8.34 ms promise, and demanding it
-            # locked the budget at its floor — the mix stayed at the physical
-            # coarsest with detail left unpaid (measured: 838 k all-L6 at
-            # 12.6 ms, where 0.79 M mix ran 13.3 ms and looked far better).
-            # If the frame is not lagging against its own pacing pin, quality
-            # is free to creep back until the survivor band closes.
-            new = min(scale * SPLAT_BUDGET_RAISE_STEP, 1.0)
-        else:
-            return False
-        if abs(new - scale) < 1e-3:
-            return False
-        self._splat_budget_scale = new
-        if new > scale:
-            self._splat_budget_wait = SPLAT_BUDGET_RAISE_WAIT
-        return True
-
-    def _splat_gate_fallback(self, survivors: int, frame_ms: float | None) -> bool:
-        """Bundle scenes, last lever: when the budget governor sits at its
-        floor and the frame STILL misses the mode (survivors over band or the
-        learned-pin lag verdict), coarsen the sub-pixel gate too — the
-        supersplat-viewer's performance recipe pairs its budget ladder with
-        minPixelSize, not budget alone. Walks back toward the shipped gate
-        whenever the budget has headroom again. Returns True when the gate
-        moved (caller invalidates the sort caches; the atlas re-bakes itself
-        through its camera key, which includes min_px)."""
-        budget = SPLAT_DETAIL_ADAPTIVE.get(self.splat_detail_mode)
-        if budget is None or survivors <= 0:
-            return False
-        ema = self._splat_budget_ema
-        if ema is None:
-            return False
-        at_floor = float(getattr(self, "_splat_budget_scale", 1.0)) \
-            <= SPLAT_BUDGET_FLOOR + 1e-9
-        self._splat_lod_wait = max(0, int(getattr(self, "_splat_lod_wait", 0)) - 1)
-        if self._splat_lod_wait:
-            return False
-        if at_floor and (ema / budget > SPLAT_LOD_BAND or self._splat_ms_over(frame_ms)):
-            px = min(self.splat_min_px * SPLAT_LOD_STEP, SPLAT_LOD_CEILING)
-            if abs(px - self.splat_min_px) < 1e-3:
-                return False
-            self.splat_min_px = px
-            self._splat_lod_wait = SPLAT_LOD_COOLDOWN
-            return True
-        if (not at_floor and ema / budget < 1.0 / SPLAT_LOD_BAND
-                and self.splat_min_px > SPLAT_MIN_PX + 1e-3):
-            px = max(self.splat_min_px / SPLAT_LOD_STEP, SPLAT_MIN_PX)
-            if abs(px - self.splat_min_px) < 1e-3:
-                return False
-            self.splat_min_px = px
-            self._splat_lod_wait = SPLAT_LOD_COOLDOWN
-            return True
-        return False
-
     def _splat_adaptive_tick(self, sorted_recs, st) -> None:
-        """Per-paint adaptive-detail driver (called from _paint_splats). Samples
-        GPU survivor totals every SPLAT_KEPT_EVERY paints and steers the LOD
-        budget (bundle scenes) or the min_px gate (per-record-only scenes) toward
-        the mode's target. Fixed modes never read back. ``st`` is asset_stats.
-        Also keeps a paint-interval EMA: between-paint ms is the frame time the
-        user actually sees (the present blit syncs the pipeline), and the budget
-        governor takes it as a second opinion on the survivor count."""
-        import time as _t
+        """Per-paint adaptive-detail driver for scenes WITHOUT a LOD bundle: samples
+        GPU survivor totals every SPLAT_KEPT_EVERY paints and steers the min_px
+        gate. Bundle scenes adapt their levels instead (``_splat_lod_limit``).
+        Fixed modes never read back. ``st`` is asset_stats."""
         from mindmap.app.viewport_splats import SPLAT_KEPT_EVERY
-        st["splat_budget_scale"] = round(
-            float(getattr(self, "_splat_budget_scale", 1.0)), 3)
-        if self.splat_detail_mode not in SPLAT_DETAIL_ADAPTIVE:
+        if self.splat_detail_mode not in SPLAT_DETAIL_ADAPTIVE or self._splat_bundles:
             return
-        now = _t.perf_counter()
-        prev = getattr(self, "_splat_paint_prev", None)
-        self._splat_paint_prev = now
-        if prev is not None:
-            d = (now - prev) * 1000.0
-            if 0.5 < d < SPLAT_BUDGET_IDLE_MS:
-                self._splat_frame_ms = _ema(getattr(self, "_splat_frame_ms", None), d)
-                pin = getattr(self, "_splat_ms_pin", None)
-                if pin is None or self._splat_frame_ms < pin:
-                    self._splat_ms_pin = float(self._splat_frame_ms)
         self._splat_kept_tick += 1
         if self._splat_kept_tick % SPLAT_KEPT_EVERY:
             return
-        kept_rec = sum(self._splat_kept_read(r) for r, _m in sorted_recs)
-        kept_total = kept_rec + int(st.get("atlas_m", 0))
-        st["splat_kept"] = kept_total
-        fm = getattr(self, "_splat_frame_ms", None)
-        if fm is not None:
-            st["splat_frame_ms"] = round(float(fm), 1)
-            pin = getattr(self, "_splat_ms_pin", None)
-            if pin is not None:
-                st["splat_ms_pin"] = round(float(pin), 1)
-        if self._splat_bundles:
-            self._splat_budget_step(kept_total, fm)
-            if self._splat_gate_fallback(kept_total, fm):
-                self._splat_sort_invalidate()
-        elif sorted_recs and self._splat_lod_step(kept_rec):
+        st["splat_kept"] = kept = sum(self._splat_kept_read(r) for r, _m in sorted_recs)
+        if sorted_recs and self._splat_lod_step(kept):
             self._splat_sort_invalidate()

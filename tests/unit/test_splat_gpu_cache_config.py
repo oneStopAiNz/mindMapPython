@@ -45,7 +45,7 @@ def test_shipped_config_is_valid():
 
 
 def test_lod_budget_default_and_file_value(tmp_path):
-    assert cfgmod.splat_lod_budget(cfgmod.load_config(tmp_path / "absent.json")) == 6_000_000
+    assert cfgmod.splat_lod_budget(cfgmod.load_config(tmp_path / "absent.json")) == 20_000_000   # "auto"
     cfg = cfgmod.load_config(_write(tmp_path, {"splat": {"lod_budget": 1_100_000}}))
     assert cfgmod.splat_lod_budget(cfg) == 1_100_000
 

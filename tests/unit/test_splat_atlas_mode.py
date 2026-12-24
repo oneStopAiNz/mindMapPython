@@ -86,20 +86,23 @@ def test_live_words_random_ranges_match_oracle():
         assert np.array_equal(got, want)
 
 
-def test_live_diff_spans_and_identity():
-    from mindmap.render.splatatlas_gpu import live_diff, live_words
-    a = live_words([(10, 5)], 256)
-    b = live_words([(10, 5)], 256)
-    assert live_diff(a, None) == (0, a.size)          # first call: full upload
-    assert live_diff(a, b) is None                    # unchanged
-    mod = a.copy()
-    mod[5] |= np.uint32(1)                            # one word edited
-    assert live_diff(mod, a) == (5, 6)
-    both = live_words([(10, 5), (200, 4)], 256)       # word 0 unchanged, word 6 set
-    assert live_diff(both, a) == (6, 7)               # span covers just the edit
-    far = live_words([(5, 4), (200, 4)], 256)         # two edited words
-    lo, hi = live_diff(far, a)
-    assert lo == 0 and hi == 7                        # full [0..200] span
+def test_live_patches_rebuild_exactly_the_changed_words():
+    from mindmap.render.splatatlas_gpu import live_patches, live_words
+    rng = np.random.default_rng(4)
+    cap = 4096
+    pool = [(s, int(rng.integers(1, 61))) for s in range(0, cap - 61, 61)]
+    prev, mask = None, np.zeros(cap // 32, "<u4")
+    for _ in range(60):
+        cur = {r for r in pool if rng.random() < 0.6}
+        if prev is not None and rng.random() < 0.5:        # usual: a small edit
+            cur = prev ^ {pool[int(rng.integers(len(pool)))]}
+        for first, words in live_patches(cur, prev, cap):
+            mask[first:first + len(words)] = words
+        assert np.array_equal(mask, live_words(sorted(cur), cap))
+        prev = cur
+    assert live_patches(prev, prev, cap) == []              # unchanged: no upload
+    one = live_patches({(64, 32)}, set(), 1 << 20)
+    assert [(f, len(w)) for f, w in one] == [(2, 1)]
 
 
 # ------------------------------------------------------------ fade table

@@ -40,10 +40,12 @@ SH_COEFFS = {1: 3, 2: 8, 3: 15}
 #: smallest-three quaternion: which output slots the three packed values fill,
 #: for each dropped (largest) component index 0..3 (read-sog.ts QUAT_IDX)
 _QUAT_IDX = np.array([[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]])
-#: Chunk textures are ~6 MB each; the pool keeps a few decoded chunks so
-#: neighbouring block records (2-7 chunks each, now decoded in view-priority
-#: order across the scene) share the WebP work instead of re-opening it.
-_CHUNK_CACHE_MAX = 6
+#: Decoded chunk textures kept for the next records, in bytes. Records are
+#: decoded in view-priority order across the scene, and a fine chunk holds up to
+#: ~500 k splats for a ~40 k record: with room for only a few chunks nearly
+#: every record paid the WebP decode again (over half of the load time).
+CHUNK_CACHE_BYTES = 1 << 30
+_opening: dict = {}                     # key -> lock of the worker opening it
 _chunks: "OrderedDict[str, ChunkTextures]" = OrderedDict()
 _lock = threading.Lock()
 
@@ -124,6 +126,13 @@ class ChunkTextures:
         self.cen_planes = [np.ascontiguousarray(centroids[:, c]) for c in range(3)]
         self.labels, _, _ = _load_rgba(base / shn["files"][1], n)
         self.shn = True
+
+    @property
+    def nbytes(self) -> int:
+        arrays = [self.lo, self.hi, self.quats, self.scales, self.sh0]
+        if self.shn is not None:
+            arrays += [self.labels, *self.cen_planes]
+        return sum(a.nbytes for a in arrays)
 
     # ------------------------------------------------------------ decoding
     def decode(self, offset: int, count: int, sh_degree: int = 3) -> dict:
@@ -234,20 +243,30 @@ def make_payload(file: str, key: str, center, quat, scale, color, alpha, sh) -> 
 
 
 def open_chunk(meta_path) -> ChunkTextures:
-    """Cached ChunkTextures for a chunk ``meta.json`` (LRU, a few chunks).
-    Thread-safe: the WebP decode runs outside the lock so pool workers overlap."""
+    """Cached ChunkTextures for a chunk ``meta.json`` (LRU by bytes).
+    Thread-safe: different chunks decode in parallel, one chunk only once."""
     key = str(Path(meta_path).resolve())
     with _lock:
         ch = _chunks.get(key)
         if ch is not None:
             _chunks.move_to_end(key)
             return ch
-    ch = ChunkTextures(meta_path)                 # outside the lock
-    with _lock:
-        _chunks[key] = ch
-        _chunks.move_to_end(key)
-        while len(_chunks) > _CHUNK_CACHE_MAX:
-            _chunks.popitem(last=False)
+        gate = _opening.setdefault(key, threading.Lock())
+    with gate:
+        with _lock:
+            ch = _chunks.get(key)                 # another worker just opened it
+        if ch is not None:
+            return ch
+        try:
+            ch = ChunkTextures(meta_path)         # outside the shared lock
+            with _lock:
+                _chunks[key] = ch
+                total = sum(c.nbytes for c in _chunks.values())
+                while total > CHUNK_CACHE_BYTES and len(_chunks) > 1:
+                    total -= _chunks.popitem(last=False)[1].nbytes
+        finally:
+            with _lock:
+                _opening.pop(key, None)
     return ch
 
 

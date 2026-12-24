@@ -372,7 +372,7 @@ def test_a_level_switch_cross_fades_the_old_record_out(vp, bundle):
     nodes = [n for n in vp._bundle_draw_nodes() if n.get("sha") in (new_sha, old_sha)]
     fades = {n["sha"]: n["_fade"] for n in nodes}
     assert set(fades) == {new_sha, old_sha}
-    assert abs(fades[new_sha] + fades[old_sha] - 1.0) < 1e-9
+    assert max(fades.values()) == 1.0                  # one record is always opaque
     assert all(n["_fading"] for n in nodes)
     st.fade[0] = (coarse, time.perf_counter() - 10.0)      # the fade has run its course
     nodes = [n for n in vp._bundle_draw_nodes() if n.get("sha") in (new_sha, old_sha)]
@@ -400,8 +400,8 @@ def test_the_blend_partner_is_requested_and_drawn_cross_faded(vp, bundle):
     fine = st.chunks[(0, 0)]["sha"]
     by_sha = {n["sha"]: n for n in nodes}
     assert set(by_sha) == {fine, st.chunks[(0, coarse)]["sha"]}
-    assert abs(by_sha[fine]["_fade"] - 0.4) < 1e-9     # primary at 1 - s
-    assert abs(sum(n["_fade"] for n in by_sha.values()) - 1.0) < 1e-9
+    assert abs(by_sha[fine]["_fade"] - 0.8) < 1e-9     # primary at 2 (1 - s)
+    assert max(n["_fade"] for n in by_sha.values()) == 1.0
     assert all(n["_fading"] for n in by_sha.values())
 
 

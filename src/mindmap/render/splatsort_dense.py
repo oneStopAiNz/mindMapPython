@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from mindmap.render.splatattr import PREP_ATTR_BODY, PREP_ATTR_DECL
+from mindmap.render.splatattr import PREP_ATTR_BODY, PREP_ATTR_DECL, fade_array
 from mindmap.render.splatsort_gpu import (GpuSplatSorter, _BITS_DRAW,
                                           _barrier)
 from mindmap.render.splatsort_passes import (GHIST_D, GROUP, INIT_A, INIT_B,
@@ -59,6 +59,19 @@ layout(std430, binding = 8) buffer L { uint w[]; } live;     // 1 bit/slot
 uniform vec2 u_viewport, u_focal;
 uniform float u_near, u_alpha_cut, u_max_radius, u_min_px, u_margin, u_pad_px;
 @ATTRD@
+#define FADE_MAX 64
+uniform int u_n_ranges;                   // cross-fade table, by atlas SLOT
+uniform vec4 u_fade_ranges[FADE_MAX];
+float slot_weight(int si) {               // binary search: range containing si
+    if (u_n_ranges <= 0) return 1.0;
+    int lo = 0, hi = u_n_ranges - 1;
+    while (lo < hi) {
+        int mi = (lo + hi) / 2;
+        if (float(si) >= u_fade_ranges[mi].y) lo = mi + 1; else hi = mi;
+    }
+    vec4 fr = u_fade_ranges[lo];
+    return (float(si) >= fr.x && float(si) < fr.y) ? fr.z : 1.0;
+}
 uint sortable(float f) {
     uint b = floatBitsToInt(f);
     return (b & 0x80000000u) != 0u ? ~b : (b | 0x80000000u);
@@ -90,6 +103,12 @@ void main() {
             && abs(cp.y) <= d * (1.0 + 2.0 * mg / u_viewport.y);
     }
     if (!keep) return;
+    // The cross-fade weight is baked HERE, the last place that knows the slot:
+    // the draw only sees the dense row, which is claimed in arbitrary order.
+    // Looking the slot table up by row dimmed unrelated splats, a different
+    // set after every sort (shimmer while moving, dark patches at rest).
+    core.w *= slot_weight(i);
+    if (core.w < u_alpha_cut) return;
     // at_rank NOT "r": the spliced PREP_ATTR_BODY declares float r = quat.w
     // at function scope; a local named r would be shadowed by it (found the
     // hard way: every imageStore collapsed to lin == 4).
@@ -170,6 +189,9 @@ class GpuDenseSorter(GpuSplatSorter):
         cs["u_min_px"].value = float(cull.get("min_px", 0.5))
         cs["u_margin"].value = float(cull.get("margin", 1.0))
         cs["u_pad_px"].value = float(cull.get("pad_px", 0.0))
+        used, table = fade_array(cull.get("fades") or ())
+        cs["u_n_ranges"].value = used
+        cs["u_fade_ranges"].write(table.tobytes())
         attr_tex.bind_to_image(3, read=False, write=True)
         cs["u_attr"].value = 3
         cs["u_wa"].value = int(w_attr)
@@ -187,7 +209,7 @@ class GpuDenseSorter(GpuSplatSorter):
 
     def sort_dense(self, n: int, core_tex, w_core: int, model, view, dst,
                    cull, indirect, live, attr_tex, w_attr: int,
-                   rows: int, base: int = 0) -> None:
+                   rows: int, base: int = 0, most: int | None = None) -> None:
         """Dense variant of sort_into: bakes attributes for the survivors of
         the cull into attr_tex (rows x w_attr packed RGBA32F — 2 texels, the P2c
         32 B row — per survivor)
@@ -199,7 +221,11 @@ class GpuDenseSorter(GpuSplatSorter):
         — an aligned span around the sorted slot ranges — instead of the
         whole address space 0..span. dep/rk stay absolute-slot indexed
         (grown to base+n); cnt/ka/ia and the radix stay in window/dense-rank
-        space, so the deterministic compaction is unchanged."""
+        space, so the deterministic compaction is unchanged.
+
+        ``most``: an upper bound on the survivors (the live splats in the
+        window). The radix passes are sized by it, not by the window: a small
+        drawn set scattered over a big atlas otherwise pays for the gaps."""
         if n == 0:
             return
         cull = dict(cull)
@@ -207,9 +233,10 @@ class GpuDenseSorter(GpuSplatSorter):
         self._grow(base + n)                 # dep is ABSOLUTE-slot indexed
         self._grow_rk(base + n)
         self._grow_cnt((n + 1023) // 1024)
-        sgroups = (n + GROUP - 1) // GROUP
+        pairs = max(1, n if most is None else min(n, int(most)))
+        sgroups = (pairs + GROUP - 1) // GROUP
         self._grow_colpre(sgroups)
-        self._grow_pairs(n)
+        self._grow_pairs(pairs)
         live.bind_to_storage_buffer(binding=8)
         self.buf_rng.bind_to_storage_buffer(binding=1)
         self.buf_start.bind_to_storage_buffer(binding=3)

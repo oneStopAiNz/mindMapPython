@@ -90,9 +90,9 @@
     "semantic_hash": ""
   },
   "src/mindmap/app/main.py": {
-    "mtime": 1798035450.64826,
-    "seen": 1798036336.4745321,
-    "ast_hash": "2befcf4dc7783924d62d233cc9050fc9",
+    "mtime": 1798076287.5342467,
+    "seen": 1798076550.6447184,
+    "ast_hash": "b49dc6ab2a830a470b57ada2c11d7e64",
     "semantic_hash": ""
   },
   "src/mindmap/app/menubar.py": {
@@ -610,9 +610,9 @@
     "semantic_hash": ""
   },
   "Functions.md": {
-    "mtime": 1798073136.6168492,
-    "seen": 1798073263.9407635,
-    "ast_hash": "73633e6f33f545615be3107185e1af45",
+    "mtime": 1798076369.1028216,
+    "seen": 1798076550.6447184,
+    "ast_hash": "36ddb15bd486ab7d639319f024911c5e",
     "semantic_hash": ""
   },
   "src/mindmap/app/subscene.py": {
@@ -1186,9 +1186,9 @@
     "semantic_hash": ""
   },
   "config/mindmap.json": {
-    "mtime": 1798073100.062014,
-    "seen": 1798073263.9309192,
-    "ast_hash": "6089a05cdd58bf9402b9192693e9bb06",
+    "mtime": 1798073272.4327526,
+    "seen": 1798076550.6437194,
+    "ast_hash": "1d8d06477edc8458de5642daeab7db9e",
     "semantic_hash": ""
   },
   "src/mindmap/config.py": {
@@ -3028,21 +3028,21 @@
     "semantic_hash": ""
   },
   "src/mindmap/app/viewport_lod_osd.py": {
-    "mtime": 1798065610.8330388,
-    "seen": 1798066066.2243185,
-    "ast_hash": "de716bdb9529da5bd7c38b34ee90fb70",
+    "mtime": 1798075854.8111384,
+    "seen": 1798076550.6447184,
+    "ast_hash": "c807bb36a7a91beeef27f4a8201d44eb",
     "semantic_hash": ""
   },
   "tests/unit/test_lod_osd.py": {
-    "mtime": 1798065375.3067756,
-    "seen": 1798066066.2243185,
+    "mtime": 1798076136.327598,
+    "seen": 1798076550.6447184,
     "ast_hash": "a9cbf2c209235b8bdc9bb1f2553db148",
     "semantic_hash": ""
   },
   "docs/lodDiagnostics.md": {
-    "mtime": 1798072624.2637866,
-    "seen": 1798073263.9407635,
-    "ast_hash": "4237ba99de04c1414cc8dd19a3447deb",
+    "mtime": 1798076316.999222,
+    "seen": 1798076550.6447184,
+    "ast_hash": "0f8858bf6e629aa1e6b7063230cca03b",
     "semantic_hash": ""
   },
   "src/mindmap/app/lod_osd_text.py": {
@@ -3058,9 +3058,9 @@
     "semantic_hash": ""
   },
   "src/mindmap/app/lod_recorder.py": {
-    "mtime": 1798064981.657426,
-    "seen": 1798066066.2243185,
-    "ast_hash": "2d3da35bca60b244404744176ecb7216",
+    "mtime": 1798075846.10422,
+    "seen": 1798076550.6447184,
+    "ast_hash": "9cc740dd111466a156085be6260bc71c",
     "semantic_hash": ""
   },
   "scripts/bench_lod_flight.py": {
@@ -3079,6 +3079,12 @@
     "mtime": 1798071218.195411,
     "seen": 1798071621.2016594,
     "ast_hash": "40e9b3217ee1e8a6b418bad9ec25886d",
+    "semantic_hash": ""
+  },
+  "tests/unit/test_lod_playback_cli.py": {
+    "mtime": 1798076149.7234416,
+    "seen": 1798076550.6447184,
+    "ast_hash": "006c3a0222cfc6621bfd0e44c9245e14",
     "semantic_hash": ""
   }
 }

@@ -12,7 +12,7 @@ A/B'd against the identical flight.
 
 Usage
     .venv\\Scripts\\python scripts\\bench_lod_flight.py [--capture F] [--scene F]
-        [--limit SECONDS] [--speed X] [--detail MODE] [--budget N] [--cap L]
+        [--limit SECONDS] [--start S --window S | --segments A:B,C:D] [--speed X] [--detail MODE] [--budget N] [--cap L]
         [--label NAME] [--out PREFIX] [--json-report]
 
 A/B knobs (before any mindmap import):
@@ -79,6 +79,7 @@ SERIES_KEYS = ("frame", "atlas_sort_ms", "atlas_draw_ms", "atlas_mirror_ms",
                "atlas_refine_ms", "atlas_pressure", "atlas_tight",
                "atlas_skipped", "atlas_full", "atlas_used", "atlas_ic",
                "atlas_ranges", "atlas_live_bytes", "atlas_m",
+               "lod_shed", "lod_fallback", "lod_limit", "splat_frame_ms",
                "splat_drawn", "splat_sort_ms", "splat_draw_ms",
                "splat_sort_gpu_ms", "splat_draw_gpu_ms", "splat_min_px",
                "splat_budget_scale", "lod_selected_splats", "lod_switches",
@@ -89,6 +90,82 @@ SERIES_KEYS = ("frame", "atlas_sort_ms", "atlas_draw_ms", "atlas_mirror_ms",
                "prof_mirror_ms", "prof_atlasdraw_ms")
 
 
+def _holes(vp) -> int:
+    """Visible blocks whose drawn record is not resident: they paint nothing."""
+    n = 0
+    for st in vp._splat_bundles.values():
+        if st.visible is None:
+            continue
+        for b in range(st.blocks.n):
+            rec = st.chunks.get((b, int(st.drawn[b])))
+            n += bool(st.visible[b]) and (rec is None or not vp.chunk_ready(rec["sha"]))
+    return n
+
+
+def _fly(app, vp, track, t0, t1, speed, costs):
+    """Play capture time t0..t1 (ms); returns (series, snapshot rows)."""
+    from mindmap.app.lod_osd_text import flags_for_snap, snap_from_viewport
+    series, rows = [], []
+    play_t, clock, last_snap = t0, time.perf_counter(), 0.0
+    while play_t < t1:
+        costs.clear()
+        p = track.camera_at(play_t)
+        vp.camera.azimuth, vp.camera.elevation, vp.camera.distance = p[0], p[1], p[2]
+        vp.camera.target[:] = [p[3], p[4], p[5]]
+        vp.grab()
+        app.processEvents()
+        now = time.perf_counter()
+        play_t += (now - clock) * 1000.0 * speed
+        clock = now
+        series += [(play_t, ms) for ms in costs]
+        if now - last_snap < 0.1:                 # 10 Hz telemetry, like the OSD
+            continue
+        last_snap = now
+        snap = snap_from_viewport(vp)
+        b = (snap["bundles"] or [{}])[0]
+        a = snap.get("atlas") or {}
+        rows.append({
+            "t": round(play_t), "frame": snap["frame"], "holes": _holes(vp),
+            **{k: b.get(k) for k in ("drawn_s", "want_s", "stuck", "prefetch",
+                                     "inflight", "placed", "blend", "fade", "vis",
+                                     "cpu", "budget")},
+            "q": round(float(b.get("q") or 0.0), 3),
+            "want_hist": " ".join(str(int(v)) for v in (b.get("want_hist") or [])),
+            "drawn_hist": " ".join(str(int(v)) for v in (b.get("drawn_hist") or [])),
+            "over": int(bool(b.get("over"))), "tight": a.get("atlas_tight"),
+            "gov": snap["gov"],
+            "flags": " ".join(n for n, _t in flags_for_snap(snap)),
+            **{k: vp.asset_stats.get(k) for k in SERIES_KEYS}})
+    return series, rows
+
+
+def _report(label, series, rows):
+    dms = [ms for _t, ms in series]
+    p50 = pct(dms, .5)
+    print(f"[flight] {label}: {len(dms)} paints  ms p50={p50:.1f} "
+          f"p95={pct(dms, .95):.1f} max={max(dms, default=0):.1f} "
+          f"-> {1000.0 / p50 if p50 else 0:.1f} fps  over50ms={sum(m > 50 for m in dms)}")
+    if not rows:
+        return
+    latched = longest = 0.0
+    since = None
+    for r in rows:
+        if r["tight"]:
+            since = r["t"] if since is None else since
+            longest = max(longest, (r["t"] - since) / 1000.0)
+        else:
+            since = None
+    ratio = [r["drawn_s"] / r["budget"] for r in rows if r["budget"]]
+    print(f"[flight]   holes max={max(r['holes'] for r in rows)}  latched longest="
+          f"{longest:.1f}s  drawn/budget p50={pct(ratio, .5):.2f} "
+          f"max={max(ratio, default=0):.2f}  switches="
+          f"{(rows[-1]['lod_switch_total'] or 0) - (rows[0]['lod_switch_total'] or 0)}")
+    keys = ("drawn_s", "want_s", "budget", "stuck", "atlas_pressure", "atlas_m",
+            "splat_sort_gpu_ms", "splat_draw_gpu_ms", "atlas_mirror_ms")
+    print("[flight]   p50 " + "  ".join(
+        f"{k}={pct([r.get(k) or 0 for r in rows], .5):.1f}" for k in keys))
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="bench_lod_flight")
     ap.add_argument("--capture", default=str(ROOT / "lodRecordings" /
@@ -97,6 +174,12 @@ def main(argv=None) -> int:
     ap.add_argument("--limit", type=float, default=0.0,
                     help="stop after this many playback seconds (0 = full)")
     ap.add_argument("--speed", type=float, default=1.0)
+    ap.add_argument("--start", type=float, default=0.0,
+                    help="begin at this many seconds into the capture")
+    ap.add_argument("--window", type=float, default=0.0,
+                    help="play only this many seconds from --start (0 = to the end)")
+    ap.add_argument("--segments", default="",
+                    help="'36:56,106:126' plays several windows after ONE load")
     ap.add_argument("--detail", default="")
     ap.add_argument("--budget", type=int, default=0)
     ap.add_argument("--cpu-gb", type=float, default=0.0)
@@ -114,7 +197,6 @@ def main(argv=None) -> int:
         cfg = _write_cfg(args.budget or 16_000_000, args.cpu_gb or None)
         print(f"[flight] config -> {cfg}")
 
-    import numpy as np
     from PySide6.QtGui import QSurfaceFormat
     from PySide6.QtWidgets import QApplication
 
@@ -125,7 +207,6 @@ def main(argv=None) -> int:
     app = QApplication(sys.argv[:1])
     from mindmap.app.window import MainWindow
     from mindmap.app.lod_recorder import LodTrack
-    from mindmap.app.lod_osd_text import snap_from_viewport, flags_for_snap
 
     track = LodTrack.load(args.capture)
     vpm = track.meta.get("viewport") or [1536, 716, 1.25]
@@ -178,64 +259,23 @@ def main(argv=None) -> int:
     print(f"[flight] load {load_ms:.1f}s, paints={len(costs)} "
           f"worst={max(costs) if costs else 0:.0f}ms")
 
-    # ---- flight phase: exact recorded camera path
-    series, snap_rows = [], []
-    t_end = track.duration_ms()
+    # ---- flight phase: exact recorded camera path, one or more windows
+    t_last = track.duration_ms()
     if args.limit:
-        t_end = min(t_end, args.limit * 1000.0)
-    play_t = 0.0
-    clock = time.perf_counter()
-    last_snap = 0.0
-    i0 = len(snap_rows)
-    while play_t < t_end:
-        costs.clear()
-        p = track.camera_at(play_t)
-        vp.camera.azimuth, vp.camera.elevation, vp.camera.distance = p[0], p[1], p[2]
-        vp.camera.target[:] = [p[3], p[4], p[5]]
-        vp.grab()
-        app.processEvents()
-        now = time.perf_counter()
-        play_t += (now - clock) * 1000.0 * args.speed
-        clock = now
-        for ms in costs:
-            series.append((play_t, ms))
-        if now - last_snap >= 0.1:            # 10 Hz telemetry, like the OSD
-            last_snap = now
-            snap = snap_from_viewport(vp)
-            b = (snap["bundles"] or [{}])[0]
-            flags = " ".join(n for n, _t in flags_for_snap(snap))
-            a = snap.get("atlas") or {}
-            snap_rows.append({
-                "t": round(play_t), "frame": snap["frame"],
-                "drawn_s": b.get("drawn_s"), "want_s": b.get("want_s"),
-                "stuck": b.get("stuck"), "prefetch": b.get("prefetch"),
-                "inflight": b.get("inflight"), "placed": b.get("placed"),
-                "blend": b.get("blend"), "fade": b.get("fade"),
-                "q": round(float(b.get("q") or 0.0), 3),
-                "want_hist": " ".join(str(int(v)) for v in (b.get("want_hist") or [])),
-                "drawn_hist": " ".join(str(int(v)) for v in (b.get("drawn_hist") or [])),
-                "vis": b.get("vis"), "over": int(bool(b.get("over"))),
-                "cpu": b.get("cpu"),
-                "atlas_used": a.get("atlas_used"), "tight": a.get("atlas_tight"),
-                "gov": snap["gov"], "flags": flags,
-                **{k: vp.asset_stats.get(k) for k in SERIES_KEYS}})
+        t_last = min(t_last, args.limit * 1000.0)
+    if args.segments:
+        windows = [tuple(float(v) * 1000.0 for v in w.split(":"))
+                   for w in args.segments.split(",")]
+    else:
+        t1 = (args.start + args.window) * 1000.0 if args.window else t_last
+        windows = [(args.start * 1000.0, min(t1, t_last))]
+    series, snap_rows = [], []
+    for t0, t1 in windows:
+        a, b = _fly(app, vp, track, t0, t1, args.speed, costs)
+        _report(f"{args.label} {t0 / 1000:.0f}-{t1 / 1000:.0f}s", a, b)
+        series += a
+        snap_rows += b
     vp.paintGL = orig_paint
-
-    # ---- report
-    dms = [ms for _t, ms in series]
-    p50 = pct(dms, .5)
-    print(f"[flight] {args.label}: {len(dms)} paints over "
-          f"{play_t / 1000.0:.0f}s playback")
-    print(f"[flight] frame ms p50={p50:.1f} p95={pct(dms, .95):.1f} "
-          f"max={max(dms) if dms else 0:.1f} -> {1000.0 / p50 if p50 else 0:.1f} fps")
-    if snap_rows:
-        imp = ("t", "drawn_s", "want_s", "stuck", "prefetch", "inflight",
-               "placed", "blend", "fade", "q", "atlas_used", "tight", "gov",
-               "splat_sort_gpu_ms", "splat_draw_gpu_ms", "atlas_sort_ms",
-               "atlas_draw_ms", "atlas_mirror_ms", "atlas_refine_ms", "flags")
-        print("[flight] " + "  ".join(
-            f"{k}={np.median([r.get(k) or 0 for r in snap_rows]):.1f}"
-            for k in imp if k not in ("t", "flags")))
     if args.out:
         import csv as _csv
         with open(args.out + "_series.csv", "w", newline="", encoding="utf-8") as fh:

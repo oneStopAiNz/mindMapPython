@@ -29,15 +29,30 @@ sort fallback keeps drawing with the fat vertex program.
 
 from __future__ import annotations
 
+import os
+
 import numpy as np
 
 from mindmap.render.splatpack import SH_COEFFS
+from mindmap.render.splatshaders import FADE_MAX
 
 #: u32 words written per splat row: P2c packs the F3 bake into 32 B (2 x
 #: packed RGBA32F texels, words bit-cast via intBitsToFloat) — f32 ndc.xy/z,
 #: f16 conic/alpha/(e1,e2,theta)/fog + 10+10+10+2 colour.
 #: The upstream projector cache is the same shape (half-floats, ~24-32 B).
 TEX_ATTR = 2
+
+
+def fade_array(ranges):
+    """Cross-fade table as the shaders read it: ``(rows used, FADE_MAX x 4 f32)``
+    of (slot start, slot end, weight, 0), sorted by start because the lookup is
+    a binary search. MINDMAP_SPLAT_NOFADE=1 empties it."""
+    rows = [] if os.environ.get("MINDMAP_SPLAT_NOFADE") == "1" else \
+        sorted(ranges, key=lambda r: r[0])[:FADE_MAX]
+    arr = np.zeros((FADE_MAX, 4), "f4")
+    for k, (s, e, w) in enumerate(rows):
+        arr[k, :3] = float(s), float(e), float(w)
+    return len(rows), arr
 
 #: prep-shader file-scope chunk: uniforms + the SH fetch helper. Spliced in
 #: right after the shape sampler declaration of _CS_PREP.

@@ -1,0 +1,2807 @@
+ ▐▛███▛█   Claude Code v2.1.357
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   ~\mindMapPython
+
+
+> /context 
+  ⎿  Context usage
+     ⛀ ⛁ ⛁ ⛁ ⛁ ⛀ ⛀ ⛀ ⛀ ⛶   Opus 5.6
+     ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶   claude-opus-5-6
+     ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶   25.8k/400k tokens (6%)
+     ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ 
+     ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶   Estimated tokens by category
+     ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶   ⛁ System prompt: 2.7k (0.7%)
+     ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶   ⛁ System tools: 18.1k (5%)
+     ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶   ⛁ Memory files: 1.5k (0.4%)
+     ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶   ⛁ Skills: 2.6k (0.6%)
+     ⛶ ⛶ ⛝ ⛝ ⛝ ⛝ ⛝ ⛝ ⛝ ⛝   ⛁ Messages: 907 (0.2%)
+                           ⛶ Free space: 341.2k (85%)
+                           ⛝ Autocompact buffer: 33k (8%)
+
+     Auto-compact window:  auto (400k tokens)
+
+     Memory files · /memory
+     └ AGENTS.md: 1.5k tokens
+
+     Skills · /skills
+
+     User
+     ├ hyperframes-registry: ~110 tokens
+     ├ media-use: ~110 tokens
+     ├ hyperframes: ~100 tokens
+     └ hyperframes-cli: ~80 tokens
+
+     Built-in
+     ├ dataviz: ~480 tokens
+     ├ claude-api: ~400 tokens
+     ├ code-review: ~300 tokens
+     ├ update-config: ~240 tokens
+     ├ run: ~120 tokens
+     ├ loop: ~120 tokens
+     ├ plugin-authoring: ~90 tokens
+     ├ workflow-authoring: ~80 tokens
+     ├ keybindings-help: ~80 tokens
+     ├ eval-builder: ~70 tokens
+     ├ fewer-permission-prompts: ~60 tokens
+     ├ simplify: ~60 tokens
+     ├ security-review: ~30 tokens
+     └ init: ~20 tokens
+
+> can you use graphify to learn about the project?                              
+
+  Listed 1 directory, ran 2 shell commands (ctrl+o to expand)
+
+● The graph gives me the structure. Next I'll pull the main hubs and the
+  documentation sections that explain them.
+
+  Ran 3 shell commands · 2 failed (ctrl+o to expand)
+
+● The section lookups didn't match those headings, so I'll read the ranges
+  directly, since the line numbers are already known. I'll run independent
+  lookups in parallel from here on.
+
+  Searched for 1 pattern, read 1 file (ctrl+o to expand)
+
+● Yes. I used graphify (5,539 nodes, 11,700 edges) to find the main hubs, then
+  read parts of Functions.md for detail. I haven't read the source files
+  themselves or run the tests.
+
+  What it is
+
+  MindMapApp is a native Python desktop app (PySide6 + moderngl) for 3D spatial
+  mind maps. It began as a port of a web app and has grown well beyond it.
+  Scenes contain topics (boxes with 3D text), curved links, GLB models and
+  Gaussian splat captures.
+
+  How it's organised (src/mindmap/)
+
+  ┌──────────────────┬───────────────────────────────────────────────────────┐
+  │       Area       │                         Role                          │
+  ├──────────────────┼───────────────────────────────────────────────────────┤
+  │ app/main.py      │ Entry point for the GUI and CLI (--check,             │
+  │                  │ --screenshot, --export-html, --lod)                   │
+  ├──────────────────┼───────────────────────────────────────────────────────┤
+  │ app/window.py    │ MainWindow, the largest hub (114 edges): menus,       │
+  │                  │ popups and actions                                    │
+  ├──────────────────┼───────────────────────────────────────────────────────┤
+  │ app/viewport.py  │ Viewport (94 edges): the GL widget, covering input,   │
+  │                  │ painting, picking, assets and splats                  │
+  ├──────────────────┼───────────────────────────────────────────────────────┤
+  │ render/          │ Camera, gizmo, text geometry, layout, GPU splat       │
+  │                  │ sorting and the splat atlas                           │
+  ├──────────────────┼───────────────────────────────────────────────────────┤
+  │ assets/          │ GLB, splat and SOG LOD bundle decoding                │
+  ├──────────────────┼───────────────────────────────────────────────────────┤
+  │ io/scene_json.py │ Reads and writes scene.json                           │
+  ├──────────────────┼───────────────────────────────────────────────────────┤
+  │ ai/              │ Video → mind map: transcription, LLM distillation,    │
+  │                  │ then scene building                                   │
+  ├──────────────────┼───────────────────────────────────────────────────────┤
+  │ game/            │ Rules engine for triggers and zones                   │
+  ├──────────────────┼───────────────────────────────────────────────────────┤
+  │ htmlexport/      │ Standalone browser viewer with its own JS code        │
+  └──────────────────┴───────────────────────────────────────────────────────┘
+
+  MainWindow and Viewport are both built from many mixins, which helps keep
+  modules under the 500-line limit. Some features, such as picking, walk mode
+  and splats, also have JS twins in the HTML viewer, so changes may be needed in
+  both places.
+
+  Work in progress
+
+  There are about 600 uncommitted added lines across source, tests and docs,
+  mostly for the splat render/LOD redesign:
+  - Goal: faster large scenes and no popping when detail levels change.
+  - Done: the plan marks P0–P2 complete, except P2b, which was skipped after
+    measurement. The shared splat atlas is now the default when LOD bundles are
+    on.
+  - Next: the plan lists P3 (occlusion culling), then P4 (GPU repacking), P5
+    (LOD selection) and P6 (stochastic rendering).
+  - Plan may be behind: Functions.md already describes P5's behind-camera
+    penalty and an opt-in P6 renderer.
+  - Vanishing chunks: docs/lodDiagnostics.md, dated today, covers the new \
+    overlay for investigating splat chunks that disappear.
+
+  Graph limitations
+
+  - It was built from the latest commit's hash (1a6964b), but I didn't check
+    whether it includes your uncommitted edits. graphify update . would refresh
+    it.
+  - Broad queries get cut off, so specific questions and explain work better.
+  - graphify section didn't find the Functions.md headings I tried.
+
+  Do you want to pick up the splat work next, or look at another area?
+
+✻ Sautéed for 47s · done 11:35 AM
+
+> /context 
+  ⎿  Context usage
+     ⛀ ⛁ ⛁ ⛁ ⛁ ⛀ ⛀ ⛀ ⛁ ⛁   Opus 5.6
+     ⛁ ⛁ ⛁ ⛁ ⛁ ⛁ ⛁ ⛁ ⛶ ⛶   claude-opus-5-6
+     ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶   65.4k/400k tokens (16%)
+     ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ 
+     ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶   Estimated tokens by category
+     ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶   ⛁ System prompt: 2.7k (0.7%)
+     ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶   ⛁ System tools: 18.3k (5%)
+     ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶   ⛁ Memory files: 1.5k (0.4%)
+     ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶ ⛶   ⛁ Skills: 2.6k (0.6%)
+     ⛶ ⛶ ⛝ ⛝ ⛝ ⛝ ⛝ ⛝ ⛝ ⛝   ⛁ Messages: 40.3k (10%)
+                           ⛶ Free space: 301.6k (75%)
+                           ⛝ Autocompact buffer: 33k (8%)
+
+     Auto-compact window:  auto (400k tokens)
+
+     Memory files · /memory
+     └ AGENTS.md: 1.5k tokens
+
+     Skills · /skills
+
+     User
+     ├ hyperframes-registry: ~110 tokens
+     ├ media-use: ~110 tokens
+     ├ hyperframes: ~100 tokens
+     └ hyperframes-cli: ~80 tokens
+
+     Built-in
+     ├ dataviz: ~480 tokens
+     ├ claude-api: ~400 tokens
+     ├ code-review: ~300 tokens
+     ├ update-config: ~240 tokens
+     ├ run: ~120 tokens
+     ├ loop: ~120 tokens
+     ├ plugin-authoring: ~90 tokens
+     ├ workflow-authoring: ~80 tokens
+     ├ keybindings-help: ~80 tokens
+     ├ eval-builder: ~70 tokens
+     ├ fewer-permission-prompts: ~60 tokens
+     ├ simplify: ~60 tokens
+     ├ security-review: ~30 tokens
+     └ init: ~20 tokens
+
+> you have a budget of 10$ I need you to make a plan to improve the current     
+  issue I have with flickering, glitching, slow fps, when loading a heavy splat 
+  capture to load and experience the glitching I have setup this command for    
+  you  python -m mindmap.app.main heavySplatsLOD.json --play-lod                
+  lodRecordings\lodcap_20261223_225517_mindMapPython.json I believe there is    
+  structural problem with the lod loading system so please scrutinize the       
+  current architecture I know this is a software issue because the same scene   
+  loads on a web app in playcanva with no glitches faster fps on the same exact 
+  machine so it proves this is not a hardware related problem and its software  
+  related                                                                       
+  ⎿  3 skills available
+
+● I'll start with the replay tooling, the plan's handoff section and the paint,
+  refine and upload path, which is where structural faults would show.
+
+  Searched for 1 pattern, read 3 files, ran 1 shell command (ctrl+o to expand)
+
+● Two suspects are already in view: the attribute buffer is capped at 12M rows
+  against a 16M config, and a synchronous GPU readback happens inside paint. I'm
+  checking both against the recording and reading the rest of the pipeline
+  next. · summary
+
+  Read 8 files, ran 1 shell command · 1 failed (ctrl+o to expand)
+
+● The vanishing chunks may come from _bundle_draw_nodes drawing only the exact
+  drawn[b] record, so an evicted atlas entry leaves nothing drawn with no coarse
+  fallback. I'm checking that and the 12 M cap against the capture, and
+  verifying machine state before replaying. · summary
+
+  Searched for 2 patterns, read 3 files, ran 1 shell command (ctrl+o to expand)
+
+● The budget is clearly hitting its limit, with up to 27.8 M splats drawn and
+  151 blocks waiting. I still need direct proof of missing blocks and survivor
+  overflow, so I'll run a one-off in-memory probe on the heaviest part of your
+  recording, alone on the GPU and writing no files. · summary
+
+  Searched for 3 patterns, ran 1 shell command (ctrl+o to expand)
+
+∷ This session is on auto, which now autocompacts near 400k tokens 
+  instead of 1m to lower the cost of long sessions. To opt out, run 
+  /autocompact 1m.
+
+● The GPU sort's 1,200–1,900 ms slowdown persists even at 4 M splats, which
+  earlier logs contradict, so I suspect paged video memory. I'll check that with
+  the driver's eviction counters, running the two atlas comparisons one after
+  the other. · summary
+
+  Searched for 1 pattern, read 2 files, ran 1 shell command (ctrl+o to expand)
+
+● That comparison failed: my 26 s load window closed before the bundle drew
+  anything, so it tells us nothing about paging, only that loading is slow. I'm
+  redoing it as small, large, small in one process, so that a single scene load
+  covers it. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Paging is ruled out, since the large-atlas sort ran in 12 ms with no
+  evictions, so the earlier 1.5 s sorts came from my per-frame counter readback
+  and I'm discarding those timings. Next I'll rerun at your 16 M budget with
+  that readback on and off, plus checks for missing blocks and a CPU breakdown. 
+  · summary
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● The loader has deadlocked from about 146 s onward: the "atlas tight" latch
+  stays on, blocking the smaller replacement records, so memory never frees. One
+  choice in the plan is yours to make, so I'll lay out the options next. 
+  · summary
+
+● Answered Claude's questions:
+  ⎿  · Your config sets the splat budget to 16 million. The project's notes list
+     the PlayCanvas viewer's default as 4 million, with 16 million as its top 
+     setting. In my short replay on your RTX 2060, 16M cost about 66-73 ms per 
+     frame and 4M about 28-43 ms, before any fixes. Which target should the plan
+     use? → Don't rely on a fixed splat budget. Make LOD adaptive from screen 
+     size, frame time and available video memory aim for the full detail
+
+● That's clear: no fixed budget. Detail should follow screen size, frame time
+  and free video memory, and aim for full detail. I'll write the plan around
+  that.
+
+● Updated plan
+  ⎿  /plan to preview
+● Approved Claude's plan
+  ⎿  Plan saved to: ~\.claude\plans\rustling-soaring-lampson.md · /plan to edit
+     Fix flicker, glitches and low FPS on heavy LOD splat scenes
+
+     Context
+
+     heavySplatsLOD.json (248 blocks, 7 levels) flickers, drops chunks and runs
+     at ~13 fps, while the
+     PlayCanvas viewer is smooth on the same PC. You suspected a structural
+     fault in LOD loading. The
+     evidence supports that: the loader can lock itself into an over-full state
+     it cannot leave.
+
+     Target (your decision): no fixed splat budget. Detail adapts to screen
+     size, frame time and free
+     video memory, and aims for full detail.
+
+     What is wrong
+
+     Sources: [rec] your recording, [run] my short replays on the RTX 2060,
+     [code] read from
+     source and not yet reproduced.
+
+     #: 1
+     Fault: Loader deadlock. Above 92 % full, _atlas_mirror_inner refuses
+       all new secondary records, including the smaller ones that would
+       replace big ones. Memory never frees, so the latch never clears.
+     Evidence: [rec] 146 s to end: latch on ~100 %; from 156 s: 0 level
+       switches, 24-28 M drawn against ~15 M wanted
+     ────────────────────────────────────────
+     #: 2
+     Fault: The budget limits what is wanted, not what is drawn. Old fine
+       records stay until replacements arrive. Off-screen blocks keep their
+       fine level indefinitely.
+     Evidence: [rec] over 16 M drawn in 20 % of samples, peak 27.8 M
+     ────────────────────────────────────────
+     #: 3
+     Fault: No fallback. _bundle_draw_nodes offers only drawn[b]. If the
+       atlas evicted it, the block draws nothing. The coarse level is not
+       pinned.
+     Evidence: [code] 0 holes in my replays, but the latch never closed in
+       them
+     ────────────────────────────────────────
+     #: 4
+     Fault: Loading is too slow for the re-fits. A re-fit can change 100+
+       blocks.
+     Evidence: [run] ~1.6 s per record, ~4 records/s; first bundle draw at
+       28 s. [rec] up to 151 blocks waiting
+     ────────────────────────────────────────
+     #: 5
+     Fault: Loading work on the paint thread. _bundle_shift moves arrays and
+       runs a percentile; upload packs and writes up to 16 MB per paint.
+     Evidence: [run] poll spikes 117-203 ms, mirror up to 50 ms
+     ────────────────────────────────────────
+     #: 6
+     Fault: Cross-fades turn see-through. Two layers at weights w and 1-w do
+       not add up to opaque: at 50 %, a 0.99-alpha surface drops to ~0.75.
+     Evidence: [code] shader arithmetic
+     ────────────────────────────────────────
+     #: 7
+     Fault: Every camera move re-bakes and re-sorts all survivors.
+     Evidence: [run] at 16 M: sort 21-28 ms + draw 13-14 ms
+
+     Ruled out: video-memory paging (0 evictions; sort 12 ms on the 32 M-slot
+     atlas against 11 ms on
+     8 M) and the app's draw-count readback (no clear gain with it off). My
+     first probe showed 1.5 s sorts;
+     I discarded those timings because the probe itself most likely caused them.
+
+     Plan
+
+     Each phase lands separately, with a go/no-go check. Phases 1-3 target the
+     glitches, 4-5 the frame rate.
+
+     Phase 0: Reproduce the faults in tests
+
+     - Extend scripts/bench_lod_flight.py with --start and --window, so a
+       segment runs in about a
+       minute. Report hole blocks, drawn vs target splats, longest time latched,
+       and paint spikes.
+     - Add failing tests for faults 1, 2, 3 and 6 using a small fake atlas (no
+       GPU needed).
+
+     Phase 1: Make residency safe (faults 1, 2, 3)
+
+     New Qt-free module app/splat_residency.py; the refine and atlas files are
+     at the 500-line limit.
+     - Pin the coarse level of every block in SlotAtlas, exempt from eviction
+       and age_out. It is
+       ~839 k splats, about 60 MB at the current SH setting.
+     - Always draw something: wanted level, else the best resident level, else
+       pinned coarse.
+     - Never block a downgrade. Under pressure only upgrades wait. If a smaller
+       replacement is not
+       resident, switch to the nearest resident coarser level now and free the
+       large record.
+     - Enforce the limit on what is drawn, including fade partners, shedding
+       lowest screen priority first.
+     - Release off-screen fine records after a short delay, keeping coarse.
+
+     Gate: on 146-174 s the latch clears, switches continue, drawn stays within
+     10 % of target, 0 holes.
+
+     Phase 2: Adaptive detail instead of a fixed budget
+
+     New module app/splat_lod_control.py, replacing the governor in
+     viewport_splat_lod.py.
+     - Screen size sets the goal: level_need already gives the level at ~1 px
+       per splat. That is
+       "full detail"; finer levels are not loaded because they would not be
+       visible.
+     - Video memory sets the hard ceiling: from glinfo.free_bytes(), re-checked
+       during the session,
+       minus sort buffers and a safety margin.
+     - Frame time sets the moving limit: estimate cost per splat from measured
+       frames and solve for the
+       count that fits, rather than stepping up and down. Wide hysteresis
+       prevents oscillation.
+     - When the camera stops, refine to the full-detail goal, limited by memory
+       only.
+     - splat.lod_budget accepts "auto" (new default); a number remains an
+       optional ceiling. Your
+       config/mindmap.json changes from 16000000 to "auto".
+
+     Gate: no level oscillation on a still camera; full-detail goal reached at
+     rest if memory allows.
+
+     Phase 3: Loading and transitions (faults 4, 5, 6)
+
+     - Move the pivot shift, cull padding and core packing into the decode
+       worker. The pivot is known once
+       the coarse level is placed. Paint then only copies ready bytes, under a
+       time limit (start at 3 ms).
+     - Profile the 1.6 s decode with scripts/bench_sog_decode.py before choosing
+       a fix. Likely options:
+       keep decoded chunks cached, group requests by chunk, or use worker
+       processes to avoid the GIL.
+     - Order requests by visible gain per byte and drop stale ones (extend
+       _cancel_superseded).
+     - Replace the cross-fade: fade the new level in over a fully opaque old
+       one, then fade the old one out.
+       Limit simultaneous switches so a re-fit does not ripple across the view.
+
+     Gate: no loading step over 8 ms in paint; at least 3x records/s; no opacity
+     dip in the fade test.
+
+     Phase 4: Moving-frame cost (fault 7), only if still needed
+
+     - Prototype behind a flag: keep the sorted order for small camera moves and
+       re-project only survivors.
+     - Keep it only if it is clearly faster and probe_determinism.py /
+       probe_lag.py stay clean;
+       stale ordering caused flicker here before.
+
+     Phase 5: Decision point
+
+     If moving frames still miss the target, compare the existing stochastic
+     renderer with the sorted path
+     at equal splat counts, and bring you the numbers before any larger rewrite.
+
+     Main files
+
+     - src/mindmap/app/: viewport_splat_refine.py, viewport_splat_atlas.py,
+       viewport_splat_bundle.py,
+       viewport_splat_lod.py, plus the two new modules
+     - src/mindmap/assets/: splat_atlas.py (pinning), sog_lod.py (worker
+       packing)
+     - src/mindmap/render/: splatatlas_gpu.py, glinfo.py; src/mindmap/config.py;
+       config/mindmap.json
+     - Reuse: level_need, fit_ramp_budget, block_priority, fade_table,
+       chunk_ready
+
+     Verification
+
+     1. Per phase: the splat unit tests, then the full pytest tests -q. CPU-only
+        groups run in
+        parallel; GPU tests and benchmarks run alone, since sharing the GPU
+        would distort timings.
+     2. Segments: replay 36-56 s (load backlog), 106-126 s (switch storm) and
+        146-174 s (deadlock),
+        before and after, in the same session.
+     3. Your command, in the real window:
+        python -m mindmap.app.main heavySplatsLOD.json --play-lod 
+        lodRecordings\lodcap_20261223_225517_mindMapPython.json
+        Run the full 174 s at the end of Phases 1, 3 and 4. You judge the
+        flicker by eye.
+     4. Placement: GLBs must still line up with the splats (an earlier load
+        speed-up broke this).
+
+     Overall targets: 0 holes, no permanent latch, no paint over 50 ms after
+     loading, and at least 60 fps
+     median while moving. 60 fps is a goal, not a promise: a 4 M budget measured
+     28-43 ms per frame before
+     fixes, and this app also draws GLBs, topics and shadows that the web viewer
+     does not.
+
+     Repo rules and cost
+
+     - Update Functions.md, docs/lodDiagnostics.md and the redesign plan's
+       status log; run
+       graphify update .; keep modules under 500 lines; record the session mind
+       map.
+     - $10 budget: I cannot see spend from here, so check it with /cost. Work
+       goes in phase order and
+       stops cleanly after any phase. If money runs short, Phases 0-1 come
+       first: they fix the deadlock.
+     - No commits unless you ask.
+
+● Starting with Phases 0–1. First I need the slot allocator, the existing tests
+  and config, plus a baseline test run so I can tell my breakages from existing
+  ones.
+
+  Ran 3 shell commands (ctrl+o to expand)
+
+● The design is settled. While the baseline runs I'll only add new files, so the
+  source under test stays unchanged.
+
+● Bash(cd /c/Users/User/mindMapPython; cat > src/mindmap/app/splat_residency.py
+      <<'E'
+      """Which level of each LOD block may be drawn, given what is RESIDENT.…)
+  ⎿  298 scripts/bench_lod_flight.py
+     warning: CRLF will be replaced by LF in graphify-out/.graphify_labels.
+     json.
+     … +343 lines (ctrl+o to expand)
+  ⎿  Updated scripts\bench_lod_flight.py +99 -59
+      12 
+      13  Usage
+      14      .venv\\Scripts\\python scripts\\bench_lod_flight.py [--capt
+          ure F] [--scene F]
+      15 -        [--limit SECONDS] [--speed X] [--detail MODE] [--budget
+         - N] [--cap L]                                                  
+      15 +        [--limit SECONDS] [--start S --window S | --segments A:
+         +B,C:D] [--speed X] [--detail MODE] [--budget N] [--cap L]      
+      16          [--label NAME] [--out PREFIX] [--json-report]
+      17 
+      18  A/B knobs (before any mindmap import):
+     ...
+      79                 "atlas_refine_ms", "atlas_pressure", "atlas_tigh
+          t",
+      80                 "atlas_skipped", "atlas_full", "atlas_used", "at
+          las_ic",
+      81                 "atlas_ranges", "atlas_live_bytes", "atlas_m",
+      82 +               "lod_shed", "lod_fallback",                     
+      83                 "splat_drawn", "splat_sort_ms", "splat_draw_ms",
+      84                 "splat_sort_gpu_ms", "splat_draw_gpu_ms", "splat
+          _min_px",
+      85                 "splat_budget_scale", "lod_selected_splats", "lo
+          d_switches",
+     ...
+       90                 "prof_mirror_ms", "prof_atlasdraw_ms")
+       91 
+       92 
+       93 +def _holes(vp) -> int:                                        
+       94 +    """Visible blocks whose drawn record is not resident: they
+          + paint nothing."""                                            
+       95 +    n = 0                                                     
+       96 +    for st in vp._splat_bundles.values():                     
+       97 +        if st.visible is None:                                
+       98 +            continue                                          
+       99 +        for b in range(st.blocks.n):                          
+      100 +            rec = st.chunks.get((b, int(st.drawn[b])))        
+      101 +            n += bool(st.visible[b]) and (rec is None or not v
+          +p.chunk_ready(rec["sha"]))                                    
+      102 +    return n                                                  
+      103 +                                                              
+      104 +                                                              
+      105 +def _fly(app, vp, track, t0, t1, speed, costs):               
+      106 +    """Play capture time t0..t1 (ms); returns (series, snapsho
+          +t rows)."""                                                   
+      107 +    from mindmap.app.lod_osd_text import flags_for_snap, snap_
+          +from_viewport                                                 
+      108 +    series, rows = [], []                                     
+      109 +    play_t, clock, last_snap = t0, time.perf_counter(), 0.0   
+      110 +    while play_t < t1:                                        
+      111 +        costs.clear()                                         
+      112 +        p = track.camera_at(play_t)                           
+      113 +        vp.camera.azimuth, vp.camera.elevation, vp.camera.dist
+          +ance = p[0], p[1], p[2]                                       
+      114 +        vp.camera.target[:] = [p[3], p[4], p[5]]              
+     … +162 lines (ctrl+o to expand)
+  ⎿  Created src\mindmap\app\splat_residency.py +131
+        1 +"""Which level of each LOD block may be drawn, given what is R
+          +ESIDENT.                                                      
+        2 +                                                              
+        3 +The refine pass decides what is WANTED; this module keeps what
+          + is DRAWN safe                                                
+        4 +(pure logic plus one driver, no GL and no Qt). Three rules, ea
+          +ch closing a                                                  
+        5 +fault of the 2026-12-23 flight capture:                       
+        6 +                                                              
+        7 +* a drawn record that left the atlas is replaced by the best r
+          +esident level, so                                             
+        8 +  a visible block never draws nothing (every block's coarsest 
+          +record is pinned);                                            
+        9 +* going COARSER never waits: the records that free memory used
+          + to queue behind                                              
+       10 +  the pressure latch they were meant to clear, and the latch s
+          +tayed shut for the                                            
+       11 +  last 28 s of the capture with 24-28 M splats drawn against 1
+          +5 M wanted;                                                   
+       12 +* off-screen blocks hand back their fine records, longest unse
+          +en first, but only                                            
+       13 +  once the atlas is filling up: with room to spare they stay w
+          +arm.                                                          
+       14 +"""                                                           
+       15 +                                                              
+       16 +from __future__ import annotations                            
+       17 +                                                              
+       18 +import numpy as np                                            
+       19 +                                                              
+       20 +#: drawn splats may exceed the fitted budget by this factor be
+          +fore blocks shed                                              
+       21 +DRAWN_SLACK = 1.10                                            
+       22 +#: atlas pressure above which off-screen fine records are hand
+          +ed back                                                       
+       23 +RELEASE_PRESSURE = 0.70                                       
+       24 +#: paints a block must have been off screen before it gives up
+          + its fine record                                              
+       25 +RELEASE_FRAMES = 30                                           
+       26 +                                                              
+       27 +                                                              
+       28 +def best_resident(level: int, ready) -> int | None:           
+       29 +    """The resident level to draw for a block that should draw
+          + ``level``: itself,                                           
+       30 +    else the nearest COARSER one, else the nearest finer one, 
+          +else None."""                                                 
+       31 +    n = len(ready)                                            
+       32 +    for lv in range(max(0, level), n):                        
+       33 +        if ready[lv]:                                         
+       34 +            return lv                                         
+       35 +    for lv in range(min(level, n) - 1, -1, -1):               
+       36 +        if ready[lv]:                                         
+       37 +            return lv                                         
+       38 +    return None                                               
+       39 +                                                              
+       40 +                                                              
+     … +91 lines (ctrl+o to expand)
+
+● Phase 0's bench changes and the residency module are in place. Now the fault
+  tests, written against the real slot allocator with a fake GL context.
+
+● Bash(cd /c/Users/User/mindMapPython; cat > tests/unit/test_splat_residency.py
+      <<'E'
+      """Residency safety of the LOD bundle atlas (app/splat_residency.py): the
+      faults…)
+  ⎿  Created tests\unit\test_splat_residency.py +155
+        1 +"""Residency safety of the LOD bundle atlas (app/splat_residen
+          +cy.py): the faults                                            
+        2 +of the 2026-12-23 flight capture, reproduced on the REAL slot 
+          +allocator with a                                              
+        3 +fake GL context. Counts per block: L0 = 100, L1 = 50, L2 (coar
+          +sest) = 10.                                                   
+        4 +"""                                                           
+        5 +                                                              
+        6 +import numpy as np                                            
+        7 +import pytest                                                 
+        8 +                                                              
+        9 +from tests.unit.test_splat_atlas_mode import FakeCtx, _payload
+       10 +                                                              
+       11 +COUNTS = (100, 50, 10)                                        
+       12 +                                                              
+       13 +                                                              
+       14 +def _rig(n, capacity, drawn, monkeypatch, budget=10 ** 6):    
+       15 +    from mindmap.app.viewport_splat_atlas import SplatAtlasMix
+          +in                                                            
+       16 +    from mindmap.app.viewport_splat_bundle import SplatBundleM
+          +ixin, _Bundle                                                 
+       17 +    from mindmap.app.viewport_splat_refine import SplatRefineM
+          +ixin                                                          
+       18 +    from mindmap.render import splatatlas_gpu as gpu          
+       19 +    monkeypatch.setattr(gpu, "vram_slots", lambda *a, **k: Non
+          +e)                                                            
+       20 +                                                              
+       21 +    class Blocks:                                             
+       22 +        pass                                                  
+       23 +    blocks = Blocks()                                         
+       24 +    blocks.n, blocks.counts = n, np.tile(np.array(COUNTS), (n,
+          + 1))                                                          
+       25 +    st = _Bundle("b", "b", None, blocks, 2, 0)                
+       26 +    st.summary, st.budget = {"seat_min_y": 0.0}, budget       
+       27 +    st.drawn[:] = drawn                                       
+       28 +    st.visible = np.ones(n, bool)                             
+       29 +    st.prio = np.arange(n, dtype="f8")              # the last
+          + block matters most                                           
+       30 +                                                              
+       31 +    class VP(SplatRefineMixin, SplatAtlasMixin, SplatBundleMix
+          +in):                                                          
+       32 +        splat_lod_cpu_bytes = 1 << 40                         
+       33 +        splat_sh_degree = 0                                   
+       34 +        requested = ()                                        
+       35 +                                                              
+       36 +        def _bundle_request(self, st, b, lv):                 
+       37 +            self.requested += ((b, lv),)                      
+       38 +                                                              
+       39 +        def update(self):                                     
+       40 +            pass                                              
+     … +115 lines (ctrl+o to expand)
+
+● The baseline is still running, so I'll check whether it's progressing and hold
+  the source edits until it finishes.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Background command "Run the full test suite as a baseline" completed (exit
+  code 0)
+
+● The baseline is clean: 1,257 passed. Before touching source I'll confirm the
+  new tests fail on the current code, then take the "before" replay, with three
+  windows after one load.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The faults reproduce in tests, though the short windows don't trigger the
+  latch, so your recording is the evidence for that one. I'm applying Phase 1
+  now and running tests in parallel from here. · summary
+
+● Bash(cd /c/Users/User/mindMapPython; .venv/Scripts/python.exe - <<'E'
+      def ed(p,*prs):…)
+  ⎿  src/mindmap/assets/splat_atlas.py 93
+     src/mindmap/render/splatatlas_gpu.py 499
+     src/mindmap/app/viewport_splat_atlas.py 501
+     … +50 lines (ctrl+o to expand)
+  ⎿  Updated src\mindmap\assets\splat_atlas.py +12 -1
+      15          self.capacity = int(capacity)
+      16          self._free = [(0, self.capacity)]          # sorted (st
+          art, length)
+      17          self._used = {}                            # key -> [st
+          art, length, last_frame]
+      18 +        self._pinned = set()                       # keys never
+         + evicted by alloc                                              
+      19          # Bumped on every placement change (new range, eviction
+          , free): the
+      20          # atlas draw's sort cache is only valid for the layout 
+          it ran on —
+      21          # a slot moving under a stale order buffer turns recycl
+          ed texels into
+     ...
+      29          e = self._used.get(key)
+      30          return None if e is None else (e[0], e[1])
+      31 
+      32 +    def pin(self, key) -> None:                                
+      33 +        """Exempt a placed record from eviction (an explicit ``
+         +free`` still works)."""                                        
+      34 +        if key in self._used:                                  
+      35 +            self._pinned.add(key)                              
+      36 +                                                               
+      37 +    def is_pinned(self, key) -> bool:                          
+      38 +        return key in self._pinned                             
+      39 +                                                               
+      40      def used(self) -> int:
+      41          return sum(e[1] for e in self._used.values())
+      42 
+     ...
+      54              return None
+      55          start = self._take(length)
+      56          while start is None:
+      48 -            victims = sorted((k for k, e in self._used.items() 
+         -if e[2] < frame),                                              
+      57 +            victims = sorted((k for k, e in self._used.items() 
+         +if e[2] < frame                                                
+      58 +                              and k not in self._pinned),      
+      59                               key=lambda k: self._used[k][2])
+      60              if not victims:
+      61                  return None
+     ...
+      69          e = self._used.pop(key, None)
+      70          if e is None:
+      71              return
+      72 +        self._pinned.discard(key)                              
+      73          self.version += 1
+      74          start, length = e[0], e[1]
+      75          self._free.append((start, length))
+  ⎿  Updated src\mindmap\render\splatatlas_gpu.py +6 -1
+      232              self.attr_err = f"{type(ex).__name__}: {ex}"
+      233          return self.tex_attr
+      234 
+      235 +    def pin(self, key) -> None:                               
+      236 +        """Keep a placed record resident for good (the coarse 
+          +fallback set)."""                                             
+      237 +        self.atlas.pin(key)                                   
+      238 +                                                              
+      239      def all_ready(self, keys) -> bool:
+      240          """True when every listed key is a complete atlas reco
+           rd."""
+      241          return all(self.ready(k) for k in keys)
+     ...
+      267          per-record prune path has always had."""
+      268          gone = 0
+      269          for key in [k for k in self._rec
+      266 -                    if frame - int(self._seen.get(k, -10 ** 9)
+          -) >= int(stalls)]:                                            
+      270 +                    if frame - int(self._seen.get(k, -10 ** 9)
+          +) >= int(stalls)                                              
+      271 +                    and not self.atlas.is_pinned(k)]:         
+      272              self.atlas.free(key)
+      273              self._rec.pop(key, None)
+      274              self._seen.pop(key, None)
+  ⎿  Updated src\mindmap\app\viewport_splat_atlas.py +12 -11
+      48                                      # (short: stranded partials
+           eat the very
+      49                                      # capacity the drawn set ne
+          eds; a band
+      50                                      # flicker inside 12 paints 
+          keeps its slot)
+      51 -# Intake throttle (P1 fix after the BASE-8M bench exposed the s
+         -torm): with the                                                
+      52 -# atlas as the bundle records' only copy, an over-full atlas ev
+         -icts, re-packs                                                 
+      53 -# and RE-SLOTS blend partners every paint — the slot changes fl
+         -ip the live                                                    
+      54 -# tuple, so the global sort re-runs over the whole address spac
+         -e every frame                                                  
+      55 -# (measured static 789 ms). Above HIGH the mirror refuses NEW s
+         -econdary                                                       
+      56 -# records (blend partners, fade-olds, prefetched upgrades) unti
+         -l pressure                                                     
+      57 -# drops below LOW; the drawn + warm set is always served. Block
+         -s then simply                                                  
+      58 -# keep their primary record while tight — slightly firmer bound
+         -aries, never a                                                 
+      59 -# hole or an eviction spiral.                                  
+      51 +# Above HIGH the mirror refuses NEW secondary records (blend pa
+         +rtners, fade-olds,                                             
+      52 +# prefetched UPGRADES) until pressure drops below LOW. Downgrad
+         +es always pass:                                                
+      53 +# they are what lowers the pressure (app/splat_residency.py).  
+      54  # Intake throttle (P1 fix after the BASE-8M bench exposed the s
+          torm, P1.5
+      55  # retune after the LIVE-1.5 freeze: the drawn set + warm off-sc
+          reen + blend
+      56  # partners legitimately occupy ~80 % of capacity, so a latch th
+          at closes at
+     ...
+      170              order.append(key)
+      171              return atlas.ready(key)
+      172 
+      179 -        primaries, secondaries = [], []                       
+      173 +        primaries, secondaries, coarser = [], [], set()       
+      174          for node in nodes:
+      175              if not node.get("_bundle"):
+      176                  continue
+     ...
+      180              if node.get("_role") in SECONDARY_ROLES:
+      181                  secondaries.append((float(node.get("_lod_prio"
+           ) or 0.0),
+      182                                      node.get("_role", "draw"),
+            payload))
+      183 +                if node.get("_down"):                         
+      184 +                    coarser.add(payload["sha"])               
+      185              else:
+      186                  primaries.append(payload)
+      187          secondaries.sort(key=lambda t: -t[0])   # centre of vi
+           ew first
+     ...
+      191              for bst in self._splat_bundles.values():
+      192                  if not bst.complete():
+      193                      continue
+      194 +                for ck in getattr(bst, "coarse", ()):    # the
+          + fallback set: first,                                         
+      195 +                    payload = bst.chunks.get(ck)         # ung
+          +ated, never evicted                                           
+      196 +                    if payload is not None:                   
+     … +13 lines (ctrl+o to expand)
+  ⎿  Updated src\mindmap\app\viewport_splat_bundle.py +7 -2
+      90          self.visible = None                  # per block, last 
+          frame's frustum + depth test
+      91          self.box_mn = self.box_mx = None     # (B, 3) robust bo
+          x per block, pivot-shifted
+      92          self.cull_mn = self.cull_mx = None   # (B, 3) padded cu
+          ll box (bbox + 3σ)
+      93 +        self.seen = None                     # (B,) paint each 
+         +block was last on screen                                       
+      94 +        self.fade = {}                       # block -> (old le
+         +vel, start time)                                               
+      95 +        self.budget = 0                      # splats the last 
+         +fit was given                                                  
+      96          self.used = {}                       # (block, level) -
+          > frame last wanted / drawn
+      97          self.error = None
+      98 
+     ...
+      337              for b, lv in st.prefetch.items():
+      338                  payload = st.chunks.get((b, lv))
+      339                  if payload is not None:
+      337 -                    out.append(self._bundle_node(st, parent, m
+          -odel, mk, (uid, b, "pf"),                                     
+      338 -                                                 payload, True
+          -))                                                            
+      340 +                    node = self._bundle_node(st, parent, model
+          +, mk, (uid, b, "pf"),                                         
+      341 +                                             payload, True)   
+      342 +                    node["_down"] = lv > int(st.drawn[b])    #
+          + frees memory: never gated                                    
+      343 +                    out.append(node)                          
+      344              for b, lv in st.blend_prefetch.items():
+      345                  payload = st.chunks.get((b, lv))
+      346                  if payload is not None:
+  ⎿  Updated src\mindmap\app\viewport_splat_refine.py +17 -19
+      49  from mindmap.assets.culler import aabb_visible, frustum_planes
+      50  from mindmap.app.viewport_splat_atlas import ATLAS_STALL_FRAMES
+      51  from mindmap.app.viewport_splat_bundle import FADE_SECONDS
+      52 +from mindmap.app.splat_residency import DRAWN_SLACK, settle_dra
+         +wn                                                             
+      53  from mindmap.assets.sog_lod_rings import (boundary_radii, fit_r
+          amp_budget,
+      53 -                                          level_need)          
+      54 +                                          level_need, ramp_sele
+         +ct, ramp_total)                                                
+      55  from mindmap.assets.splat_order import separating_order
+      56  from mindmap.render.splatsort import view_resort_needed
+      57  from mindmap.spec_constants import CAMERA
+     ...
+      161                  if fit is not None else True
+      162              stopped = (fit is not None and not moved
+      163                         and fit.get("moved_last", False))
+      163 -            # P5-minimal freeze: the DRAWN mix re-fits at the 
+          -move/settle gates                                             
+      164 -            # (small drags keep the loaded set stable -> no mi
+          -d-drag flicker).                                              
+      165 -            # The governor budget enters via `key`; the SPLAT_
+          -FIT_MIN_S throttle                                            
+      166 -            # bounds mid-move refits (the earlier unthrottled 
+          -mid-move bypass                                               
+      167 -            # flickered; 0.25 s still re-rolled faster than th
+          -e pool could pay).                                            
+      168 -            due = (fit is None or moved or stopped or fit.get(
+          -"key") != key)                                                
+      164 +            # The budget enters via `key`; SPLAT_FIT_MIN_S bou
+          +nds mid-move re-fits.                                         
+      165 +            due = (fit is None or moved or stopped or fit.get(
+          +"key") != key                                                 
+      166 +                   or (ramp_total(st.counts, np.where(vis, fit
+          +["lo"], -1), fit["hi"],                                       
+      167 +                                  np.where(vis, fit["s"], 0.0)
+          +) > DRAWN_SLACK * budget                                      
+      168 +                       and not st.over_budget))               
+      169              throttled = (fit is not None and not stopped
+      170                           and now - fit.get("t", 0.0) < SPLAT_F
+           IT_MIN_S)
+      171              if due and not throttled:
+     ...
+      183                      prev_q=getattr(st, "ramp_q", None), min_le
+           vel=cap,
+      184                      prev_slack=getattr(st, "pin_slack", 0.0))
+      185                  st.pin_slack = slack
+      186 +                # keep a level for EVERY block at this offset:
+          + one that turns                                               
+      187 +                # into view before the next re-fit then loads 
+          +at once                                                       
+      188 +                lo, hi, s = ramp_select(st.counts, need, np.on
+          +es(len(vis), bool), q,                                        
+      189 +                                        min_level=cap, pin_sla
+          +ck=slack)                                                     
+      190                  st.fit = {"view": np.array(view, "f8"), "key":
+            key, "q": q,
+      191                            "lo": lo, "hi": hi, "s": s, "drawn":
+            drawn,
+      192                            "slack": slack, "moved_last": bool(m
+           oved), "t": now}
+     ...
+      195                  drawn = fit["drawn"]
+      196                  slack = fit.get("slack", 0.0)
+      197                  st.fit["moved_last"] = bool(moved)
+     … +39 lines (ctrl+o to expand)
+  ⎿  … +2 files changed
+     src\mindmap\app\splat_residency.py
+     graphify-out\cache\last_query_stamp
+  ⎿  (timeout 5m)
+
+● Two of the three issues were my own slips, a numpy-bool comparison in a test
+  and a line over the size limit. The third is a real bug: while latched,
+  shedding used current pressure, but freed slots return 12 paints late, so it
+  over-shed; it should count what is still referenced. · summary
+
+● Bash(cd /c/Users/User/mindMapPython; .venv/Scripts/python.exe - <<'E'
+      def ed(p,*prs):…)
+  ⎿  F.........
+        [100%]
+     ================================== FAILURES ==========================
+     … +26 lines (ctrl+o to expand)
+  ⎿  Updated src\mindmap\app\splat_residency.py +11 -6
+       99          st.seen = np.full(st.blocks.n, int(frame), np.int64)
+      100      st.seen[vis] = int(frame)
+      101 
+      102 -    pressure = float(atlas.pressure())                        
+      103 -    if pressure > RELEASE_PRESSURE:                           
+      104 -        need = int((pressure - RELEASE_PRESSURE) * atlas.capac
+          -ity)                                                          
+      105 -        for b in release_offscreen(counts, st.drawn, st.level,
+          - st.seen, frame, need):                                       
+      106 -            st.drawn[b] = st.level                            
+      102 +    # Slots come back only ATLAS_STALL_FRAMES paints after a r
+          +ecord is dropped,                                             
+      103 +    # so judge by what is still REFERENCED: current pressure w
+          +ould over-shed.                                               
+      104 +    held = sum(_size(counts, b, st.level) + (_size(counts, b, 
+          +int(st.drawn[b]))                                             
+      105 +               if st.drawn[b] != st.level else 0) for b in ran
+          +ge(st.blocks.n))                                              
+      106 +    held += sum(_size(counts, b, lv) for b, lv in st.prefetch.
+          +items())                                                      
+      107 +    room = int(RELEASE_PRESSURE * atlas.capacity)             
+      108 +    for b in release_offscreen(counts, st.drawn, st.level, st.
+          +seen, frame,                                                  
+      109 +                               held - room):                  
+      110 +        held -= _size(counts, b, int(st.drawn[b]))            
+      111 +        st.drawn[b] = st.level                                
+      112 
+      113      want = np.asarray(want, np.int64)
+      114      live = sum(_size(counts, b, int(st.drawn[b])) for b in np.
+           flatnonzero(vis))
+     ...
+      116      live += sum(_size(counts, b, lv) for b, (lv, _w) in st.ble
+           nd.items())
+      117      over = live - int(DRAWN_SLACK * st.budget) if st.budget el
+           se 0
+      118      if getattr(vp, "_atlas_tight", False):      # memory, not 
+           frame time, is short
+      114 -        over = max(over, int((pressure - RELEASE_PRESSURE) * a
+          -tlas.capacity))                                               
+      119 +        over = max(over, held - room)                         
+      120      dropped = shed(counts, st.drawn, np.where(vis, want, -1),
+           st.prio, ready_of,
+      121                     over)
+      122      for b, lv in dropped.items():
+  ⎿  Updated src\mindmap\app\viewport_splat_atlas.py +1 -2
+      61  # chunk — a far lesser evil than a frozen scene):
+      62  ATLAS_PRESSURE_HIGH = 0.92
+      63  ATLAS_PRESSURE_LOW = 0.80
+      64 -# Cross-fade/blend partner placements per paint (the fb/fo/bpf 
+         -roles). 85                                                     
+      65 -# blend partners alone occupied ~3 M slots that the refinement 
+         -queue needed;                                                  
+      64 +# Cross-fade/blend partner placements per paint (the fb/fo/bpf 
+         +roles):                                                        
+      65  # boundaries outside the cap simply harden until pressure frees
+           room.
+      66  ATLAS_BLEND_CAP = 48
+      67  # Upload-intake window: at most this many SECONDARY records (pr
+          efetches, blend
+  ⎿  Updated tests\unit\test_splat_residency.py +1 -1
+      132          st.visible[:4] = False
+      133          for f in range(4, 80):
+      134              _paint(vp, st, [-1] * 4 + [0], f)
+      135 -        assert (st.drawn[0] == 0) is kept                     
+      135 +        assert bool(st.drawn[0] == 0) is kept                 
+      136          assert st.drawn[4] == 0                     # the visi
+           ble one never pays
+      137 
+      138 
+
+● The test is the real culprit: 60 fake paints finish inside the 0.25 s fade, so
+  the old records are still in use. The trace also shows planned replacements
+  being counted as extra memory, which made every block shed at once, so I'm
+  fixing both. · summary
+
+● Bash(cd /c/Users/User/mindMapPython; .venv/Scripts/python.exe - <<'E'
+      def ed(p,*prs):…)
+  ⎿  ......................................................................
+        [100%]
+     70 passed in 7.77s
+     … +18 lines (ctrl+o to expand)
+  ⎿  Updated src\mindmap\app\splat_residency.py +4 -2
+      103      # so judge by what is still REFERENCED: current pressure w
+           ould over-shed.
+      104      held = sum(_size(counts, b, st.level) + (_size(counts, b,
+           int(st.drawn[b]))
+      105                 if st.drawn[b] != st.level else 0) for b in ran
+           ge(st.blocks.n))
+      106 -    held += sum(_size(counts, b, lv) for b, lv in st.prefetch.
+          -items())                                                      
+      106 +    # upgrades about to arrive need room too; a downgrade REPL
+          +ACES its record                                               
+      107 +    coming = sum(_size(counts, b, lv) for b, lv in st.prefetch
+          +.items()                                                      
+      108 +                 if lv < st.drawn[b])                         
+      109      room = int(RELEASE_PRESSURE * atlas.capacity)
+      110      for b in release_offscreen(counts, st.drawn, st.level, st.
+           seen, frame,
+      109 -                               held - room):                  
+      111 +                               held + coming - room):         
+      112          held -= _size(counts, b, int(st.drawn[b]))
+      113          st.drawn[b] = st.level
+      114 
+  ⎿  Updated tests\unit\test_splat_residency.py +5
+      17      from mindmap.app.viewport_splat_refine import SplatRefineMi
+          xin
+      18      from mindmap.render import splatatlas_gpu as gpu
+      19      monkeypatch.setattr(gpu, "vram_slots", lambda *a, **k: None
+          )
+      20 +    # fake paints take microseconds: a wall-clock fade would ou
+         +tlive the test                                                 
+      21 +    monkeypatch.setattr("mindmap.app.viewport_splat_refine.FADE
+         +_SECONDS", 0.0)                                                
+      22 +    monkeypatch.setattr("mindmap.app.viewport_splat_bundle.FADE
+         +_SECONDS", 0.0)                                                
+      23 
+      24      class Blocks:
+      25          pass
+     ...
+      84      for f in range(4, 60):
+      85          _paint(vp, st, [1] * 9, f)
+      86          assert not _holes(vp, st)
+      87 +        if f == 4:                                  # only as m
+         +any as needed                                                  
+      88 +            assert 0 < sum(st.drawn == 2) < 9                  
+      89      assert list(st.drawn) == [1] * 9
+      90      assert not vp._atlas_tight
+      91 
+  ⎿  (timeout 2m 50s)
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Phase 1 is stable with no holes and faster paints, though the speed gain is
+  muddied by 40 s of loading versus 60 s before. Loading is now the bottleneck
+  with 43–78 blocks waiting, so I'm profiling the decoder before touching the
+  adaptive controller. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Decoding runs 16 records/s outside the app but only about 4 inside it, mostly
+  from reopening WebP textures and maths. I'm doing the cache, table-driven
+  decoder and GPU-ready output work (Phase 3) before Phase 2. · summary
+
+● Bash(cd /c/Users/User/mindMapPython; cat > src/mindmap/assets/sog_fast.py
+      <<'E'
+      """Table-driven decoder for LOD bundle records in atlas draw mode (pool
+      workers).…)
+  ⎿  src/mindmap/assets/sog_lod.py 394
+     src/mindmap/app/viewport_splat_bundle.py 481
+     src/mindmap/app/viewport_splat_refine.py 494
+     … +15 lines (ctrl+o to expand)
+  ⎿  Created src\mindmap\assets\sog_fast.py +155
+        1 +"""Table-driven decoder for LOD bundle records in atlas draw m
+          +ode (pool workers).                                           
+        2 +                                                              
+        3 +``sog_lod.decode_slices`` is the reference: it builds every in
+          +termediate array                                              
+        4 +in f8, slice by slice, then packs. A bundle record only ever n
+          +eeds the three                                                
+        5 +GPU streams, so this one fills those directly. Every quantised
+          + SOG channel is a                                             
+        6 +lookup, so each chunk carries small tables (position 65536 ent
+          +ries per axis,                                                
+        7 +scale / colour / opacity 256, the SH palette already interleav
+          +ed) and a splat                                               
+        8 +costs one gather per stream. Output equals the reference packe
+          +rs' (tests/unit/                                              
+        9 +test_sog_fast.py). The bundle pivot is applied here too, which
+          + leaves the paint                                             
+       10 +thread nothing to do but copy bytes.                          
+       11 +"""                                                           
+       12 +                                                              
+       13 +from __future__ import annotations                            
+       14 +                                                              
+       15 +import hashlib                                                
+       16 +                                                              
+       17 +import numpy as np                                            
+       18 +                                                              
+       19 +from mindmap.assets.sog_lod import SH_C0, SH_COEFFS, _QUAT_IDX
+          +, _inv_log, open_chunk                                        
+       20 +from mindmap.assets.splat_math import _bbox_and_percentiles, _
+          +quant_scale                                                   
+       21 +                                                              
+       22 +#: records above this many splats take their robust box from a
+          +n even sample                                                 
+       23 +STATS_SAMPLE = 65_536                                         
+       24 +_H = np.float32(np.sqrt(0.5))                                 
+       25 +#: output slot j of a quaternion whose dropped component is m 
+          +reads column                                                  
+       26 +#: _QUAT_SRC[m, j] of (rebuilt, packed0, packed1, packed2)    
+       27 +_QUAT_SRC = np.zeros((4, 4), np.int64)                        
+       28 +for _m in range(4):                                           
+       29 +    for _k, _slot in enumerate(_QUAT_IDX[_m]):                
+       30 +        _QUAT_SRC[_m, _slot] = _k + 1                         
+       31 +_PACKED = ((np.arange(256) / 255.0 * 2.0 - 1.0) / np.sqrt(2.0)
+          +).astype("f4")                                                
+       32 +                                                              
+       33 +                                                              
+       34 +class _Tables:                                                
+       35 +    def __init__(self, ch, degree: int):                      
+       36 +        code = np.arange(65536) / 65535.0                     
+       37 +        ax = [_inv_log(ch.mins[k] + ((ch.maxs[k] - ch.mins[k])
+          + or 1.0) * code)                                              
+       38 +              for k in range(3)]                              
+       39 +        # Rx(-90) world fix, as every splat path              
+       40 +        self.pos = [(0, ax[0].astype("f4")), (2, ax[2].astype(
+          +"f4")),                                                       
+     … +115 lines (ctrl+o to expand)
+  ⎿  Created tests\unit\test_sog_fast.py +63
+       1 +"""The table-driven record decoder equals the reference decode 
+         ++ packers."""                                                  
+       2 +                                                               
+       3 +from pathlib import Path                                       
+       4 +                                                               
+       5 +import numpy as np                                             
+       6 +import pytest                                                  
+       7 +                                                               
+       8 +from mindmap.assets.sog_fast import decode_record              
+       9 +from mindmap.assets.sog_lod import decode_slices               
+      10 +from mindmap.assets.sog_lod_blocks import build_blocks         
+      11 +from mindmap.assets.sog_lod_tree import load_lod_index         
+      12 +from mindmap.render.splatpack import pack_core                 
+      13 +                                                               
+      14 +FIX = Path(__file__).resolve().parents[1] / "fixtures" / "sog_l
+         +od_tiny"                                                       
+      15 +                                                               
+      16 +                                                               
+      17 +@pytest.mark.parametrize("degree", [0, 1, 2, 3])               
+      18 +def test_matches_the_reference_decoder(degree):                
+      19 +    index = load_lod_index(FIX / "lod-meta.json")              
+      20 +    refs = build_blocks(index, target=10 ** 9).refs            
+      21 +    for key, rr in refs.items():                               
+      22 +        want = decode_slices(index, rr, degree, "k")           
+      23 +        got = decode_record(index, rr, degree, "k")            
+      24 +        assert got["n"] == want["n"] and got["has_sh"] == want[
+         +"has_sh"]                                                      
+      25 +        assert np.array_equal(got["_pk_core"], pack_core(want))
+      26 +        assert np.array_equal(got["_pk_sh"], want["_pk_sh"])   
+      27 +        a = got["_pk_shape"].reshape(-1, 12).astype("f4")      
+      28 +        b = want["_pk_shape"].reshape(-1, 12).astype("f4")     
+      29 +        assert np.array_equal(a[:, 4:], b[:, 4:])              
+      30 +        assert np.abs(a[:, :4] - b[:, :4]).max() < 2e-3        
+         +# f4 vs f8 maths                                               
+      31 +        for k in ("bbox_min", "bbox_max", "robust_min", "robust
+         +_max"):                                                        
+      32 +            assert np.allclose(got[k], want[k], atol=1e-5), k  
+      33 +                                                               
+      34 +                                                               
+      35 +def test_pivot_shift_equals_shifting_afterwards():             
+      36 +    index = load_lod_index(FIX / "lod-meta.json")              
+      37 +    rr = next(iter(build_blocks(index).refs.values()))         
+      38 +    piv = np.array([1.5, -2.25, 0.125])                        
+      39 +    raw, moved = decode_record(index, rr, 1, "k"), decode_recor
+         +d(index, rr, 1, "k", piv)                                      
+      40 +    assert moved["_shifted"] and not raw["_shifted"]           
+     … +23 lines (ctrl+o to expand)
+  ⎿  Updated src\mindmap\assets\sog_lod.py +31 -12
+      40  #: smallest-three quaternion: which output slots the three pack
+          ed values fill,
+      41  #: for each dropped (largest) component index 0..3 (read-sog.ts
+           QUAT_IDX)
+      42  _QUAT_IDX = np.array([[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2
+          ]])
+      43 -#: Chunk textures are ~6 MB each; the pool keeps a few decoded 
+         -chunks so                                                      
+      44 -#: neighbouring block records (2-7 chunks each, now decoded in 
+         -view-priority                                                  
+      45 -#: order across the scene) share the WebP work instead of re-op
+         -ening it.                                                      
+      46 -_CHUNK_CACHE_MAX = 6                                           
+      43 +#: Decoded chunk textures kept for the next records, in bytes. 
+         +Records are                                                    
+      44 +#: decoded in view-priority order across the scene, and a fine 
+         +chunk holds up to                                              
+      45 +#: ~500 k splats for a ~40 k record: with room for only a few c
+         +hunks nearly                                                   
+      46 +#: every record paid the WebP decode again (over half of the lo
+         +ad time).                                                      
+      47 +CHUNK_CACHE_BYTES = 1 << 30                                    
+      48 +_opening: dict = {}                     # key -> lock of the wo
+         +rker opening it                                                
+      49  _chunks: "OrderedDict[str, ChunkTextures]" = OrderedDict()
+      50  _lock = threading.Lock()
+      51 
+     ...
+      127          self.labels, _, _ = _load_rgba(base / shn["files"][1],
+            n)
+      128          self.shn = True
+      129 
+      130 +    @property                                                 
+      131 +    def nbytes(self) -> int:                                  
+      132 +        arrays = [self.lo, self.hi, self.quats, self.scales, s
+          +elf.sh0]                                                      
+      133 +        if self.shn is not None:                              
+      134 +            arrays += [self.labels, *self.cen_planes]         
+      135 +        return sum(a.nbytes for a in arrays)                  
+      136 +                                                              
+      137      # --------------------------------------------------------
+           ---- decoding
+      138      def decode(self, offset: int, count: int, sh_degree: int =
+            3) -> dict:
+      139          """Payload for splats ``[offset, offset+count)`` of th
+           is chunk."""
+     ...
+      243 
+      244 
+      245  def open_chunk(meta_path) -> ChunkTextures:
+      237 -    """Cached ChunkTextures for a chunk ``meta.json`` (LRU, a 
+          -few chunks).                                                  
+      238 -    Thread-safe: the WebP decode runs outside the lock so pool
+          - workers overlap."""                                          
+      246 +    """Cached ChunkTextures for a chunk ``meta.json`` (LRU by 
+          +bytes).                                                       
+      247 +    Thread-safe: different chunks decode in parallel, one chun
+          +k only once."""                                               
+      248      key = str(Path(meta_path).resolve())
+      249      with _lock:
+      250          ch = _chunks.get(key)
+      251          if ch is not None:
+     … +27 lines (ctrl+o to expand)
+  ⎿  Updated src\mindmap\app\viewport_splat_bundle.py +45 -14
+      35  import numpy as np
+      36 
+      37  from mindmap.assets.glb import AssetError
+      38 +from mindmap.assets.sog_fast import decode_record              
+      39  from mindmap.assets.sog_lod import decode_slices, sample_positi
+          ons
+      40  from mindmap.assets.sog_lod_blocks import build_blocks
+      41  from mindmap.assets.sog_lod_tree import is_bundle_path, load_lo
+          d_index
+     ...
+      43  from mindmap.entities import AssetEntity
+      44  from mindmap.render.matrix import trs
+      45 
+      45 -BUNDLE_WORKERS = 6      # Stage B decode pool (was 4; the 2026-
+         -12-24 flight                                                   
+      46 +BUNDLE_WORKERS = 8      # Stage B decode pool (was 4; the 2026-
+         +12-24 flight                                                   
+      47                          # replay showed the queue, not GL, was 
+          the catch-up
+      48                          # bottleneck during budget refits)
+      49  #: a block that changes level cross-fades old -> new over this 
+          many seconds
+     ...
+      171          refs = st.blocks.refs.get(key)
+      172          if not refs:
+      173              return False
+      173 -        st.futures[key] = self._pool().submit(                
+      174 -            decode_slices, st.index, refs, st.sh_degree,      
+      175 -            f"{st.real}|{block}|{level}|{st.sh_degree}")      
+      174 +        seed = f"{st.real}|{block}|{level}|{st.sh_degree}"    
+      175 +        if self._atlas_mode() == "draw":     # GPU-ready bytes
+          +, shifted on the worker                                       
+      176 +            st.futures[key] = self._pool().submit(            
+      177 +                _decode_ready, st.index, refs, st.sh_degree, s
+          +eed, st.piv)                                                  
+      178 +        else:                                                 
+      179 +            st.futures[key] = self._pool().submit(            
+      180 +                decode_slices, st.index, refs, st.sh_degree, s
+          +eed)                                                          
+      181          return True
+      182 
+      183      def _bundle_record(self, st, block, level):
+     ...
+      271          """Move one decoded record onto the bundle pivot and s
+           eat it."""
+      272          payload = st.raw.pop(key)
+      273          piv = st.piv
+      269 -        payload["center"] = (payload["center"] - piv.astype("f
+          -4")).astype("f4")                                             
+      270 -        for k in _PAYLOAD_SHIFT:                              
+      271 -            payload[k] = (payload[k] - piv).astype("f4")      
+      272 -        pad = _cull_pad(payload)                              
+      273 -        payload["cull_mn"] = (payload["bbox_min"] - pad).astyp
+          -e("f4")                                                       
+      274 -        payload["cull_mx"] = (payload["bbox_max"] + pad).astyp
+          -e("f4")                                                       
+     … +70 lines (ctrl+o to expand)
+  ⎿  Updated src\mindmap\app\viewport_splat_refine.py +13 -9
+      56  from mindmap.render.splatsort import view_resort_needed
+      57  from mindmap.spec_constants import CAMERA
+      58 
+      59 -REFINE_INFLIGHT = 10     # concurrent Stage B decodes per bundl
+         -e (6 could not                                                 
+      60 -                         # pay a full-mix refit: ~100 wanted re
+         -cords land per                                                 
+      61 -                         # gate on the heavy bundle — the fligh
+         -t capture's                                                    
+      62 -                         # stuck storm; supersplat streams far 
+         -more chunks in                                                 
+      63 -                         # parallel by design)                 
+      64 -REFINE_SUBMIT = 6        # new Stage B decodes queued per paint
+      59 +REFINE_INFLIGHT = 16     # concurrent Stage B decodes per bundl
+         +e (2 x the pool)                                               
+      60 +REFINE_SUBMIT = 8        # new Stage B decodes queued per paint
+      61 +MAX_FADES = 16           # level switches cross-fading at once:
+         + more would ripple                                             
+      62 +                         # over the view, and with ATLAS_BLEND_
+         +CAP partners they                                              
+      63 +                         # fill the shader's 64-row fade table 
+         +exactly                                                        
+      64  PRUNE_STALL_FRAMES = 60  # paints a partial upload must sit unt
+          ouched before the
+      65                           # GPU prune releases it (re-entry then
+           resumes, not
+      66                           # restarts from zero — the frustum-fli
+          cker hole fix)
+     ...
+      335          st.blend_prefetch = {}
+      336          blend_todo = []
+      337          before = st.drawn.copy()
+      339 -        for b in range(st.blocks.n):                          
+      338 +        prio = getattr(st, "prio", None)                      
+      339 +        rows = range(st.blocks.n) if prio is None else np.args
+          +ort(-prio, kind="stable")                                     
+      340 +        slots = MAX_FADES - len(st.fade)                      
+      341 +        for b in rows:                                        
+      342 +            b = int(b)                                        
+      343              want = int(levels[b])
+      344              if want < 0:
+      345                  continue                       # off screen: k
+           eep what is drawn
+     ...
+      347              st.used[key] = frame
+      348              if key in st.chunks:
+      349                  if self.chunk_ready(st.chunks[key]["sha"]):
+      347 -                    st.drawn[b] = want           # switch when
+          - ready (stable fit)                                           
+      350 +                    if want != st.drawn[b] and slots > 0:     
+      351 +                        st.drawn[b] = want       # switch when
+          + ready (stable fit)                                           
+      352 +                        slots -= 1                            
+      353                  else:
+      354                      st.prefetch[b] = want
+      355              elif key not in st.failed:         # a permanently
+            failed record must
+     ...
+      374          st.switch_total = getattr(st, "switch_total", 0) + swi
+           tched
+     … +6 lines (ctrl+o to expand)
+  ⎿  … +4 files changed
+     src\mindmap\render\splatatlas_gpu.py
+     src\mindmap\app\viewport_splat_atlas.py
+     tests\unit\test_splat_refine.py
+     +1 more
+  ⎿  (timeout 3m 20s)
+
+● The new decoder matches the reference byte for byte except on quaternions,
+  which differ only by rounding. Next I'm measuring decode throughput and
+  replaying the same segments. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Loading is much better, with waiting blocks down to zero, but frames got
+  slower because more records are now drawn. I'm fixing the ageing-before-check
+  ordering and building the missing Phase 2 controller next. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● I'm swapping the old governor for one that measures frame cost and solves for
+  a fitting count, cutting only when slow frames are evidenced and stopping when
+  cuts don't help. · summary
+
+● Bash(cd /c/Users/User/mindMapPython; cat >
+      src/mindmap/app/splat_lod_control.py <<'E'
+      """Adaptive drawn-splat limit for LOD bundle scenes (no GL, no Qt).…)
+  ⎿  src/mindmap/app/viewport_splat_lod.py 182
+     src/mindmap/app/viewport_splat_lod.py 198
+     src/mindmap/app/lod_osd_text.py 316
+     … +27 lines (ctrl+o to expand)
+  ⎿  Created src\mindmap\app\splat_lod_control.py +102
+        1 +"""Adaptive drawn-splat limit for LOD bundle scenes (no GL, no
+          + Qt).                                                         
+        2 +                                                              
+        3 +There is no fixed budget. Three things decide how much detail 
+          +is drawn:                                                     
+        4 +                                                              
+        5 +* SCREEN SIZE sets the goal: the ramp never asks for levels fi
+          +ner than about one                                            
+        6 +  pixel per splat (``fit_ramp_budget(min_q=0)``), which is ful
+          +l detail.                                                     
+        7 +* VIDEO MEMORY is the hard ceiling: a share of the atlas, itse
+          +lf sized from the                                             
+        8 +  memory the driver reports free.                             
+        9 +* FRAME TIME limits detail only while the camera MOVES, and on
+          +ly once frames                                                
+       10 +  have measurably been slow. The limit is solved from the meas
+          +ured cost per                                                 
+       11 +  splat in one step instead of being hunted for.              
+       12 +                                                              
+       13 +A resting camera goes back to the ceiling, so stills are alway
+          +s full detail.                                                
+       14 +"""                                                           
+       15 +                                                              
+       16 +from __future__ import annotations                            
+       17 +                                                              
+       18 +from collections import deque                                 
+       19 +from statistics import median                                 
+       20 +                                                              
+       21 +#: share of the atlas the drawn set may use; the rest holds th
+          +e pinned coarse                                               
+       22 +#: level, records streaming in and cross-fade partners        
+       23 +CEILING_SHARE = 0.6                                           
+       24 +#: the dense attribute texture holds this many survivors at mo
+          +st                                                            
+       25 +CEILING_MAX = 12_000_000                                      
+       26 +#: detail is never cut below this many splats for the sake of 
+          +frame time                                                    
+       27 +FLOOR = 2_000_000                                             
+       28 +#: part of the target frame assumed not to depend on the splat
+          + count                                                        
+       29 +BASE_SHARE = 0.4                                              
+       30 +SLOW, FAST = 1.25, 0.70         # x target: outside this band 
+          +the limit moves                                               
+       31 +SAMPLES = 4                     # moving frames needed for a v
+          +erdict                                                        
+       32 +STEP_WAIT = 0.4                 # seconds between steps (level
+          +s take time to change)                                        
+       33 +REST_AFTER = 0.3                # seconds without motion = res
+          +ting                                                          
+       34 +STALE_FRAME = 0.5               # a longer gap is an idle paus
+          +e, not a frame                                                
+       35 +MIN_CHANGE = 0.10               # smaller corrections are nois
+          +e                                                             
+       36 +FUTILE_GAIN = 0.10              # a cut must buy this share of
+          + frame time to go on                                          
+       37 +                                                              
+       38 +                                                              
+       39 +def ceiling(capacity: int, configured: int) -> int:           
+       40 +    """Splats that may be drawn at rest: memory, capped by an 
+          +optional number."""                                           
+     … +62 lines (ctrl+o to expand)
+  ⎿  Updated src\mindmap\app\viewport_splat_lod.py +42 -183
+      22 
+      23  from __future__ import annotations
+      24 
+      25 +import numpy as np                                             
+      26 +                                                               
+      27 +from mindmap.app.splat_lod_control import LodController, ceilin
+         +g                                                              
+      28  from mindmap.app.viewport_splats import SPLAT_MIN_PX, _ema
+      29 
+      30  # Fixed gates for SPLAT_DETAIL_LEVELS and survivor budgets for 
+          the adaptive
+     ...
+      40  SPLAT_LOD_STEP = 1.35             # multiplicative step when ou
+          t of band
+      41  SPLAT_LOD_BAND = 1.25             # ±25 % deadband around the b
+          udget
+      42  SPLAT_LOD_COOLDOWN = 2            # survivor samples between ga
+          te steps (1 per 8 paints)
+      40 -#: Frame-time targets for the adaptive modes (ms). The paint in
+         -terval joins the                                               
+      41 -#: survivor ratio on the COARSEN side of the budget governor: a
+         - scene can hold                                                
+      42 -#: its survivor count yet still miss fps (fat quads, overdraw, 
+         -a heavy post                                                   
+      43 -#: chain), and fps is the promise the mode names. Only trusted 
+         -above                                                          
+      44 -#: SPLAT_BUDGET_FLOOR_MS so a vsync cap (16.7 ms at 60 Hz) neve
+         -r reads as lag.                                                
+      45 -SPLAT_DETAIL_MS = {"adaptive60": 16.7, "adaptive120": 8.34}    
+      46 -SPLAT_BUDGET_FLOOR_MS = 22.0      # frame ms below which the fp
+         -s signal is not used                                           
+      47 -#: Budget governor ratchet (flight replay 2026-12-24: a symmetr
+         -ic x1.35 loop                                                  
+      48 -#: with zero cooldown outran the decode pipeline — the mix saw-
+         -toothed 0.8 M                                                  
+      49 -#: <-> 5 M splats at ~8 s, stuck spiked to 160, and the frame t
+         -ime got WORSE                                                  
+      50 -#: than the frozen pin it replaced). Coarsen stays fast (warm r
+         -ecords, no                                                     
+      51 -#: decodes); every refine step is small, waited, and demands re
+         -al headroom on                                                 
+      52 -#: BOTH signals, so the loaded set tracks the camera instead of
+         - chasing it.                                                   
+      53 -SPLAT_BUDGET_RAISE_STEP = 1.12    # quality creep when the fram
+         -e is comfortably fast                                          
+      54 -SPLAT_BUDGET_RAISE_WAIT = 12      # survivor samples (8 paints 
+         -each) between creep steps                                      
+      55 -SPLAT_BUDGET_BAND_UP = 1.6        # raise only under target/1.6
+         - survivors AND no frame lag                                    
+      56 -SPLAT_BUDGET_IDLE_MS = 500.0      # paint gaps past this are id
+         -le repaints, not frame cost                                    
+      57 -#: The fps signal's vsync guard, LEARNED: the paint-interval EM
+         -A bottoms out at                                               
+      58 -#: the display's refresh (60 Hz pin = 16.7 ms), so the LOWEST E
+         -MA seen this                                                   
+      59 -#: session estimates the pin, and lag is measured RELATIVE to i
+         -t — a 13 ms                                                    
+      60 -#: frame on a 120 Hz-capable screen (pin 8.3) coarsens, while t
+         -he same 13 ms                                                  
+      61 -#: on a pinned-16.7 screen is just vsync and does nothing. A fi
+         -xed floor could                                                
+      62 -#: not tell the two machines apart.                            
+      63 -SPLAT_BUDGET_LAG_OVER = 1.35      # coarsen above pin x this (m
+         -in target x 1.5)                                               
+      64 -SPLAT_BUDGET_LAG_ROOM = 1.10      # raise below pin x this (min
+         - target x 1.15)                                                
+      65 -#: Coarsen steps still fire on every survivor sample (8 paints)
+         -: switching                                                    
+      66 -#: coarser rides warm records (no decodes), so the drawn count 
+         -converges to the                                               
+      67 -#: target while orbiting instead of only at settle. Raises are 
+         -the waited side                                                
+     … +221 lines (ctrl+o to expand)
+  ⎿  Updated src\mindmap\app\lod_osd_text.py +3 -3
+      18 
+      19  import numpy as np
+      20 
+      21 -from mindmap.app.viewport_splat_lod import SPLAT_BUDGET_FLOOR  
+      21 +from mindmap.app.splat_lod_control import FLOOR                
+      22 
+      23  BUDGET_FLOOR = 100_000     # absolute ramp-budget floor (viewpo
+          rt_splat_refine)
+      24 
+     ...
+      258      if eff:
+      259          scale = snap["gov"]
+      260          L.append((f"budget cfg {_fmt_n(snap['budget_cfg'])} x 
+           gov {scale:.2f}"
+      261 -                  f" -> eff {_fmt_n(eff)}  (floor {_fmt_n(BUDG
+          -ET_FLOOR)})",                                                 
+      262 -                  "bad" if scale <= SPLAT_BUDGET_FLOOR + 1e-9 
+      261 +                  f" -> eff {_fmt_n(eff)}  (floor {_fmt_n(FLOO
+          +R)})",                                                        
+      262 +                  "bad" if eff <= FLOOR                       
+      263                    else "warn" if scale < 0.6 else "val"))
+      264      flags = flags_for_snap(snap)
+      265      total = 0
+  ⎿  Updated src\mindmap\app\viewport_splat_atlas.py +3 -6
+      46  ATLAS_UPLOAD_SLICE = 2 << 20        # one write; the time cap i
+          s checked between them
+      47  ATLAS_UPLOAD_MS = 3.0               # wall-clock cap per paint
+      48  ATLAS_MAX_BUDGET_RATIO = 2          # capacity cap: 2 x lod_bud
+          get splats
+      49 +ATLAS_MAX_SLOTS = 24_000_000        # beyond it the 12 M surviv
+         +or cap binds anyway                                            
+      50  ATLAS_STALL_FRAMES = 12             # paints an UNREFERENCED pa
+          rtial atlas
+      51                                      # record survives before ag
+          e_out frees it
+      52                                      # (short: stranded partials
+           eat the very
+     ...
+      106          from mindmap.render.splatatlas_gpu import SplatAtlasGp
+           u, bytes_per_splat
+      107          sh = self.splat_sh_degree
+      108          by_cache = splat_gpu_cache_bytes() // bytes_per_splat(
+           sh)
+      108 -        cap = min(by_cache, ATLAS_MAX_BUDGET_RATIO * splat_lod
+          -_budget())                                                    
+      109 +        cap = min(by_cache, ATLAS_MAX_SLOTS, ATLAS_MAX_BUDGET_
+          +RATIO * splat_lod_budget())                                   
+      110          return SplatAtlasGpu(self.ctx, cap, sh)
+      111 
+      112      # --------------------------------------------------------
+           ----- residency
+     ...
+      399          # GPU fill stall -> TDR. Growth re-bakes same-paint (s
+           tale=True).
+      400          tick = int(getattr(self, "_atlas_grow_tick", 0)) + 1
+      401          self._atlas_grow_tick = tick
+      401 -        # Adaptive detail modes feed the budget governor from 
+          -atlas_m, so sample                                            
+      402 -        # it on the governor's 8-paint cadence; fixed modes ke
+          -ep the cheap 30.                                              
+      403 -        from mindmap.app.viewport_splat_lod import SPLAT_DETAI
+          -L_ADAPTIVE                                                    
+      404 -        cadence = 8 if self.splat_detail_mode in SPLAT_DETAIL_
+          -ADAPTIVE else 30                                              
+      405 -        if attr is not None and tick % (300 if atlas.attr_err 
+          -else cadence) == 0:                                           
+      402 +        if attr is not None and tick % (300 if atlas.attr_err 
+          +else 30) == 0:                                                
+      403              try:
+      404                  m = int(np.frombuffer(draw.buf_cmd.read(size=4
+           , offset=4),
+      405                                        "u4")[0])
+  ⎿  Updated src\mindmap\render\splatatlas_gpu.py +2 -1
+      120          # texture growth, per-record uploads and the composito
+           r. A clamped
+      121          # capacity is business-as-usual for the mirror: the pr
+           essure
+      122          # throttle + age_out simply run tighter.
+      123 -        slots = vram_slots(bytes_per_splat(self.sh_degree), fl
+          -oor=1_000_000,                                                
+      123 +        # +28: the order buffer and the sorter's six per-slot 
+          +work arrays                                                   
+      124 +        slots = vram_slots(bytes_per_splat(self.sh_degree) + 2
+          +8, floor=1_000_000,                                           
+      125                             margin_kib=768 * 1024)
+      126          self.vram_clamped = 0
+      127          if slots is not None and slots < int(capacity):
+  ⎿  … +9 files changed
+     src\mindmap\app\viewport_splat_refine.py
+     src\mindmap\app\splat_residency.py
+     src\mindmap\assets\sog_lod_rings.py
+     +6 more
+  ⎿  (timeout 3m 20s)
+
+● One line over again; trimming it. Then the same replay, this time also timing
+  each paint stage on the CPU so I can see what's left.
+
+● Bash(cd /c/Users/User/mindMapPython; .venv/Scripts/python.exe - <<'E'
+      p='src/mindmap/render/splatatlas_gpu.py';
+      s=open(p,encoding='utf8',newline='').read()…)
+  ⎿  176:    def paintGL(self):
+     184:            self._paint_frame(ctx)
+     188:    def _paint_frame(self, ctx):
+     … +42 lines (ctrl+o to expand)
+  ⎿  Updated src\mindmap\render\splatatlas_gpu.py +1 -2
+      333          return out
+      334 
+      335      def read_texel(self, s, lin):
+      336 -        """One texel of stream s by linear texel index (probe 
+          -only — an FBO                                                 
+      337 -        readback, not a per-frame path)."""                   
+      336 +        """One texel of stream s by linear texel index (FBO re
+          +adback: probe only)."""                                       
+      337          x, y, w, h, _ = texel_runs(int(lin), 1, self.w[s])[0]
+      338          raw = self._fbo(s).read(viewport=(x, y, w, h), compone
+           nts=4, dtype="f4")
+      339          return np.frombuffer(raw, "f4").reshape(-1, 4)[0]
+  ⎿  (timeout 2m 50s)
+
+● _bundle_order burns 15–19 ms of CPU per paint for nothing, since the atlas
+  path sorts on the GPU. The controller isn't cutting yet, with the limit stuck
+  at 12 M on 100 ms frames, so I'm pulling its trace next. · summary
+● Bash(cd /c/Users/User/mindMapPython; .venv/Scripts/python.exe - <<'E'
+      p='src/mindmap/app/viewport_splat_refine.py';
+      s=open(p,encoding='utf8',newline='').read(); crlf…)
+  ⎿  493 src/mindmap/app/viewport_splat_refine.py
+     [flight] GL 4.3.0 NVIDIA 617.14 | NVIDIA GeForce RTX 2060/PCIe/SSE2
+     [flight] scene opened, detail=full budget=20,000,000
+     … +23 lines (ctrl+o to expand)
+  ⎿  Updated src\mindmap\app\viewport_splat_refine.py +2 -2
+      308          """Phase 4: re-sequence the bundle draw nodes among th
+           e others by their
+      309          separating planes (assets/splat_order), keeping every
+           other node in place."""
+      310          pos = [k for k, i in enumerate(order) if nodes[i].get(
+           "_bundle")]
+      311 -        if len(pos) < 2:                                      
+      312 -            return order                                      
+      311 +        if len(pos) < 2 or self._atlas_mode() == "draw":      
+      312 +            return order                 # the atlas sorts spl
+          +ats, not blocks                                               
+      313          idx = order[pos]
+      314          lo = centers[idx] - halves[idx]
+      315          hi = centers[idx] + halves[idx]
+  ⎿  (timeout 1m 30s)
+
+● The trace shows the bug: recorded poses arrive at about 10 Hz, so my "moving"
+  check dropped frames where the camera didn't change between two paints. I'll
+  change it to treat the camera as moving if it moved within the last 0.3 s. 
+  · summary
+
+● Bash(cd /c/Users/User/mindMapPython; .venv/Scripts/python.exe - <<'E'
+      p='src/mindmap/app/splat_lod_control.py';
+      s=open(p,encoding='utf8').read()…)
+  ⎿  ..........
+        [100%]
+     10 passed in 0.94s
+     … +37 lines (ctrl+o to expand)
+  ⎿  Updated src\mindmap\app\splat_lod_control.py +7 -4
+      62          self.last = now
+      63          if self.limit is None:
+      64              self.limit = ceil
+      65 +        # Input arrives unevenly (a slow frame may see no mouse
+         + event at all), so                                             
+      66 +        # "in motion" means moved within REST_AFTER, not moved 
+         +since last paint.                                              
+      67 +        in_motion = self.last_move is not None and now - self.l
+         +ast_move <= REST_AFTER                                         
+      68 +        if in_motion and dt is not None and dt < STALE_FRAME:  
+      69 +            self.frames.append(dt * 1000.0)                    
+      70          if moving:
+      66 -            if self.last_move is not None and dt is not None an
+         -d dt < STALE_FRAME \                                           
+      67 -                    and now - dt - self.last_move < 1e-9:    # 
+         -the last paint moved too                                       
+      68 -                self.frames.append(dt * 1000.0)                
+      71              self.last_move = now
+      72 +        if moving or in_motion:                                
+      73              self._step(now, max(1, int(drawn)), ceil)
+      71 -        elif self.last_move is None or now - self.last_move > R
+         -EST_AFTER:                                                     
+      74 +        else:                                                  
+      75              self.limit = ceil
+      76              self.frames.clear()
+      77              self.cut = None
+  ⎿  Updated tests\unit\test_splat_perf_policy.py +8
+      37      assert len(set(trace[len(trace) // 3:])) == 1           # s
+          ettled, then still
+      38 
+      39 
+      40 +def test_uneven_input_still_counts_as_motion():                
+      41 +    """Poses that change only every other paint must not hide s
+         +low frames."""                                                 
+      42 +    ctl = LodController()                                      
+      43 +    for i in range(40):                                        
+      44 +        ctl.tick(i * 0.08, i % 2 == 0, ctl.limit or CEIL, CEIL)
+      45 +    assert ctl.limit < CEIL                                    
+      46 +                                                               
+      47 +                                                               
+      48  def test_rest_returns_to_full_detail_and_short_pauses_do_not():
+      49      ctl = LodController()
+      50      t, trace = _fly(ctl, 5, lambda n: 6 + 3.0 * n / 1e6)
+  ⎿  (timeout 1m 50s)
+
+● The controller fix lifted the window from 13 to 28 fps, but frames still take
+  about 60 ms while records stream in because the decode threads contend with
+  the paint thread for the GIL. Next I'll throttle loading during movement and
+  compare interpreter switch intervals. · summary
+
+● Bash(cd /c/Users/User/mindMapPython; .venv/Scripts/python.exe - <<'E'
+      def ed(p,*prs):…)
+  ⎿  src/mindmap/app/splat_lod_control.py 110
+     src/mindmap/app/viewport_splat_refine.py 498
+     src/mindmap/app/viewport_splat_lod.py 199
+     … +41 lines (ctrl+o to expand)
+  ⎿  Updated src\mindmap\app\splat_lod_control.py +12 -4
+      52          self.last = self.last_move = None
+      53          self.last_step = -1e9
+      54          self.cut = None                          # (ms, drawn) 
+          before the last cut
+      55 +        self.learned = None                      # last limit t
+         +hat motion settled on                                          
+      56 
+      57      def frame_ms(self):
+      58          return median(self.frames) if self.frames else None
+      59 
+      60 +    def in_motion(self, now: float) -> bool:                   
+      61 +        return self.last_move is not None and now - self.last_m
+         +ove <= REST_AFTER                                              
+      62 +                                                               
+      63      def tick(self, now: float, moving: bool, drawn: int, ceil: 
+          int) -> int:
+      64          """Once per paint: the splat limit for this frame."""
+      65          dt = None if self.last is None else now - self.last
+     ...
+      68              self.limit = ceil
+      69          # Input arrives unevenly (a slow frame may see no mouse
+           event at all), so
+      70          # "in motion" means moved within REST_AFTER, not moved 
+          since last paint.
+      67 -        in_motion = self.last_move is not None and now - self.l
+         -ast_move <= REST_AFTER                                         
+      71 +        in_motion = self.in_motion(now)                        
+      72          if in_motion and dt is not None and dt < STALE_FRAME:
+      73              self.frames.append(dt * 1000.0)
+      74          if moving:
+      75 +            if not in_motion and self.learned is not None:     
+      76 +                # setting off again: load nothing extra, but ke
+         +ep what is drawn                                               
+      77 +                # until frames prove slow (a nudge must not coa
+         +rsen the view)                                                 
+      78 +                self.limit = min(self.limit, max(self.learned, 
+         +int(drawn), FLOOR))                                            
+      79              self.last_move = now
+      80          if moving or in_motion:
+      81              self._step(now, max(1, int(drawn)), ceil)
+     ...
+       98                  if drawn < 0.75 * old_drawn and ms > (1.0 - FU
+           TILE_GAIN) * old_ms:
+       99                      return                       # splats are 
+           not what costs the time
+      100              new = max(fit, self.limit / 4.0)
+       93 -            if new < self.limit:                              
+       94 -                self.cut = (ms, drawn)                        
+      101          elif ms < FAST * target and drawn > 0.8 * self.limit:
+      102              new = min(fit, self.limit * 1.5)     # the limit b
+           inds and there is room
+      103          else:
+     ...
+      107              return
+      108          if (ms > target) != (new < self.limit):  # never move 
+           against the evidence
+      109              return
+     … +5 lines (ctrl+o to expand)
+  ⎿  Updated src\mindmap\app\viewport_splat_refine.py +7 -2
+      57  from mindmap.spec_constants import CAMERA
+      58 
+      59  REFINE_INFLIGHT = 16     # concurrent Stage B decodes per bundl
+          e (2 x the pool)
+      60 +REFINE_INFLIGHT_MOVING = 3   # ... while the camera moves: deco
+         +de threads share the                                           
+      61 +                         # interpreter with the paint thread, a
+         +nd a full pool                                                 
+      62 +                         # tripled the frame time of an already
+         + light view                                                    
+      63  REFINE_SUBMIT = 8        # new Stage B decodes queued per paint
+      64  MAX_FADES = 16           # level switches cross-fading at once:
+           more would ripple
+      65                           # over the view, and with ATLAS_BLEND_
+          CAP partners they
+     ...
+      388              # ahead that still need their primary refinement d
+           ecode
+      389              blend_todo = []
+      390          queue += [(b, int(blend_hi[b])) for b in blend_todo]
+      391 +        most = (REFINE_INFLIGHT_MOVING if self.asset_stats.get
+          +("lod_moving")                                                
+      392 +                else REFINE_INFLIGHT)                         
+      393          for b, lv in queue[:REFINE_SUBMIT]:
+      389 -            if len(st.futures) >= REFINE_INFLIGHT:            
+      394 +            if len(st.futures) >= most:                       
+      395                  break
+      396              self._bundle_request(st, b, lv)
+      397          self._cancel_superseded(st, levels, blend_hi, blend_s)
+     ...
+      453              key = (b, lv)
+      454              if key in st.chunks or key in st.failed or key in
+           st.futures:
+      455                  continue
+      451 -            if len(st.futures) >= REFINE_INFLIGHT:            
+      456 +            if len(st.futures) >= REFINE_INFLIGHT_MOVING:     
+      457                  break
+      458              st.used[key] = frame
+      459              self._bundle_request(st, b, lv)
+  ⎿  Updated src\mindmap\app\viewport_splat_lod.py +1
+      90                  b = np.flatnonzero(st.visible)
+      91                  drawn += int(np.maximum(st.counts[b, st.drawn[b
+          ]], 0).sum())
+      92          limit = ctl.tick(now, moving, drawn, ceil)
+      93 +        moving = ctl.in_motion(now)                            
+      94          self._splat_budget_scale = limit / cfg
+      95          s = self.asset_stats
+      96          s["splat_budget_scale"], s["lod_moving"] = round(limit
+          / cfg, 3), int(moving)
+  ⎿  (timeout 3m 20s)
+  ⎿  Referenced file src\mindmap\app\main.py
+  ⎿  Referenced file src\mindmap\app\viewport_lod_osd.py
+  ⎿  Referenced file .opencode\plan\redesignSplatRender.md
+  ⎿  Referenced file src\mindmap\app\viewport_splat_bundle.py
+  ⎿  Referenced file src\mindmap\app\viewport_splat_refine.py
+
+● Throttled loads lifted the windows to 35–39 fps, up from about 12–14, and the
+  shorter switch interval is dropped. Sorting 0.7 M survivors still swings
+  between 7 and 20 ms because the radix passes are sized by the whole slot
+  window, so I'm next checking whether the live splat count can bound them
+  instead. · summary
+
+● Bash(cd /c/Users/User/mindMapPython; grep -n
+      "cmd\.\|num_groups\|WorkGroupID\|uniform"
+      src/mindmap/render/splatsort_passes.py | sed -n 1,60p
+      .venv/Scripts/python.exe…)
+  ⎿  53:uniform int n;
+     60:    if (t != 0u) atomicAdd(cmd.c[1], 1u);                 // surviv
+     ors
+     … +107 lines (ctrl+o to expand)
+  ⎿  Updated src\mindmap\render\splatsort_dense.py +9 -4
+      187 
+      188      def sort_dense(self, n: int, core_tex, w_core: int, model,
+            view, dst,
+      189                     cull, indirect, live, attr_tex, w_attr: int
+           ,
+      190 -                   rows: int, base: int = 0) -> None:         
+      190 +                   rows: int, base: int = 0, most: int | None 
+          += None) -> None:                                              
+      191          """Dense variant of sort_into: bakes attributes for th
+           e survivors of
+      192          the cull into attr_tex (rows x w_attr packed RGBA32F —
+            2 texels, the P2c
+      193          32 B row — per survivor)
+     ...
+      199          — an aligned span around the sorted slot ranges — inst
+           ead of the
+      200          whole address space 0..span. dep/rk stay absolute-slot
+            indexed
+      201          (grown to base+n); cnt/ka/ia and the radix stay in win
+           dow/dense-rank
+      202 -        space, so the deterministic compaction is unchanged.""
+          -"                                                             
+      202 +        space, so the deterministic compaction is unchanged.  
+      203 +                                                              
+      204 +        ``most``: an upper bound on the survivors (the live sp
+          +lats in the                                                   
+      205 +        window). The radix passes are sized by it, not by the 
+          +window: a small                                               
+      206 +        drawn set scattered over a big atlas otherwise pays fo
+          +r the gaps."""                                                
+      207          if n == 0:
+      208              return
+      209          cull = dict(cull)
+     ...
+      211          self._grow(base + n)                 # dep is ABSOLUTE
+           -slot indexed
+      212          self._grow_rk(base + n)
+      213          self._grow_cnt((n + 1023) // 1024)
+      210 -        sgroups = (n + GROUP - 1) // GROUP                    
+      214 +        pairs = max(1, n if most is None else min(n, int(most)
+          +))                                                            
+      215 +        sgroups = (pairs + GROUP - 1) // GROUP                
+      216          self._grow_colpre(sgroups)
+      212 -        self._grow_pairs(n)                                   
+      217 +        self._grow_pairs(pairs)                               
+      218          live.bind_to_storage_buffer(binding=8)
+      219          self.buf_rng.bind_to_storage_buffer(binding=1)
+      220          self.buf_start.bind_to_storage_buffer(binding=3)
+  ⎿  Updated src\mindmap\app\viewport_splat_atlas.py +2 -1
+      430                      sd(count, atlas.tex[0], atlas.w[0], M, vie
+           w,
+      431                         draw.buf_order, cull, indirect=draw.buf
+           _cmd,
+      432                         live=draw.buf_live, attr_tex=attr,
+      433 -                       w_attr=atlas.w_attr, rows=atlas.attr_ro
+          -ws, base=base)                                                
+      433 +                       w_attr=atlas.w_attr, rows=atlas.attr_ro
+          +ws, base=base,                                                
+      434 +                       most=sum(n for _s, n in ranges))       
+      435                  else:
+      436                      # no dense chain (allocation failed): lega
+           cy slot-order
+      437                      # sort, fat draw — drop the attr bundle so
+            no stale bake
+
+  Ran 1 shell command (ctrl+o to expand)
+  ⎿  Plan file referenced (~\.claude\plans\rustling-soaring-lampson.md)
+
+● Bash(cd /c/Users/User/mindMapPython; git diff
+      src/mindmap/render/splatsort_dense.py; grep -n
+      "sgroups\|\"ng\"\|_grow_\|\.run(" src/mindmap/render/splatsort_dense.py;…)
+  ⎿  diff --git a/src/mindmap/render/splatsort_dense.py b/src/mindmap/rende
+     r/splatsort_dense.py
+     index ce892fa..7d8ba02 100644
+     … +121 lines (ctrl+o to expand)
+  ⎿  Updated tests\unit\test_splat_sort_dense.py +8 -1
+      225                  arr[w] |= np.uint32(((1 << hi) - (1 << lo)) &
+           0xFFFFFFFF)
+      226          return ctx.buffer(arr.tobytes())
+      227 
+      228 -    def run(sort_n, base, live, tag):                         
+      228 +    def run(sort_n, base, live, tag, most=None):              
+      229          kw = {"base": base} if base else {}
+      230 +        if most is not None:                                  
+      231 +            kw["most"] = most                                 
+      232          gs.sort_dense(sort_n, core, n, model, view, dst, cull,
+            indirect=cmd,
+      233                        live=live, attr_tex=attr, w_attr=16, row
+           s=rows, **kw)
+      234          m = _read_ic(ctx, cmd)
+     ...
+      250      assert m_win == m_full, f"windowed count {m_win} != {m_ful
+           l}"
+      251      assert np.array_equal(s_win, s_full), \
+      252          "windowed sort drew different attributes/order (orderi
+           ng broke)"
+      253 +    # sizing the radix passes by the live splats, not the gaps
+          + between them,                                                
+      254 +    # must draw exactly the same thing                        
+      255 +    m_cap, _d, s_cap = run(9216 - 1024, 1024, live, "bounded",
+          + most=m_full)                                                 
+      256 +    assert m_cap == m_full and np.array_equal(s_cap, s_full), 
+          +\                                                             
+      257 +        "bounding the passes by live splats changed the drawn 
+          +order"                                                        
+      258      # stale-tag guard: a live set entirely ABOVE the previous 
+           window —
+      259      # old tags live below base and must never be counted or ga
+           thered
+      260      live2 = live_buf([(10240, 10752), (11264, 11776)])
+
+  Ran 6 shell commands (ctrl+o to expand)
+
+● Full suite is green (1,273 passed). I'll split the 87 s shard for next time.
+  Next is the still-camera check.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The still camera reaches full detail in about 8 s with no oscillation. Next
+  I'll check the images and run the determinism and lag probes, since the sort
+  changed.
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● The sort is deterministic, but the lag probe reads 0.149 against a gate of 0,
+  so I'm checking whether my change caused it by comparing against the original
+  commit in a separate worktree. · summary
+
+  Read 1 file, ran 2 shell commands (ctrl+o to expand)
+
+∷ Auto mode allowed a read outside the working directories · set 
+  permissions.blockReadsOutsideWorkingDirectories to true in settings to
+  block such reads
+
+● That gives 0.000 in the original, a real difference, and the resting image
+  shows dark patches at the wall's foot that still need explaining. Next I'm
+  running the determinism probe on both versions and capturing the same still
+  pose from each. · summary
+
+  Read 1 file, ran 2 shell commands · 2 failed (ctrl+o to expand)
+
+● Two causes turned up: after a small nudge the view settles at lower detail
+  (5.0 M against 8.2 M survivors), and a forced re-sort changes some pixels. I'm
+  reading the refine code next to find both. · summary
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● Two separate questions. First, does the re-sort difference come from the data
+  being drawn or from my sort change? I'll compare the sorted buffers directly.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Two real faults showed up: every re-sort gives a different draw order for
+  identical content, which would shimmer as the camera moves, and detail after
+  motion stays history-dependent because the near-pin slack never relaxes. I'm
+  looking into both next. · summary
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● The order buffer holds row numbers that are claimed atomically, so differing
+  hashes may be harmless. What matters is the sequence of attributes actually
+  drawn, so I'll compare that.
+  Ran 2 shell commands (ctrl+o to expand)
+
+● The drawn sequence is bit-identical, so the sort is correct. The difference
+  must come from the fade weight lookup in the draw shader.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The flicker's main cause predates my changes: the compute pass packs splats
+  into random rows, but the draw shader looks up fade weights by atlas slot, so
+  the weights land on the wrong splats. I'm moving the weight application into
+  the compute pass, where the true slot is known. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Bash(cd /c/Users/User/mindMapPython; grep -n "FADE_MAX\|^def _set" -A3
+      src/mindmap/render/splatatlas_gpu.py | head -30; grep -rn "FADE_MAX" src
+      tests --include=*.py…)
+  ⎿  26:from mindmap.render.splatshaders import FADE_MAX
+     27-
+     28-__all__ = ["SplatAtlasGpu", "AtlasDraw", "ATTR_W", "bytes_per_splat
+     … +109 lines (ctrl+o to expand)
+  ⎿  Updated src\mindmap\render\splatattr.py +17
+      29 
+      30  from __future__ import annotations
+      31 
+      32 +import os                                                      
+      33 +                                                               
+      34  import numpy as np
+      35 
+      36  from mindmap.render.splatpack import SH_COEFFS
+     ...
+      41  #: The upstream projector cache is the same shape (half-floats,
+           ~24-32 B).
+      42  TEX_ATTR = 2
+      43 
+      44 +#: rows in the shaders' cross-fade table (the same #define in t
+         +he GLSL)                                                       
+      45 +FADE_MAX = 64                                                  
+      46 +                                                               
+      47 +                                                               
+      48 +def fade_array(ranges):                                        
+      49 +    """Cross-fade table as the shaders read it: ``(rows used, F
+         +ADE_MAX x 4 f32)``                                             
+      50 +    of (slot start, slot end, weight, 0), sorted by start becau
+         +se the lookup is                                               
+      51 +    a binary search. MINDMAP_SPLAT_NOFADE=1 empties it."""     
+      52 +    rows = [] if os.environ.get("MINDMAP_SPLAT_NOFADE") == "1" 
+         +else \                                                         
+      53 +        sorted(ranges, key=lambda r: r[0])[:FADE_MAX]          
+      54 +    arr = np.zeros((FADE_MAX, 4), "f4")                        
+      55 +    for k, (s, e, w) in enumerate(rows):                       
+      56 +        arr[k, :3] = float(s), float(e), float(w)              
+      57 +    return len(rows), arr                                      
+      58 +                                                               
+      59  #: prep-shader file-scope chunk: uniforms + the SH fetch helper
+          . Spliced in
+      60  #: right after the shape sampler declaration of _CS_PREP.
+      61  PREP_ATTR_DECL = """
+  ⎿  Updated src\mindmap\render\splatsort_dense.py +22
+      59  uniform vec2 u_viewport, u_focal;
+      60  uniform float u_near, u_alpha_cut, u_max_radius, u_min_px, u_ma
+          rgin, u_pad_px;
+      61  @ATTRD@
+      62 +#define FADE_MAX 64                                            
+      63 +uniform int u_n_ranges;                   // cross-fade table, 
+         +by atlas SLOT                                                  
+      64 +uniform vec4 u_fade_ranges[FADE_MAX];                          
+      65 +float slot_weight(int si) {               // binary search: ran
+         +ge containing si                                               
+      66 +    if (u_n_ranges <= 0) return 1.0;                           
+      67 +    int lo = 0, hi = u_n_ranges - 1;                           
+      68 +    while (lo < hi) {                                          
+      69 +        int mi = (lo + hi) / 2;                                
+      70 +        if (float(si) >= u_fade_ranges[mi].y) lo = mi + 1; else
+         + hi = mi;                                                      
+      71 +    }                                                          
+      72 +    vec4 fr = u_fade_ranges[lo];                               
+      73 +    return (float(si) >= fr.x && float(si) < fr.y) ? fr.z : 1.0
+         +;                                                              
+      74 +}                                                              
+      75  uint sortable(float f) {
+      76      uint b = floatBitsToInt(f);
+      77      return (b & 0x80000000u) != 0u ? ~b : (b | 0x80000000u);
+     ...
+      103              && abs(cp.y) <= d * (1.0 + 2.0 * mg / u_viewport.y
+           );
+      104      }
+      105      if (!keep) return;
+      106 +    // The cross-fade weight is baked HERE, the last place tha
+          +t knows the slot:                                             
+      107 +    // the draw only sees the dense row, which is claimed in a
+          +rbitrary order.                                               
+      108 +    // Looking the slot table up by row dimmed unrelated splat
+          +s, a different                                                
+      109 +    // set after every sort (shimmer while moving, dark patche
+          +s at rest).                                                   
+      110 +    core.w *= slot_weight(i);                                 
+      111 +    if (core.w < u_alpha_cut) return;                         
+      112      // at_rank NOT "r": the spliced PREP_ATTR_BODY declares fl
+           oat r = quat.w
+      113      // at function scope; a local named r would be shadowed by
+            it (found the
+      114      // hard way: every imageStore collapsed to lin == 4).
+     ...
+      189          cs["u_min_px"].value = float(cull.get("min_px", 0.5))
+      190          cs["u_margin"].value = float(cull.get("margin", 1.0))
+      191          cs["u_pad_px"].value = float(cull.get("pad_px", 0.0))
+      192 +        used, table = fade_array(cull.get("fades") or ())     
+      193 +        cs["u_n_ranges"].value = used                         
+      194 +        cs["u_fade_ranges"].write(table.tobytes())            
+      195          attr_tex.bind_to_image(3, read=False, write=True)
+      196          cs["u_attr"].value = 3
+      197          cs["u_wa"].value = int(w_attr)
+  ⎿  Updated src\mindmap\render\splatshaders.py +5 -19
+      241  # texelFetches, their unpack and a corner offset. Same varying
+           s, so FRAG_SPLAT
+      242  # is shared unchanged (and the exporter keeps shipping VERT_SP
+           LAT for WebGL,
+      243  # which has no compute).
+      244 -# P1.5: the same program draws the GLOBAL ATLAS (slot-indexed 
+          -attr texture),                                                
+      245 -# where in_ord is an atlas slot — so the per-slot u_fade_range
+          -s weight table                                                
+      246 -# lives here too (identical lookup to VERT_SPLAT, same #define
+          -).                                                            
+      244 +# The same program draws the GLOBAL ATLAS, where in_ord is a d
+          +ense survivor ROW,                                            
+      245 +# not a slot: per-slot cross-fade weights cannot be looked up 
+          +here, the prep pass                                           
+      246 +# bakes them into alpha (splatsort_dense).                    
+      247  VERT_SPLAT_ATTR = """
+      248  #version 430
+      249  in vec2 in_corner;                    // quad template, per-ve
+           rtex (-1..1)
+     ...
+      251  uniform sampler2D u_tex_attr;         // RGBA32F, 2 packed tex
+           els/splat
+      252  uniform int u_w_attr;
+      253  uniform vec2 u_viewport;              // px (ndc -> px corner
+           offset)
+      254 -#define FADE_MAX 64                                           
+      255 -uniform int u_n_ranges;               // per-slot cross-fade t
+          -able (atlas draws)                                            
+      256 -uniform vec4 u_fade_ranges[FADE_MAX];                         
+      254  out vec2 v_xy;                        // fragment offset from
+           center, px
+      255  out vec3 v_conic;                     // inverse 2D cov (a, b,
+            c)
+      256  out vec3 v_col;                       // DC + SH sum (P2c 10-b
+           it packed)
+      257  out float v_alpha, v_fogd;
+      261 -out float v_fade;                     // per-slot weight (atla
+          -s), else 1.0                                                  
+      258 +out float v_fade;                     // always 1.0 (see main)
+      259 
+      260  vec4 fetch1(sampler2D t, int lin, int w) {
+      261      return texelFetch(t, ivec2(lin % w, lin / w), 0);
+     ...
+      272                  float((cw >> 20u) & 0x3FFu)) * (sc / 1023.0);
+      273  }
+      274 
+      278 -float slot_weight(int si) {           // binary search: range 
+          -containing slot si                                            
+      279 -    if (u_n_ranges <= 0) return 1.0;                          
+      280 -    int lo = 0, hi = u_n_ranges - 1;                          
+      281 -    while (lo < hi) {                                         
+      282 -        int mid = (lo + hi) / 2;                              
+      283 -        if (float(si) >= u_fade_ranges[mid].y) lo = mid + 1; e
+          -lse hi = mid;                                                 
+      284 -    }                                                         
+      285 -    vec4 r = u_fade_ranges[lo];                               
+      286 -    return (float(si) >= r.x && float(si) < r.y) ? r.z : 1.0; 
+      287 -}                                                             
+     … +8 lines (ctrl+o to expand)
+  ⎿  Updated src\mindmap\app\viewport_splat_atlas.py +4 -2
+      355              self._splat_gpu_timer = GpuTimer(self.ctx)   # opt
+           -in: TIMER=1
+      356          draw = self._atlas_draw_obj
+      357          # per-slot cross-fade weights (level-switch fades + sp
+           atial blends);
+      358 -        # a weight change never invalidates the sort — only th
+          -e live set does                                               
+      358 +        # baked into alpha by the dense prep, so a weight chan
+          +ge re-bakes                                                   
+      359          table = fade_table(members, atlas)
+      360          has_sh = bool(self._splat_payloads[first["sha"]].get("
+           has_sh"))
+      361          eye_np = np.asarray(eye, "f8")
+     ...
+      384          stale = (cache is None or cache["mk"] != key or cache[
+           "live"] != live
+      385                   or (attr is not None
+      386                       and (cache.get("key") is None
+      387 +                          or cache["fades"] != table          
+      388                            or not np.array_equal(cache["key"],
+           ckey)))
+      389                   or (attr is None and (not np.array_equal(cach
+           e["M"], M)
+      390                                         or view_resort_needed(
+     ...
+      423              cull = splat_cull_params(rec, mvp, M, view, (focal
+           , focal), (vw, vh),
+      424                                       max_radius, min_px=min_px
+           , cam_pos=eye,
+      425                                       attr=attr)
+      426 +            cull["fades"] = table                             
+      427              sd = getattr(self._gpu_sorter, "sort_dense", None)
+      428              with stage(self._splat_gpu_timer, "splat_sort_gpu_
+           ms"):
+      429                  if stoch and sd is not None and attr is not No
+           ne:
+     ...
+      446                                                 indirect=draw.b
+           uf_cmd,
+      447                                                 live=draw.buf_l
+           ive)
+      448              self._atlas_sorted = {"mk": key, "live": live, "la
+           yout": atlas.layout,
+      447 -                                  "M": np.array(M, "f8"), "key
+          -": ckey,                                                      
+      449 +                                  "M": np.array(M, "f8"), "key
+          +": ckey, "fades": table,                                      
+      450                                    "dense": sd is not None and
+           attr is not None,
+      451                                    "view": np.array(view, "f8")
+           }
+      452              st["atlas_sorts"] = st.get("atlas_sorts", 0) + 1
+
+● Bash(cat > /tmp/e2.py <<'E'
+      import sys; sys.path.insert(0,sys.argv[1]); from ed import ed…)
+  ⎿  src/mindmap/render/splatattr.py 382
+     src/mindmap/render/splatsort_dense.py 361
+     src/mindmap/render/splatatlas_gpu.py 491 1
+     … +58 lines (ctrl+o to expand)
+  ⎿  Updated src\mindmap\render\splatattr.py +1 -3
+      34  import numpy as np
+      35 
+      36  from mindmap.render.splatpack import SH_COEFFS
+      37 +from mindmap.render.splatshaders import FADE_MAX               
+      38 
+      39  #: u32 words written per splat row: P2c packs the F3 bake into 
+          32 B (2 x
+      40  #: packed RGBA32F texels, words bit-cast via intBitsToFloat) — 
+          f32 ndc.xy/z,
+     ...
+      42  #: The upstream projector cache is the same shape (half-floats,
+           ~24-32 B).
+      43  TEX_ATTR = 2
+      44 
+      44 -#: rows in the shaders' cross-fade table (the same #define in t
+         -he GLSL)                                                       
+      45 -FADE_MAX = 64                                                  
+      45 
+      47 -                                                               
+      46  def fade_array(ranges):
+      47      """Cross-fade table as the shaders read it: ``(rows used, F
+          ADE_MAX x 4 f32)``
+      48      of (slot start, slot end, weight, 0), sorted by start becau
+          se the lookup is
+  ⎿  Updated src\mindmap\render\splatsort_dense.py +1 -1
+      20 
+      21  import numpy as np
+      22 
+      23 -from mindmap.render.splatattr import PREP_ATTR_BODY, PREP_ATTR_
+         -DECL                                                           
+      23 +from mindmap.render.splatattr import PREP_ATTR_BODY, PREP_ATTR_
+         +DECL, fade_array                                               
+      24  from mindmap.render.splatsort_gpu import (GpuSplatSorter, _BITS
+          _DRAW,
+      25                                            _barrier)
+      26  from mindmap.render.splatsort_passes import (GHIST_D, GROUP, IN
+          IT_A, INIT_B,
+  ⎿  Updated src\mindmap\render\splatatlas_gpu.py +7 -16
+      18  from mindmap.assets.splat_atlas import SlotAtlas
+      19  from mindmap.render.glinfo import vram_slots
+      20  from mindmap.render.matrix import mb
+      21 -from mindmap.render.splatattr import TEX_ATTR                  
+      21 +from mindmap.render.splatattr import TEX_ATTR, fade_array      
+      22  from mindmap.render.splatgpu import _depth_mask, _set
+      23  from mindmap.render.splatpack import (TEX_SHAPE, pack_core, pac
+          k_sh, pack_shape,
+      24                                        sh_stride, tile_width)
+      25  from mindmap.render.splatsort import draw_command
+      26 -from mindmap.render.splatshaders import FADE_MAX               
+      26 
+      27  __all__ = ["SplatAtlasGpu", "AtlasDraw", "ATTR_W", "bytes_per_s
+          plat",
+      28             "live_words", "texel_runs"]
+     ...
+      435 
+      436      def fade_uniform(self, p, fade_ranges) -> int:
+      437          """Write the (slot_start, slot_end, weight) cross-fade
+            table into the
+      439 -        drawn program's uniform array; returns entries written
+          -. The table must                                              
+      440 -        be sorted by start (the shader binary-searches it)."""
+      441 -        n = min(len(fade_ranges), FADE_MAX)                   
+      442 -        if n and not _os.environ.get("MINDMAP_SPLAT_NOFADE") =
+          -= "1":                                                        
+      443 -            arr = np.zeros((FADE_MAX, 4), "f4")               
+      444 -            for k in range(n):                                
+      445 -                s, e, w = fade_ranges[k]                      
+      446 -                arr[k] = (float(s), float(e), float(w), 0.0)  
+      447 -            # moderngl exposes the array uniform under its pla
+          -in name (probed:                                              
+      448 -            # prog["u_fade_ranges[0]"] is a KeyError) — one ra
+          -w write covers                                                
+      449 -            # all FADE_MAX entries.                           
+      450 -            _set(p, "u_fade_ranges", raw=arr.tobytes())       
+      451 -        else:                                                 
+      452 -            n = 0                                             
+      438 +        drawn program (slot-indexed draws only: the dense path
+          + bakes the                                                    
+      439 +        weights into alpha); returns entries written."""      
+      440 +        n, arr = fade_array(fade_ranges)                      
+      441 +        # moderngl exposes the array uniform under its plain n
+          +ame: one raw                                                  
+      442 +        # write covers all FADE_MAX entries.                  
+      443 +        _set(p, "u_fade_ranges", raw=arr.tobytes())           
+      444          _set(p, "u_n_ranges", value=int(n))
+      445          return n
+      446 
+  ⎿  Updated src\mindmap\app\viewport_splat_refine.py +6 -3
+      177                  # splats (45 fps ceiling). The searched pin sl
+           ack keeps the
+      178                  # foreground honest while the budget fits, and
+            makes the
+      179                  # budget a real ceiling when it cannot.
+      180 +                # A raised budget searches afresh: slack left 
+          +over from a tighter                                           
+      181 +                # one kept the foreground coarse for good afte
+          +r a camera move.                                              
+      182 +                keep = fit is not None and budget <= fit["key"
+          +][1]                                                          
+      183                  slack, q, lo, hi, s, drawn, st.over_budget = f
+           it_ramp_budget(
+      181 -                    st.counts, need, vis, budget,             
+      182 -                    prev_q=getattr(st, "ramp_q", None), min_le
+          -vel=cap,                                                      
+      183 -                    prev_slack=getattr(st, "pin_slack", 0.0), 
+          -min_q=0.0)                                                    
+      184 +                    st.counts, need, vis, budget, min_level=ca
+          +p, min_q=0.0,                                                 
+      185 +                    prev_q=st.ramp_q if keep else None,       
+      186 +                    prev_slack=st.pin_slack if keep else 0.0) 
+      187                  st.pin_slack = slack
+      188                  # keep a level for EVERY block at this offset:
+            one that turns
+      189                  # into view before the next re-fit then loads 
+           at once
+  ⎿  Updated tests\unit\test_splat_sort_dense.py +38
+      263      fbo.release()
+      264      gs.release()
+      265      ctx.release()
+      266 +                                                              
+      267 +                                                              
+      268 +def test_cross_fade_weight_follows_the_slot_not_the_row():    
+      269 +    """Rows are claimed in arbitrary order, so a weight looked
+          + up by row dimmed                                             
+      270 +    unrelated splats, a different set after every sort: the sh
+          +immer on moving                                               
+      271 +    heavy captures. Baked in the prep pass it must land on its
+          + slot range."""                                               
+      272 +    ctx = _ctx430()                                           
+      273 +    from mindmap.render.splatsort import draw_command         
+      274 +    from mindmap.render.splatsort_dense import GpuDenseSorter 
+      275 +    n = 8192                                                  
+      276 +    _pl, core, _shape, model, view, _mvp, cull = _setup(ctx, n
+          +, seed=33)                                                    
+      277 +    gs = GpuDenseSorter(ctx)                                  
+      278 +    dst = ctx.buffer(reserve=n * 4)                           
+      279 +    live = ctx.buffer(np.full(n // 32, 0xFFFFFFFF, "u4").tobyt
+          +es())                                                         
+      280 +    cmd = ctx.buffer(draw_command(0))                         
+      281 +    attr = ctx.texture((16, n * TEX_ATTR // 16), 4, dtype="f4"
+          +)                                                             
+      282 +    fbo = ctx.framebuffer(color_attachments=[attr])           
+      283 +                                                              
+      284 +    def alpha_by_slot(fades):                                 
+      285 +        gs.sort_dense(n, core, n, model, view, dst, dict(cull,
+          + fades=fades),                                                
+      286 +                      indirect=cmd, live=live, attr_tex=attr, 
+          +w_attr=16, rows=n)                                            
+      287 +        raw = np.frombuffer(fbo.read(components=4, dtype="f4")
+          +, "u4")                                                       
+      288 +        words = raw.reshape(-1, 8)[:, 5]              # packHa
+          +lf(conic c, alpha)                                            
+      289 +        alpha = (words >> 16).astype("u2").view("f2").astype("
+          +f4")                                                          
+      290 +        row_of = np.frombuffer(gs.buf_rk.read(n * 4), "u4")   
+      291 +        return alpha[row_of], _read_ic(ctx, cmd)              
+      292 +                                                              
+      293 +    a, m = alpha_by_slot([])                                  
+      294 +    assert m == n and np.allclose(a, 1.0)                     
+      295 +    a, m = alpha_by_slot([(1024, 2048, 0.25), (5000, 6000, 0.5
+          +)])                                                           
+      296 +    want = np.ones(n, "f4")                                   
+      297 +    want[1024:2048], want[5000:6000] = 0.25, 0.5              
+      298 +    assert m == n and np.allclose(a, want, atol=1e-3)         
+      299 +    _a, m = alpha_by_slot([(0, 4096, 0.0)])                   
+      300 +    assert m == n - 4096, "a fully faded range must not be dra
+          +wn at all"                                                    
+      301 +    fbo.release()                                             
+      302 +    gs.release()                                              
+     … +1 line (ctrl+o to expand)
+  ⎿  … +1 file changed
+     tests\unit\test_splat_refine.py
+
+● The behaviour works, but my slack test only checks source text. I'll replace
+  it with a real one and trim the module back under the limit.
+
+● Bash(cat > /tmp/e3.py <<'E'
+      import sys; sys.path.insert(0,sys.argv[1]); from ed import ed…)
+  ⎿  src/mindmap/app/viewport_splat_refine.py 499
+      tests/unit/test_splat_refine.py | 6 +++---
+      1 file changed, 3 insertions(+), 3 deletions(-)
+     … +83 lines (ctrl+o to expand)
+  ⎿  Updated tests\unit\test_splat_refine.py -16
+      490      assert st.prev is not None and st.prev.shape == (st.blocks
+           .n,)
+      491      assert vp.asset_stats["lod_selected_splats"] >= 0
+      492      assert vp.asset_stats["lod_pin_slack"] >= 0.0
+      493 -                                                              
+      494 -                                                              
+      495 -def test_a_raised_budget_forgets_the_pin_slack_of_the_tighter_
+          -one():                                                        
+      496 -    """After a move the limit rises again; the level mix must 
+          -equal the one a                                               
+      497 -    fresh view gets, not stay coarse in the foreground."""    
+      498 -    from mindmap.assets.sog_lod_rings import fit_ramp_budget  
+      499 -    counts = np.array([[4000, 2000, 1000, 500]] * 8, np.int64)
+      500 -    need = np.array([0.0, 0.0, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5]) 
+      501 -    vis = np.ones(8, bool)                                    
+      502 -    fresh = fit_ramp_budget(counts, need, vis, 17_000, min_q=0
+          -.0)                                                           
+      503 -    tight = fit_ramp_budget(counts, need, vis, 6_000, min_q=0.
+          -0)                                                            
+      504 -    assert tight[0] > fresh[0], "the tight budget must have re
+          -laxed the pin"                                                
+      505 -    from mindmap.app import viewport_splat_refine as R        
+      506 -    import inspect                                            
+      507 -    src = inspect.getsource(R.SplatRefineMixin._bundle_refine)
+      508 -    assert "prev_slack=st.pin_slack if keep else 0.0" in src  
+  ⎿  Updated src\mindmap\app\viewport_splat_refine.py +2 -4
+      76  SPLAT_FIT_DIST = 0.25
+      77  # moving re-fits happen at most every this many seconds (walkin
+          g trips the
+      78  # distance gate every frame; the settle re-fit bypasses the thr
+          ottle).
+      79 -# A 0.6 s trial (flight replay 2026-12-24) measured WORSE track
+         -ing at the                                                     
+      80 -# 16 M budget (stuck p95 151 vs 105): slower refits delay catch
+         --up without                                                    
+      81 -# shrinking the per-refit delta — the fix for the backlog is po
+         -ol throughput                                                  
+      82 -# (REFINE_SUBMIT/INFLIGHT/WORKERS), not a blinder gate.        
+      79 +# A 0.6 s trial (flight replay 2026-12-24) tracked worse: slowe
+         +r refits delay                                                 
+      80 +# catch-up without shrinking the per-refit delta.              
+      81  SPLAT_FIT_MIN_S = 0.25
+      82  # Stability (user report 2026-12-24: flicker while moving + for
+          eground stuck
+      83  # coarse): the DRAWN mix re-fits only at the move/settle gates 
+          above (a stable
+  ⎿  Created tests\unit\test_splat_lod_recovery.py +37
+       1 +"""Detail comes back in full after a camera move (no GL needed)
+         +."""                                                           
+       2 +                                                               
+       3 +import numpy as np                                             
+       4 +                                                               
+       5 +from mindmap.app import viewport_splat_refine as refine        
+       6 +from mindmap.render.matrix import look_at, perspective         
+       7 +from tests.unit.test_splat_refine import bundle, vp  # noqa: F4
+         +01  (fixtures)                                                 
+       8 +                                                               
+       9 +                                                               
+      10 +def test_a_raised_limit_forgets_the_slack_of_the_tighter_one(  
+      11 +        vp, bundle, monkeypatch):  # noqa: F811                
+      12 +    """Moving lowers the limit, which relaxes the near pin. Tha
+         +t slack used to                                                
+      13 +    survive at rest, so the foreground stayed coarse for good (
+         +8.2 M splats                                                   
+      14 +    before a nudge of the camera, 5.0 M after it)."""          
+      15 +    limit, seen = [1_000_000], []                              
+      16 +    real = refine.fit_ramp_budget                              
+      17 +                                                               
+      18 +    def spy(*a, **k):                                          
+      19 +        seen.append((k["prev_slack"], k["prev_q"]))            
+      20 +        return real(*a, **k)                                   
+      21 +                                                               
+      22 +    monkeypatch.setattr(refine, "fit_ramp_budget", spy)        
+      23 +    monkeypatch.setattr(refine, "SPLAT_FIT_MIN_S", 0.0)        
+      24 +    monkeypatch.setattr(vp, "_splat_lod_limit", lambda *_a: lim
+         +it[0],                                                         
+      25 +                        raising=False)                         
+      26 +    eye = np.array([0.0, 0.0, 6.0])                            
+      27 +    view = look_at(eye, np.zeros(3))                           
+      28 +    mvp = perspective(60.0, 1.0, 0.05, 100.0) @ view           
+      29 +    vp._bundle_refine(mvp, view, eye, 600)                     
+      30 +    bundle.pin_slack, bundle.ramp_q = 2.0, 1.5                 
+      31 +    limit[0] = 200_000                                         
+      32 +    vp._bundle_refine(mvp, view, eye, 600)                     
+      33 +    assert seen[-1] == (2.0, 1.5), "a tighter limit keeps its h
+         +ysteresis"                                                     
+      34 +    bundle.pin_slack, bundle.ramp_q = 2.0, 1.5                 
+      35 +    limit[0] = 1_000_000                                       
+      36 +    vp._bundle_refine(mvp, view, eye, 600)                     
+      37 +    assert seen[-1] == (0.0, None), "a raised limit must search
+         + afresh"                                                       
+  ⎿  (timeout 3m 20s)
+
+● Both faults are fixed, with repeated sorts now pixel-identical and detail
+  returning after a nudge. I'm fixing my test next, then redoing the still
+  comparison and the lag probe. · summary
+
+  Read 1 file, ran 2 shell commands · 1 failed (ctrl+o to expand)
+
+● Background command "Fix the test and capture old and new stills of one pose"
+  failed with exit code 1
+
+● Every probe reads 0.0000, including the pair the original code did not fully
+  pass. I'll see why the original-version capture failed.
+
+  Read 1 file, ran 3 shell commands (ctrl+o to expand)
+
+● The dark patches are gone and the still is clean. The partial-frame picture is
+  probably just how the probe captures at 125% scaling, so I'll confirm it in
+  the real app, which also gives true fps. · summary
+
+  Ran 3 shell commands (ctrl+o to expand)
+
+● In the real window it runs at 50–60 fps while moving; the three ~0.5 s spikes
+  line up with my own screenshots. Checking the picture:
+
+  Read 1 file, ran 1 shell command (ctrl+o to expand)
+
+● The real window fills the view correctly and 3D models line up. The limit is
+  now paint CPU at ~12 ms, so I'll profile once for cheap wins.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● One clear win: set_live rebuilds and compares a mask of the entire atlas (3.5
+  ms per paint) whenever any level changes. I'll make it update only the changed
+  ranges.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Bash(cat > /tmp/e4.py <<'E'
+      import re…)
+  ⎿  492
+     --- replaced:
+     def test_live_diff_spans_and_identity():
+     … +23 lines (ctrl+o to expand)
+  ⎿  Updated src\mindmap\render\splatatlas_gpu.py +30 -29
+      363          self._fbos = [None, None, None]
+      364 
+      365 
+      366 -def live_diff(cur, prev):                                     
+      367 -    """(lo, hi) half-open word span covering every word where 
+          -cur differs from                                              
+      368 -    prev, or None when identical / prev is unusable (caller up
+          -loads all)."""                                                
+      369 -    if prev is None or prev.shape != cur.shape:               
+      370 -        return (0, int(cur.size)) if cur.size else None       
+      371 -    ch = np.flatnonzero(cur != prev)                          
+      372 -    if ch.size == 0:                                          
+      373 -        return None                                           
+      374 -    return int(ch[0]), int(ch[-1]) + 1                        
+      366 +def live_patches(ranges, prev, capacity: int):                
+      367 +    """[(first word, words)] turning the live mask of ``prev``
+          + into that of                                                 
+      368 +    ``ranges`` (both sets of (start, length)): only words unde
+          +r a range that came                                           
+      369 +    or went. Rebuilding and comparing the whole mask cost 3.5 
+          +ms per paint on a                                             
+      370 +    24 M-slot atlas, for a change that touches a few blocks.""
+          +"                                                             
+      371 +    if prev is None:                                          
+      372 +        return [(0, live_words(ranges, capacity))]            
+      373 +    out, spans = [], []                                       
+      374 +    for s, n in sorted(set(ranges) ^ set(prev)):              
+      375 +        a, b = int(s) // 32, -(-(int(s) + int(n)) // 32)      
+      376 +        if spans and a <= spans[-1][1]:                       
+      377 +            spans[-1][1] = max(b, spans[-1][1])               
+      378 +        else:                                                 
+      379 +            spans.append([a, b])                              
+      380 +    for a, b in spans:                                        
+      381 +        near = [(s - a * 32, n) for s, n in ranges if s < b * 
+          +32 and s + n > a * 32]                                        
+      382 +        out.append((a, live_words(near, (b - a) * 32)))       
+      383 +    return out                                                
+      384 
+      385 
+      386  class AtlasDraw:
+     ...
+      415                  prog_attr, [(self.corners, "2f", "in_corner")]
+           )
+      416              self.vao_attr.bind(prog_attr["in_ord"].location, "
+           i4",
+      417                                 self.buf_order, "1i", 0, 0, 1,
+           False)
+      409 -        self._prev_live = None                       # last ma
+          -sk, for the diff                                              
+      418 +        self._prev_live = None                       # last ra
+          +nge set, for the patches                                      
+      419          self.mask_pop = self.ranges_sum = 0          # diagnos
+           tics (set_live)
+      420 
+     … +37 lines (ctrl+o to expand)
+  ⎿  Updated tests\unit\test_splat_atlas_mode.py +17 -14
+       86          assert np.array_equal(got, want)
+       87 
+       88 
+       89 -def test_live_diff_spans_and_identity():                      
+       90 -    from mindmap.render.splatatlas_gpu import live_diff, live_
+          -words                                                         
+       91 -    a = live_words([(10, 5)], 256)                            
+       92 -    b = live_words([(10, 5)], 256)                            
+       93 -    assert live_diff(a, None) == (0, a.size)          # first 
+          -call: full upload                                             
+       94 -    assert live_diff(a, b) is None                    # unchan
+          -ged                                                           
+       95 -    mod = a.copy()                                            
+       96 -    mod[5] |= np.uint32(1)                            # one wo
+          -rd edited                                                     
+       97 -    assert live_diff(mod, a) == (5, 6)                        
+       98 -    both = live_words([(10, 5), (200, 4)], 256)       # word 0
+          - unchanged, word 6 set                                        
+       99 -    assert live_diff(both, a) == (6, 7)               # span c
+          -overs just the edit                                           
+      100 -    far = live_words([(5, 4), (200, 4)], 256)         # two ed
+          -ited words                                                    
+      101 -    lo, hi = live_diff(far, a)                                
+      102 -    assert lo == 0 and hi == 7                        # full [
+          -0..200] span                                                  
+       89 +def test_live_patches_rebuild_exactly_the_changed_words():    
+       90 +    from mindmap.render.splatatlas_gpu import live_patches, li
+          +ve_words                                                      
+       91 +    rng = np.random.default_rng(4)                            
+       92 +    cap = 4096                                                
+       93 +    pool = [(s, int(rng.integers(1, 61))) for s in range(0, ca
+          +p, 61)]                                                       
+       94 +    prev, mask = None, np.zeros(cap // 32, "<u4")             
+       95 +    for _ in range(60):                                       
+       96 +        cur = {r for r in pool if rng.random() < 0.6}         
+       97 +        if prev is not None and rng.random() < 0.5:        # u
+          +sual: a small edit                                            
+       98 +            cur = prev ^ {pool[int(rng.integers(len(pool)))]} 
+       99 +        for first, words in live_patches(cur, prev, cap):     
+      100 +            mask[first:first + len(words)] = words            
+      101 +        assert np.array_equal(mask, live_words(sorted(cur), ca
+          +p))                                                           
+      102 +        prev = cur                                            
+      103 +    assert live_patches(prev, prev, cap) == []              # 
+          +unchanged: no upload                                          
+      104 +    one = live_patches({(64, 32)}, set(), 1 << 20)            
+      105 +    assert [(f, len(w)) for f, w in one] == [(2, 1)]          
+      106 
+      107 
+      108  # ------------------------------------------------------------
+            fade table
+
+● That failure is my test's own pool running past capacity, which real atlas
+  ranges can't do. I'll fix it and then run everything.
+
+● Bash(cd /c/Users/User/mindMapPython; sed -i 's/for s in range(0, cap,
+      61)\]/for s in range(0, cap - 61, 61)]/'
+      tests/unit/test_splat_atlas_mode.py; bash /tmp/shard.s…)
+  ⎿  ......................................................................
+     .. [ 17%]
+     ......................................................................
+     … +21 lines (ctrl+o to expand)
+  ⎿  Updated tests\unit\test_splat_atlas_mode.py +1 -1
+      90      from mindmap.render.splatatlas_gpu import live_patches, liv
+          e_words
+      91      rng = np.random.default_rng(4)
+      92      cap = 4096
+      93 -    pool = [(s, int(rng.integers(1, 61))) for s in range(0, cap
+         -, 61)]                                                         
+      93 +    pool = [(s, int(rng.integers(1, 61))) for s in range(0, cap
+         + - 61, 61)]                                                    
+      94      prev, mask = None, np.zeros(cap // 32, "<u4")
+      95      for _ in range(60):
+      96          cur = {r for r in pool if rng.random() < 0.6}
+  ⎿  (timeout 3m 20s)
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● All 1,275 tests pass, and motion runs at about 50 fps in the real window. I'll
+  do the full 174 s run of your command in the background while I write the
+  docs.
+
+  Ran 5 shell commands (ctrl+o to expand)
+
+∷ Opus 5.6's safeguards stopped the response above · continuing once 
+  with that noted
+
+∷ API Error: Opus 5.6's safeguards flagged this message 
+  (https://www.anthropic.com/legal/aup).
+
+  It looked like a request for Claude's internal reasoning. Asking for 
+  its thinking, a context dump or a session transcript can trigger this.
+
+  Double press esc and rewind to before that request, or later messages 
+  can be flagged too. Then:
+  - To save the conversation to a file, run /export.
+  - To hand off work, ask for a summary of what was done and what's 
+  left.
+  - If a new session is flagged too, check CLAUDE.md and skills for an 
+  instruction like this.
+
+  Send feedback with /feedback or learn more: https://code.claude.com/do
+  cs/en/errors#safeguards-flagged-a-request-for-claudes-reasoning
+
+  Details: `[reasoning_extraction]`
+
+  Request ID: req_011CiKohvp5gcKbVD4NdALiH
+
+  Message ID: msg_011CiKoi1rgvHDJS1bCkXK4P
+
+● Background command "Full-length playback of the user's command in the real
+  window" was stopped because the system is running low on memory
+
+∷ Opus 5.6's safeguards stopped the response above · continuing once 
+  with that noted
+
+∷ API Error: Opus 5.6's safeguards flagged this message 
+  (https://www.anthropic.com/legal/aup).
+
+  It looked like a request for Claude's internal reasoning. Asking for 
+  its thinking, a context dump or a session transcript can trigger this.
+
+  Double press esc and rewind to before that request, or later messages 
+  can be flagged too. Then:
+  - To save the conversation to a file, run /export.
+  - To hand off work, ask for a summary of what was done and what's 
+  left.
+  - If a new session is flagged too, check CLAUDE.md and skills for an 
+  instruction like this.
+
+  Send feedback with /feedback or learn more: https://code.claude.com/do
+  cs/en/errors#safeguards-flagged-a-request-for-claudes-reasoning
+
+  Details: `[reasoning_extraction]`
+
+  Request ID: req_011CiKon5qurbxaTQDSVFuAR
+
+  Message ID: msg_011CiKon9MkZb7E7XUdPDhPH

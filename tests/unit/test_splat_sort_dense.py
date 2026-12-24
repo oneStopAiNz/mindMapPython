@@ -225,8 +225,10 @@ def test_dense_windowed_sort_matches_full_span():
                 arr[w] |= np.uint32(((1 << hi) - (1 << lo)) & 0xFFFFFFFF)
         return ctx.buffer(arr.tobytes())
 
-    def run(sort_n, base, live, tag):
+    def run(sort_n, base, live, tag, most=None):
         kw = {"base": base} if base else {}
+        if most is not None:
+            kw["most"] = most
         gs.sort_dense(sort_n, core, n, model, view, dst, cull, indirect=cmd,
                       live=live, attr_tex=attr, w_attr=16, rows=rows, **kw)
         m = _read_ic(ctx, cmd)
@@ -248,11 +250,54 @@ def test_dense_windowed_sort_matches_full_span():
     assert m_win == m_full, f"windowed count {m_win} != {m_full}"
     assert np.array_equal(s_win, s_full), \
         "windowed sort drew different attributes/order (ordering broke)"
+    # sizing the radix passes by the live splats, not the gaps between them,
+    # must draw exactly the same thing
+    m_cap, _d, s_cap = run(9216 - 1024, 1024, live, "bounded", most=m_full)
+    assert m_cap == m_full and np.array_equal(s_cap, s_full), \
+        "bounding the passes by live splats changed the drawn order"
     # stale-tag guard: a live set entirely ABOVE the previous window —
     # old tags live below base and must never be counted or gathered
     live2 = live_buf([(10240, 10752), (11264, 11776)])
     m2, _d2, _s2 = run(11776 - 10240, 10240, live2, "shifted-window")
     assert m2 == 1024, f"stale tags leaked into the shifted window: {m2}"
+    fbo.release()
+    gs.release()
+    ctx.release()
+
+
+def test_cross_fade_weight_follows_the_slot_not_the_row():
+    """Rows are claimed in arbitrary order, so a weight looked up by row dimmed
+    unrelated splats, a different set after every sort: the shimmer on moving
+    heavy captures. Baked in the prep pass it must land on its slot range."""
+    ctx = _ctx430()
+    from mindmap.render.splatsort import draw_command
+    from mindmap.render.splatsort_dense import GpuDenseSorter
+    n = 8192
+    _pl, core, _shape, model, view, _mvp, cull = _setup(ctx, n, seed=33)
+    gs = GpuDenseSorter(ctx)
+    dst = ctx.buffer(reserve=n * 4)
+    live = ctx.buffer(np.full(n // 32, 0xFFFFFFFF, "u4").tobytes())
+    cmd = ctx.buffer(draw_command(0))
+    attr = ctx.texture((16, n * TEX_ATTR // 16), 4, dtype="f4")
+    fbo = ctx.framebuffer(color_attachments=[attr])
+
+    def alpha_by_slot(fades):
+        gs.sort_dense(n, core, n, model, view, dst, dict(cull, fades=fades),
+                      indirect=cmd, live=live, attr_tex=attr, w_attr=16, rows=n)
+        raw = np.frombuffer(fbo.read(components=4, dtype="f4"), "u4")
+        words = raw.reshape(-1, 8)[:, 5]              # packHalf(conic c, alpha)
+        alpha = (words >> 16).astype("u2").view("f2").astype("f4")
+        row_of = np.frombuffer(gs.buf_rk.read(n * 4), "u4")
+        return alpha[row_of], _read_ic(ctx, cmd)
+
+    a, m = alpha_by_slot([])
+    assert m == n and np.allclose(a, 1.0)
+    a, m = alpha_by_slot([(1024, 2048, 0.25), (5000, 6000, 0.5)])
+    want = np.ones(n, "f4")
+    want[1024:2048], want[5000:6000] = 0.25, 0.5
+    assert m == n and np.allclose(a, want, atol=1e-3)
+    _a, m = alpha_by_slot([(0, 4096, 0.0)])
+    assert m == n - 4096, "a fully faded range must not be drawn at all"
     fbo.release()
     gs.release()
     ctx.release()

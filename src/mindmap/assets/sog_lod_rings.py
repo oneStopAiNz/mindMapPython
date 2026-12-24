@@ -178,17 +178,21 @@ def ramp_total(counts, lo, hi, s) -> int:
 
 def fit_ramp_q(counts, need, visible, budget: int, band: float = BLEND_BAND,
                iters: int = 40, prev_q=None, hysteresis: float = Q_HYSTERESIS,
-               min_level=None, pin_slack: float = 0.0):
+               min_level=None, pin_slack: float = 0.0, min_q=None):
     """Smallest ramp offset q whose blended total fits ``budget``, with the
     near pin relaxed by ``pin_slack`` levels (see ``ramp_select``).
 
     Returns ``(q, lo, hi, s, total, over_budget)``. When even the coarsest ramp
     exceeds the budget, ``over_budget`` is True and that coarsest ramp returns.
     ``min_level`` floors the fine end (see ``ramp_select``): nothing is ever
-    picked finer than the cap, so an ample budget stops at the capped level."""
+    picked finer than the cap, so an ample budget stops at the capped level.
+    ``min_q`` bounds the offset from below: 0 stops at the screen-size need (no
+    splats finer than about a pixel), however much budget is left."""
     counts = np.asarray(counts, np.int64)
     levels_n = counts.shape[1]
     lo_q, hi_q = -float(levels_n) - 4.0, float(levels_n) + 4.0   # all finest / all coarsest
+    if min_q is not None:
+        lo_q = max(lo_q, float(min_q))
     sel = ramp_select(counts, need, visible, lo_q, band, min_level=min_level,
                       pin_slack=pin_slack)
     if ramp_total(counts, *sel) <= budget:
@@ -219,7 +223,7 @@ def fit_ramp_q(counts, need, visible, budget: int, band: float = BLEND_BAND,
 
 def fit_ramp_budget(counts, need, visible, budget: int, band: float = BLEND_BAND,
                     iters: int = 40, prev_q=None, hysteresis: float = Q_HYSTERESIS,
-                    min_level=None, prev_slack: float = 0.0):
+                    min_level=None, prev_slack: float = 0.0, min_q=None):
     """Budget fit with a SEARCHED pin slack: the smallest ``pin_slack`` (>=
     ``prev_slack`` while over budget, and back down one level when the fit
     leaves a wide SLACK_RELEASE margin) for which some q meets ``budget``.
@@ -238,12 +242,12 @@ def fit_ramp_budget(counts, need, visible, budget: int, band: float = BLEND_BAND
     while True:
         q, lo, hi, s, total, over = fit_ramp_q(
             counts, need, visible, budget, band, iters, prev_q, hysteresis,
-            min_level, pin_slack=slack)
+            min_level, pin_slack=slack, min_q=min_q)
         if not over:
             if slack > 0.0:
                 t = fit_ramp_q(counts, need, visible, budget, band, iters,
                                prev_q, hysteresis, min_level,
-                               pin_slack=slack - 1.0)
+                               pin_slack=slack - 1.0, min_q=min_q)
                 if not t[5] and t[4] <= SLACK_RELEASE * budget:
                     slack -= 1.0
                     continue

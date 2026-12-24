@@ -30,6 +30,7 @@ on, else ``off``. Legacy env value ``1`` means ``check``.
 from __future__ import annotations
 
 import os
+from time import perf_counter as _perf
 from types import SimpleNamespace
 
 import numpy as np
@@ -42,21 +43,18 @@ from mindmap.render.splatsort import view_resort_needed
 
 ATLAS_ENV = "MINDMAP_SPLAT_ATLAS"
 ATLAS_UPLOAD_BYTES = 16 << 20       # per paint, shared by all atlas writes
+ATLAS_UPLOAD_SLICE = 2 << 20        # one write; the time cap is checked between them
+ATLAS_UPLOAD_MS = 3.0               # wall-clock cap per paint
 ATLAS_MAX_BUDGET_RATIO = 2          # capacity cap: 2 x lod_budget splats
+ATLAS_MAX_SLOTS = 24_000_000        # beyond it the 12 M survivor cap binds anyway
 ATLAS_STALL_FRAMES = 12             # paints an UNREFERENCED partial atlas
                                     # record survives before age_out frees it
                                     # (short: stranded partials eat the very
                                     # capacity the drawn set needs; a band
                                     # flicker inside 12 paints keeps its slot)
-# Intake throttle (P1 fix after the BASE-8M bench exposed the storm): with the
-# atlas as the bundle records' only copy, an over-full atlas evicts, re-packs
-# and RE-SLOTS blend partners every paint — the slot changes flip the live
-# tuple, so the global sort re-runs over the whole address space every frame
-# (measured static 789 ms). Above HIGH the mirror refuses NEW secondary
-# records (blend partners, fade-olds, prefetched upgrades) until pressure
-# drops below LOW; the drawn + warm set is always served. Blocks then simply
-# keep their primary record while tight — slightly firmer boundaries, never a
-# hole or an eviction spiral.
+# Above HIGH the mirror refuses NEW secondary records (blend partners, fade-olds,
+# prefetched UPGRADES) until pressure drops below LOW. Downgrades always pass:
+# they are what lowers the pressure (app/splat_residency.py).
 # Intake throttle (P1 fix after the BASE-8M bench exposed the storm, P1.5
 # retune after the LIVE-1.5 freeze: the drawn set + warm off-screen + blend
 # partners legitimately occupy ~80 % of capacity, so a latch that closes at
@@ -67,8 +65,7 @@ ATLAS_STALL_FRAMES = 12             # paints an UNREFERENCED partial atlas
 # chunk — a far lesser evil than a frozen scene):
 ATLAS_PRESSURE_HIGH = 0.92
 ATLAS_PRESSURE_LOW = 0.80
-# Cross-fade/blend partner placements per paint (the fb/fo/bpf roles). 85
-# blend partners alone occupied ~3 M slots that the refinement queue needed;
+# Cross-fade/blend partner placements per paint (the fb/fo/bpf roles):
 # boundaries outside the cap simply harden until pressure frees room.
 ATLAS_BLEND_CAP = 48
 # Upload-intake window: at most this many SECONDARY records (prefetches, blend
@@ -109,7 +106,7 @@ class SplatAtlasMixin:
         from mindmap.render.splatatlas_gpu import SplatAtlasGpu, bytes_per_splat
         sh = self.splat_sh_degree
         by_cache = splat_gpu_cache_bytes() // bytes_per_splat(sh)
-        cap = min(by_cache, ATLAS_MAX_BUDGET_RATIO * splat_lod_budget())
+        cap = min(by_cache, ATLAS_MAX_SLOTS, ATLAS_MAX_BUDGET_RATIO * splat_lod_budget())
         return SplatAtlasGpu(self.ctx, cap, sh)
 
     # ------------------------------------------------------------- residency
@@ -154,12 +151,8 @@ class SplatAtlasMixin:
             self._atlas_tight = False
         tight = self._atlas_tight and mode == "draw"
         order, payload_of = [], {}
-        # In-flight window counts ONLY the secondary records this paint admits.
-        # Counting atlas-wide partials instead let abandoned blend-partials
-        # (re-stamped by band flicker, aged out only 12 paints later) occupy
-        # every slot, and refinement froze after a handful of upgrades — the
-        # exact stall reported 2026-12-18. Active partials still upload
-        # front-to-back in `order`, so nothing needs the global count.
+        # In-flight window counts ONLY the secondary records this paint admits:
+        # atlas-wide partials once let abandoned ones hold every slot (freeze).
 
         def feed(key, payload, gated: bool) -> bool:
             nonlocal full, skipped
@@ -176,7 +169,7 @@ class SplatAtlasMixin:
             order.append(key)
             return atlas.ready(key)
 
-        primaries, secondaries = [], []
+        primaries, secondaries, coarser = [], [], set()
         for node in nodes:
             if not node.get("_bundle"):
                 continue
@@ -186,6 +179,8 @@ class SplatAtlasMixin:
             if node.get("_role") in SECONDARY_ROLES:
                 secondaries.append((float(node.get("_lod_prio") or 0.0),
                                     node.get("_role", "draw"), payload))
+                if node.get("_down"):
+                    coarser.add(payload["sha"])
             else:
                 primaries.append(payload)
         secondaries.sort(key=lambda t: -t[0])   # centre of view first
@@ -195,6 +190,11 @@ class SplatAtlasMixin:
             for bst in self._splat_bundles.values():
                 if not bst.complete():
                     continue
+                for ck in getattr(bst, "coarse", ()):    # the fallback set: first,
+                    payload = bst.chunks.get(ck)         # ungated, never evicted
+                    if payload is not None:
+                        feed(payload["sha"], payload, False)
+                        atlas.pin(payload["sha"])
                 for b in range(bst.blocks.n):
                     payload = bst.chunks.get((b, int(bst.drawn[b])))
                     if payload is not None and payload["sha"] not in vis_keys:
@@ -232,22 +232,23 @@ class SplatAtlasMixin:
             feed(payload["sha"], payload, True)
             nfade += 1
         for _prio, _role, payload in prefetch:
-            feed(payload["sha"], payload, True)
-        # Upload budget: FINISH started partials first — whatever their
-        # priority — then hand out fresh starts up to the in-flight window.
-        # Priority-ordered heads alone starved while the camera moved (every
-        # paint re-ranked, nothing completed), and gate-before-place let
-        # age_out free partials that refinement still wanted: the two
-        # together froze refinement at 130 pending at 77 % pressure
-        # (2026-12-18 report). Small records that fit the remaining budget
-        # still complete THIS paint (no spin-start hole burst).
+            feed(payload["sha"], payload, payload["sha"] not in coarser)
+        # Upload budget: FINISH started partials first, whatever their priority,
+        # then fresh starts up to the in-flight window. Priority order alone
+        # starved while the camera moved: every paint re-ranked, none completed.
         started = [k for k in order
                    if 0 < atlas._rec[k][0] < atlas._rec[k][1]]
         fresh = [k for k in order if k not in started and not atlas.ready(k)]
+        end = _perf() + ATLAS_UPLOAD_MS / 1000.0
         for key in started + fresh[:ATLAS_INFLIGHT]:
+            while budget > 0 and not atlas.ready(key):
+                got = atlas.upload(key, payload_of[key],
+                                   min(budget, ATLAS_UPLOAD_SLICE))
+                budget = 0 if _perf() >= end else budget - got
+                if got <= 0:
+                    break
             if budget <= 0:
                 break
-            budget -= atlas.upload(key, payload_of[key], budget)
         streaming = any(not atlas.ready(k) for k in order)
         st_stats["atlas_used"] = atlas.atlas.used()
         st_stats["atlas_capacity"] = atlas.capacity
@@ -354,7 +355,7 @@ class SplatAtlasMixin:
             self._splat_gpu_timer = GpuTimer(self.ctx)   # opt-in: TIMER=1
         draw = self._atlas_draw_obj
         # per-slot cross-fade weights (level-switch fades + spatial blends);
-        # a weight change never invalidates the sort — only the live set does
+        # baked into alpha by the dense prep, so a weight change re-bakes
         table = fade_table(members, atlas)
         has_sh = bool(self._splat_payloads[first["sha"]].get("has_sh"))
         eye_np = np.asarray(eye, "f8")
@@ -383,6 +384,7 @@ class SplatAtlasMixin:
         stale = (cache is None or cache["mk"] != key or cache["live"] != live
                  or (attr is not None
                      and (cache.get("key") is None
+                          or cache["fades"] != table
                           or not np.array_equal(cache["key"], ckey)))
                  or (attr is None and (not np.array_equal(cache["M"], M)
                                        or view_resort_needed(
@@ -398,11 +400,7 @@ class SplatAtlasMixin:
         # GPU fill stall -> TDR. Growth re-bakes same-paint (stale=True).
         tick = int(getattr(self, "_atlas_grow_tick", 0)) + 1
         self._atlas_grow_tick = tick
-        # Adaptive detail modes feed the budget governor from atlas_m, so sample
-        # it on the governor's 8-paint cadence; fixed modes keep the cheap 30.
-        from mindmap.app.viewport_splat_lod import SPLAT_DETAIL_ADAPTIVE
-        cadence = 8 if self.splat_detail_mode in SPLAT_DETAIL_ADAPTIVE else 30
-        if attr is not None and tick % (300 if atlas.attr_err else cadence) == 0:
+        if attr is not None and tick % (300 if atlas.attr_err else 30) == 0:
             try:
                 m = int(np.frombuffer(draw.buf_cmd.read(size=4, offset=4),
                                       "u4")[0])
@@ -425,6 +423,7 @@ class SplatAtlasMixin:
             cull = splat_cull_params(rec, mvp, M, view, (focal, focal), (vw, vh),
                                      max_radius, min_px=min_px, cam_pos=eye,
                                      attr=attr)
+            cull["fades"] = table
             sd = getattr(self._gpu_sorter, "sort_dense", None)
             with stage(self._splat_gpu_timer, "splat_sort_gpu_ms"):
                 if stoch and sd is not None and attr is not None:
@@ -433,7 +432,8 @@ class SplatAtlasMixin:
                     sd(count, atlas.tex[0], atlas.w[0], M, view,
                        draw.buf_order, cull, indirect=draw.buf_cmd,
                        live=draw.buf_live, attr_tex=attr,
-                       w_attr=atlas.w_attr, rows=atlas.attr_rows, base=base)
+                       w_attr=atlas.w_attr, rows=atlas.attr_rows, base=base,
+                       most=sum(n for _s, n in ranges))
                 else:
                     # no dense chain (allocation failed): legacy slot-order
                     # sort, fat draw — drop the attr bundle so no stale bake
@@ -446,7 +446,7 @@ class SplatAtlasMixin:
                                                indirect=draw.buf_cmd,
                                                live=draw.buf_live)
             self._atlas_sorted = {"mk": key, "live": live, "layout": atlas.layout,
-                                  "M": np.array(M, "f8"), "key": ckey,
+                                  "M": np.array(M, "f8"), "key": ckey, "fades": table,
                                   "dense": sd is not None and attr is not None,
                                   "view": np.array(view, "f8")}
             st["atlas_sorts"] = st.get("atlas_sorts", 0) + 1

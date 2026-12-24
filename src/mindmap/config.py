@@ -20,11 +20,11 @@ Keys (all optional):
                             the shaders. Default 3 = unchanged behaviour.
     splat.gpu_cache_gb  0.5..64  VRAM budget (GB) for resident Gaussian splat
                             records (LRU). Default 4. Sized for a 6 GB card.
-    splat.lod_budget    100000..20000000  drawn-splat budget for LOD bundles
-                            (sum over all visible chunks). It is a CEILING: when
-                            the near-pinned foreground alone exceeds it, the ramp
-                            relaxes the pins just far enough to fit (pin slack).
-                            Default 6000000.
+    splat.lod_budget    "auto" or 100000..20000000  drawn splats of LOD bundles.
+                            "auto" (default): detail follows screen size, video
+                            memory and, while the camera moves, frame time
+                            (app/splat_lod_control.py). A number is an extra
+                            CEILING on top of that.
     splat.lod_bundles   true/false  load SOG LOD bundles (lod-meta.json). Off by
                             default; when off, a bundle import is quarantined
                             with the reason. Replaces the old MINDMAP_SPLAT_LOD
@@ -88,7 +88,7 @@ LOD_BEHIND_PENALTY_RANGE = (1.0, 10.0)
 LOD_CPU_CACHE_GB_RANGE = (0.25, 32.0)
 OSD_FONT_PX_RANGE = (6, 48)
 ATLAS_MODES = ("auto", "off", "draw", "check")
-_DEFAULTS = {"splat": {"sh_degree": 3, "gpu_cache_gb": 4, "lod_budget": 6_000_000,
+_DEFAULTS = {"splat": {"sh_degree": 3, "gpu_cache_gb": 4, "lod_budget": "auto",
                        "lod_density": 1.0, "lod_bundles": False, "lod_cpu_cache_gb": 2,
                        "lod_behind_penalty": 5.0, "atlas": "auto",
                        "stochastic": False, "stochastic_samples": 64,
@@ -142,13 +142,16 @@ def splat_gpu_cache_bytes(cfg: dict | None = None) -> int:
 
 
 def splat_lod_budget(cfg: dict | None = None) -> int:
-    """Validated ``splat.lod_budget`` (drawn splats per frame, default 6 M)."""
+    """Validated ``splat.lod_budget`` ceiling; "auto" = the top of the range."""
     cfg = cfg if cfg is not None else load_config()
     value = cfg["splat"]["lod_budget"]
     lo, hi = LOD_BUDGET_RANGE
+    if value == "auto":
+        return hi
     if isinstance(value, bool) or not isinstance(value, int) or not lo <= value <= hi:
         raise ValueError(
-            f"splat.lod_budget must be an integer from {lo} to {hi}, got {value!r}")
+            f'splat.lod_budget must be "auto" or an integer from {lo} to {hi}, '
+            f"got {value!r}")
     return value
 
 
