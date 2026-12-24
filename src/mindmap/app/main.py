@@ -271,6 +271,7 @@ def gui(scene: str | None = None, screenshot: str | None = None,
     # "adaptive60"/"adaptive120". The adaptive modes engage the budget governor
     # on LOD bundle scenes (holds the survivor target -> frame rate).
     detail_env = os.environ.get("MINDMAP_SPLAT_DETAIL")
+    print(f"Detail mode: {detail_env}")
     if detail_env:
         win.viewport.set_splat_detail(detail_env)
     # P6 experimental stochastic renderer (opt-in): config splat.stochastic or

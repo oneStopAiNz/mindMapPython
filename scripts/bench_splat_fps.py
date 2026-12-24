@@ -161,6 +161,7 @@ def main(argv=None) -> int:
     t_open = time.perf_counter()
     win.open_scene(args.scene, staged=False)
     detail = os.environ.get("MINDMAP_SPLAT_DETAIL")
+    print(f"Detail mode: {detail}")
     if detail:
         vp.set_splat_detail(detail)
         print(f"[fps] splat detail mode: {vp.splat_detail_mode}")
