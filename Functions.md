@@ -465,13 +465,16 @@ Lighting: two directional lights (pure blue + 0x002288, intensity 3), ambient
   the other nearest orderings are unchanged. Mirrored in the exported
   viewer (`mm-pick.js`).
 - **Splat in front of a splat** (2026-12-25): a click selects the splat asset
-  whose Gaussians are actually **front-most under the cursor**, so an object
+  that is actually **visible under the cursor** (within 8 px), so an object
   capture floating inside an environment capture is selectable even with the
-  eye inside the environment's box (before, the environment always won). Where
-  the two surfaces touch, the smaller asset wins; clicking through a gap in a
+  eye inside the environment's box (before, the environment always won). If
+  both show there, the smaller asset wins; clicking through a gap in a
   splat selects the topic/GLB seen behind it. Where no Gaussian is hit, a
   smaller box beats the bigger one it overlaps. To select the environment,
-  click it anywhere outside the object. Same rule in the exported viewer.
+  click it anywhere outside the object. **Click the same spot again** (view
+  unchanged) to step to the next splat asset underneath — the way to reach one
+  buried in or hidden behind another capture. The exported viewer picks the
+  front-most splat surface and has no click-again stepping.
 - **Shift + left-click**: multi-select, buffered to the **last two** picks —
   this is the ingredient for link creation (§5). The shift-clicked pick ALSO
   becomes the active selection: the gizmo moves to it, its outline goes bright
@@ -3329,7 +3332,7 @@ viewport keys even when the gallery is open beside the 3D view.
 | Screen-space thick lines (`LINE_WIDTH_ROTATE` rotate rings; constant-pixel ribbons) | `src/mindmap/render/thickline.py`, used by `_paint_gizmo` in `src/mindmap/app/viewport_paint.py`; zone-box twin `app/viewport_diag.py` (`_ZONE_VERT`) |
 | Menu bar + controls sheet | `src/mindmap/app/menubar.py` |
 | Keyboard registry | `src/mindmap/app/keymap.py` |
-| Mouse, picking, selection | `src/mindmap/app/viewport.py`, `viewport_pick.py` (splat-vs-topic overlap rule §4; splat-vs-splat `_splat_front` in `viewport_splat_pick.py`, twin `htmlexport/static/mm-pick.js`, tests `tests/unit/test_pick_splat_overlap.py`) |
+| Mouse, picking, selection | `src/mindmap/app/viewport.py`, `viewport_pick.py` (splat-vs-topic overlap rule §4; splat-vs-splat `splat_coverage.py`, click-again `pick_click`, twin `htmlexport/static/mm-pick.js`, tests `tests/unit/test_pick_splat_overlap.py`) |
 | Selection stroke (silhouette mask + post edge) | `src/mindmap/app/viewport_outline.py`, `app/shaders.py` (`FRAG_SEL_OUTLINE`), `viewport_postfx.py` |
 | Link curves + draggable arrow anchors | `src/mindmap/render/procedural.py` (`link_anchor`), `src/mindmap/render/sceneops.py` (`LinkHelperAdapter`, `TransformAdapter` — asset gizmo target, re-exported from `render/gizmo.py`), `viewport_paint.py` (`_rebuild_dynamic`) |
 | Edits: add/delete/duplicate, **links**, tours, camera api | `src/mindmap/app/viewport_actions.py`; selection framing (`f`, §8) `src/mindmap/app/viewport_frame.py` (`FrameMixin`: `sel_bounds`, `_frame_fit_distance`, `frame_selection`; legacy `focus_selection` stays in `viewport_actions.py`, §13); scene save/load split to `src/mindmap/app/viewport_scene.py` (`SceneMixin`, 2026-12-23, §10) |

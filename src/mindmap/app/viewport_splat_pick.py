@@ -43,6 +43,8 @@ import numpy as np
 
 from PySide6.QtCore import Qt
 
+from mindmap.app.splat_coverage import (COVER_MIN, coverage_shares,
+                                        near_ray_rows as _near_ray_rows)
 from mindmap.app.viewport_splat_bundle import is_bundle_path
 from mindmap.app.viewport_splats import SPLAT_NEAR
 from mindmap.app.walk import WALK_TO_RISE
@@ -78,31 +80,6 @@ def _pick_band(tmin, focal_px):
     """Same band rule for the per-payload stage and the cross-payload merge."""
     return max(PICK_BAND_FRAC * tmin,
                PICK_BAND_PX * tmin / max(focal_px, 1e-6))
-
-
-def _near_ray_rows(C, S, AL, A, tv, o, d, focal_px, px_tol, pick_sigma,
-                   alpha_cut):
-    """Row indices that MIGHT pass the exact hit test of ``splat_ray_hits``:
-    the same test in float32 with slack, so only a sliver of a multi-million
-    splat capture pays for the f8 math."""
-    seed = np.eye(3)[int(np.argmin(np.abs(d)))]
-    e1 = np.cross(d, seed)
-    e1 /= max(float(np.linalg.norm(e1)), 1e-12)
-    axes = np.stack([d, e1, np.cross(d, e1)])            # ray frame, rows
-    k = axes @ (tv - o)
-    q = np.asarray(C, "f4") @ (axes @ A).T.astype("f4") + k.astype("f4")
-    perp2 = q[:, 1] * q[:, 1] + q[:, 2] * q[:, 2]
-    slack = 1e-4 * (np.abs(q[:, 0]) + float(np.abs(k).max())) + 1e-6
-    tol = np.maximum(q[:, 0], 0.0) * (px_tol / max(focal_px, 1e-6)) + slack
-    if S is not None and pick_sigma > 0.0:
-        # largest |A| row sum bounds every world semi-axis, hence their mean
-        grow = pick_sigma * float(np.abs(A).sum(0).max()) * 1.001
-        s = np.asarray(S, "f4")
-        tol += grow * np.maximum(np.maximum(s[:, 0], s[:, 1]), s[:, 2])
-    keep = perp2 <= tol * tol
-    if AL is not None:
-        keep &= np.asarray(AL, "f4") > alpha_cut
-    return np.flatnonzero(keep)
 
 
 def splat_ray_hits(payload, model, o, d, focal_px, chunk_rows=PICK_CHUNK,
@@ -262,40 +239,25 @@ class SplatPickMixin:
                              - np.asarray(mn, "f8")) * 0.5))[None, :]
         return float(self._slabs(o, d, ctr - half, ctr + half)[0])
 
-    def _splat_surfaces(self, o, d, nodes):
-        """``{id(node): t}`` of the front-most Gaussian surface each splat
-        ASSET shows under the ray (inf = the ray passes through a gap). A node
-        with nothing resident on the CPU is absent. Blocks are visited front to
-        back and those starting behind the best surface are never scanned."""
-        want = {id(n) for n in nodes}
-        focal = self._splat_focal_px()
-        out, todo = {}, []
+    def _splat_front(self, o, d, nodes, tolerant=True):
+        """The splat asset the user SEES under the ray: ``(node | None,
+        conclusive)`` via app/splat_coverage.py; conclusive False = a capture
+        has nothing resident on the CPU."""
+        sources, seen = [], set()
+        keys = {id(n): i for i, n in enumerate(nodes)}
         for payload, M, node in self._splat_pick_sources():
-            if id(node) in want:
-                out[id(node)] = math.inf
-                t0 = self._splat_bbox_entry(o, d, payload, M)
-                if math.isfinite(t0):
-                    todo.append((t0, len(todo), payload, M, id(node)))
-        front = math.inf
-        for t0, _, payload, M, key in sorted(todo, key=lambda j: j[:2]):
-            if t0 > front + (_pick_band(front, focal) if front < math.inf else 0.0):
-                break
-            for hit in splat_ray_hits(payload, M, o, d, focal):
-                out[key] = min(out[key], hit[0])
-                front = min(front, hit[0])
-        return out
-
-    def _splat_front(self, o, d, nodes):
-        """The splat asset the user SEES under the ray. Surfaces within one
-        pick band read as touching, so the smaller asset wins there (an object
-        lying on a captured floor). Returns ``(node | None, conclusive)``;
-        conclusive False = no surface hit, or some capture is not resident."""
-        ts = self._splat_surfaces(o, d, nodes)
-        front = min(ts.values(), default=math.inf)
-        if not math.isfinite(front):
-            return None, len(ts) == len(nodes)
-        edge = front + _pick_band(front, self._splat_focal_px())
-        pool = [n for n in nodes if ts.get(id(n), math.inf) <= edge]
+            i = keys.get(id(node))
+            if i is None:
+                continue
+            seen.add(i)
+            t0 = self._splat_bbox_entry(o, d, payload, M)
+            if math.isfinite(t0):
+                sources.append((t0, i, payload, M))
+        share = coverage_shares(sources, len(nodes), o, d,
+                                self._splat_focal_px(), tolerant)
+        pool = [n for i, n in enumerate(nodes) if share[i] >= COVER_MIN]
+        if not pool:
+            return None, len(seen) == len(nodes)
         return min(pool, key=lambda n: float(np.prod(n["half"]))), True
 
     def pick_splat(self, x, y):

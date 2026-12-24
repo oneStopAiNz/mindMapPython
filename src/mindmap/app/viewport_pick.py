@@ -224,17 +224,45 @@ class PickMixin:
                 if tn < best_t:
                     best, best_t = ("link", lk), tn
         splats = [s for s in splats if best is None or best_t > s[1]]
+        self._pick_under = [s[2] for s in splats]
         if not splats:
             return best
         # getattr: bare PickMixin stubs (tests) carry no splat payloads
         front = getattr(self, "_splat_front", None) if precise else None
         if front is not None and (best is not None or len(splats) > 1):
-            node, conclusive = front(o, d, [s[2] for s in splats])
+            node, conclusive = front(o, d, [s[2] for s in splats],
+                                     tolerant=best is None)
             if node is not None:
                 return ("asset", node)
             if conclusive and best is not None:
                 return best            # seen through a gap in the splats
         return ("asset", self._splat_box_winner(splats))
+
+    def pick_click(self, x, y, cycle=True):
+        """pick() for a mouse press. Clicking the SAME spot again from the same
+        view steps to the next splat asset under the cursor (smallest first),
+        which is how one buried in another capture is reached. ``cycle`` False
+        (double / shift click) keeps the asset the last press settled on."""
+        cam = (*map(float, self.camera.position()), *map(float, self.camera.target))
+        last = getattr(self, "_pick_last", None)
+        same = (last is not None and last["cam"] == cam and math.hypot(
+                    x - last["x"], y - last["y"]) <= 4.0
+                and last["sel"][1] is self._sel["obj"] is not None)
+        if same and not cycle:
+            return last["sel"]
+        if same and len(last["ring"]) > 1:
+            last["i"] = (last["i"] + 1) % len(last["ring"])
+            last["sel"] = ("asset", last["ring"][last["i"]])
+            return last["sel"]
+        self._pick_under = []
+        sel = self.pick(x, y, precise=True)
+        self._pick_last = None
+        if sel is not None and sel[0] == "asset":
+            rest = sorted((n for n in self._pick_under if n is not sel[1]),
+                          key=lambda n: float(np.prod(n["half"])))
+            self._pick_last = {"x": x, "y": y, "cam": cam, "sel": sel,
+                               "ring": [sel[1], *rest], "i": 0}
+        return sel
 
     def sel_center(self):
         kind, obj = self._sel["kind"], self._sel["obj"]

@@ -197,9 +197,10 @@ def test_gap_in_the_prop_selects_the_environment_behind():
     assert _precise(host)[1]["name"] == "room"
 
 
-def test_touching_surfaces_prefer_the_smaller_asset():
+def test_partly_covered_prop_still_wins_the_click():
     host = _SplatHost([(_room(), [[0.0, 0.0, 205.0]]),
                        (_prop(), [[0.0, 0.0, 200.0]])])
+    host._splat_payloads["room"]["alpha"][:] = 0.5       # thin veil in front
     assert _precise(host)[1]["name"] == "prop"
 
 
@@ -241,3 +242,25 @@ def test_float32_prefilter_never_drops_an_exact_hit():
         rows = _near_ray_rows(p["center"], p["scale"], p["alpha"], M[:3, :3],
                               M[:3, 3], o, d, 600.0, 4.0, 2.0, 0.25)
         assert set(exact) <= set(rows)
+
+
+def test_near_but_invisible_splats_do_not_steal_the_click():
+    # tiny environment splat 3 px off the ray, in front: contributes nothing
+    host = _SplatHost([(_room(), [[1.5, 0.0, 300.0], [0.0, 0.0, -300.0]]),
+                       (_prop(), [[0.0, 0.0, 200.0]])])
+    host._splat_payloads["room"]["scale"][0] = 0.01
+    assert _precise(host)[1]["name"] == "prop"
+
+
+def test_clicking_again_reaches_the_buried_splat():
+    host = _SplatHost([(_room(), [[0.0, 0.0, 300.0]] * 6),
+                       (_prop(), [[0.0, 0.0, 200.0]])])
+    host._sel = {"obj": None}
+
+    def click(cycle=True):
+        sel = host.pick_click(400.0, 300.0, cycle)
+        host._sel = {"obj": sel[1]}
+        return sel[1]["name"]
+    assert [click(), click(), click(False), click()] == ["room", "prop", "prop", "room"]
+    host.camera.target = [0.0, 0.0, 1.0]        # view changed: starts over
+    assert click() == "room"
