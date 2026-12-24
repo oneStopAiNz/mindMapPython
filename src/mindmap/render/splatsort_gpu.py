@@ -167,7 +167,8 @@ void main() {
     atomicMax(rng.r[1], k);
 }
 """.replace("@SENT@", str(CULL_SLOT))).replace("@ATTRD@", PREP_ATTR_DECL) \
-   .replace("@ATTR@", PREP_ATTR_BODY.replace("ATTR_DST", "i"))
+   .replace("@ATTR@", PREP_ATTR_BODY.replace("ATTR_DST", "i")
+            .replace("ATTR_COL", ""))
 
 class GpuSplatSorter:
     """One pipeline for the whole viewport; stateless across payloads —

@@ -128,7 +128,7 @@ def settle_drawn(vp, st, want, frame: int, max_switch: int) -> None:
     # upgrades about to arrive need room too; a downgrade REPLACES its record
     coming = sum(_size(counts, b, lv) for b, lv in st.prefetch.items()
                  if lv < st.drawn[b])
-    room = int(RELEASE_PRESSURE * atlas.capacity)
+    room = int(RELEASE_PRESSURE * atlas.capacity) - getattr(atlas, "reserved", 0)
     for b in release_offscreen(counts, st.drawn, st.level, st.seen, frame,
                                held + coming - room):
         held -= _size(counts, b, int(st.drawn[b]))

@@ -40,9 +40,11 @@ MIN_CHANGE = 0.10               # smaller corrections are noise
 FUTILE_GAIN = 0.10              # a cut must buy this share of frame time to go on
 
 
-def ceiling(capacity: int, configured: int) -> int:
-    """Splats that may be drawn at rest: memory, capped by an optional number."""
-    return max(1, min(int(CEILING_SHARE * capacity), CEILING_MAX, int(configured)))
+def ceiling(capacity: int, configured: int, reserved: int = 0) -> int:
+    """Splats that may be drawn at rest: memory, capped by an optional number.
+    ``reserved``: slots held by whole captures standing in the same scene."""
+    return max(1, min(int(CEILING_SHARE * (capacity - reserved)),
+                      CEILING_MAX - reserved, int(configured)))
 
 
 class LodController:

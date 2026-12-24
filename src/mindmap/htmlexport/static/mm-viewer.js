@@ -458,7 +458,7 @@
       if (e.button === 0) {
         const hit = MM.pick.pick(this.model, this.camera, this.style, x, y,
                                  this.canvas.clientWidth, this.canvas.clientHeight,
-                                 this.flags.linkHelpers);
+                                 this.flags.linkHelpers, this._splatFocal());
         this.applyPick(hit);
       }
     }
@@ -508,7 +508,7 @@
       if (e.ctrlKey && this.splatPivotGesture(x, y)) { e.preventDefault(); return; }
       const hit = MM.pick.pick(this.model, this.camera, this.style, x, y,
                                this.canvas.clientWidth, this.canvas.clientHeight,
-                               this.flags.linkHelpers);
+                               this.flags.linkHelpers, this._splatFocal());
       if (!hit) return;                 /* ground marker moves are edits */
       this.applyPick(hit);
       const dest = MM.pick.selTopCenter(hit);

@@ -20,47 +20,17 @@ from mindmap.render.glinfo import vram_slots
 from mindmap.render.matrix import mb
 from mindmap.render.splatattr import TEX_ATTR, fade_array
 from mindmap.render.splatgpu import _depth_mask, _set
+from mindmap.render.splatlive import LiveMask, live_patches, live_words
 from mindmap.render.splatpack import (TEX_SHAPE, pack_core, pack_sh, pack_shape,
                                       sh_stride, tile_width)
 from mindmap.render.splatsort import draw_command
 
 __all__ = ["SplatAtlasGpu", "AtlasDraw", "ATTR_W", "bytes_per_splat",
-           "live_words", "texel_runs"]
+           "live_patches", "live_words", "texel_runs"]
 
 #: P1.5 dense attribute texture width (texels). Fixed so growing rows never
 #: changes u_w_attr; 8192 keeps every row's 2 texels inside one texture tile.
 ATTR_W = 8192
-
-
-def live_words(ranges, capacity: int) -> np.ndarray:
-    """u32 words, bit i set when slot i lies in one of (start, length) ranges:
-    the live mask the global sort reads (GpuSplatSorter.sort_into(live=...)).
-    Built word-wise (range boundaries + two slice fills), never a bool array
-    per slot: a 16 M-slot rebuild must not allocate 16 MB per paint."""
-    cap = max(0, int(capacity))
-    nw = -(-cap // 32)
-    out = np.zeros(nw, "<u4")
-    if not nw:
-        return out
-    for start, length in ranges:
-        s, e = max(0, int(start)), min(cap, int(start) + int(length))
-        if s >= e:
-            continue
-        ws, we = s // 32, -(-e // 32)
-        if we - ws == 1:                                   # one word, partial bits
-            out[ws] |= np.uint32((((1 << (e - s)) - 1) << (s - ws * 32)) & 0xFFFFFFFF)
-            continue
-        lo = s - ws * 32
-        if lo:                                             # left boundary word
-            out[ws] |= np.uint32((0xFFFFFFFF << lo) & 0xFFFFFFFF)
-            ws += 1
-        hi = e - (we - 1) * 32                             # bits in the right word
-        top = we if hi == 32 else we - 1                   # right word: full or partial
-        if top > ws:                                       # full interior words
-            out[ws:top] = np.uint32(0xFFFFFFFF)
-        if hi < 32:
-            out[we - 1] |= np.uint32((1 << hi) - 1)
-    return out
 
 
 def texel_runs(first: int, count: int, width: int):
@@ -369,26 +339,6 @@ class SplatAtlasGpu:
         self._fbos = [None, None, None]
 
 
-def live_patches(ranges, prev, capacity: int):
-    """[(first word, words)] turning the live mask of ``prev`` into that of
-    ``ranges`` (both sets of (start, length)): only words under a range that came
-    or went. Rebuilding and comparing the whole mask cost 3.5 ms per paint on a
-    24 M-slot atlas, for a change that touches a few blocks."""
-    if prev is None:
-        return [(0, live_words(ranges, capacity))]
-    out, spans = [], []
-    for s, n in sorted(set(ranges) ^ set(prev)):
-        a, b = int(s) // 32, -(-(int(s) + int(n)) // 32)
-        if spans and a <= spans[-1][1]:
-            spans[-1][1] = max(b, spans[-1][1])
-        else:
-            spans.append([a, b])
-    for a, b in spans:
-        near = [(s - a * 32, n) for s, n in ranges if s < b * 32 and s + n > a * 32]
-        out.append((a, live_words(near, (b - a) * 32)))
-    return out
-
-
 class AtlasDraw:
     """One instanced draw over the atlas (plan phase 4 step 3, P1/P1.5 of
     redesignSplatRender.md): the order buffer holds atlas slot indices written
@@ -407,7 +357,7 @@ class AtlasDraw:
         self.capacity = cap
         self.corners = ctx.buffer(np.array([-1, -1, 1, -1, -1, 1, 1, 1], "f4").tobytes())
         self.buf_order = ctx.buffer(reserve=cap * 4)
-        self.buf_live = ctx.buffer(reserve=-(-cap // 32) * 4)
+        self.masks = [LiveMask(ctx, cap)]            # one per model group
         self.buf_cmd = ctx.buffer(draw_command(0))
         self.vao = ctx.vertex_array(prog, [(self.corners, "2f", "in_corner")])
         self.vao.bind(prog["in_ord"].location, "i4", self.buf_order, "1i", 0, 0, 1, False)
@@ -421,24 +371,20 @@ class AtlasDraw:
                 prog_attr, [(self.corners, "2f", "in_corner")])
             self.vao_attr.bind(prog_attr["in_ord"].location, "i4",
                                self.buf_order, "1i", 0, 0, 1, False)
-        self._prev_live = None                       # last range set, for the patches
         self.mask_pop = self.ranges_sum = 0          # diagnostics (set_live)
 
-    def set_live(self, ranges) -> int:
-        """Update the live-mask buffer from (start, length) slot ranges,
-        uploading only the words that changed since the last call.
-        Returns the bytes written (0 when the mask is unchanged)."""
-        self.ranges_sum = self.mask_pop = sum(int(n) for _s, n in ranges)
+    def set_live(self, groups) -> int:
+        """Point one live mask per model group at that group's (start, length)
+        slot ranges, uploading only the words that changed since the last call.
+        Returns the bytes written (0 when nothing changed)."""
+        while len(self.masks) < len(groups):
+            self.masks.append(LiveMask(self.ctx, self.capacity))
+        self.ranges_sum = self.mask_pop = sum(int(n) for g in groups for _s, n in g)
         if _os.environ.get("MINDMAP_SPLAT_PROFILE") == "1":
             # diagnostic: count the bits instead of trusting the sum
-            self.mask_pop = int(np.unpackbits(
-                live_words(ranges, self.capacity).view(np.uint8)).sum())
-        sent = 0
-        for first, words in live_patches(ranges, self._prev_live, self.capacity):
-            self.buf_live.write(words.tobytes(), offset=first * 4)
-            sent += words.nbytes
-        self._prev_live = frozenset(ranges)
-        return sent
+            self.mask_pop = sum(int(np.unpackbits(
+                live_words(g, self.capacity).view(np.uint8)).sum()) for g in groups)
+        return sum(m.set(g) for m, g in zip(self.masks, groups))
 
     def fade_uniform(self, p, fade_ranges) -> int:
         """Write the (slot_start, slot_end, weight) cross-fade table into the
@@ -490,8 +436,8 @@ class AtlasDraw:
         self.ctx.disable(moderngl.BLEND)
 
     def release(self):
-        for obj in (self.corners, self.buf_order, self.buf_live, self.buf_cmd,
-                    self.vao, self.vao_attr):
+        for obj in (self.corners, self.buf_order, self.buf_cmd,
+                    self.vao, self.vao_attr, *self.masks):
             try:
                 obj.release()
             except Exception:

@@ -405,6 +405,7 @@ class SplatBundleMixin:
         if node is None:
             node = st.pseudo[key] = {"kind": "splat", "name": f"{parent.get('name')}#{key[1]}"}
         node["_model"] = model
+        node["_owner"] = parent              # click-select resolves chunk -> asset
         node["_prefetch"] = prefetch
         node["_bundle"] = True
         # atlas priority class (app/viewport_splat_atlas.py): the block's drawn

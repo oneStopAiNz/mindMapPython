@@ -313,7 +313,7 @@
       const pg = a.pg;
       if (!pg || !pg.centers) continue;
       if (pg.bboxMin && pg.bboxMax) {
-        // payload-local hard box -> world (viewport_splat_pick._splat_bbox_reject)
+        // payload-local hard box -> world (viewport_splat_pick._splat_bbox_entry)
         if (!worldBoxHit(a, pg.bboxMin, pg.bboxMax, o, d)) continue;
       } else {
         // older export without bbox meta: conservative robust node box
@@ -347,7 +347,30 @@
     return { t, idx, point, perp: best[0][3], normal: n, entry: best[1] };
   }
 
-  /* _splat_bbox_reject twin: transform the payload's LOCAL hard box to world
+  /* SplatPickMixin._splat_front twin: which splat asset shows its surface
+   * first under the ray; within one pick band the smaller asset wins. */
+  function frontAsset(assets, o, d, focal) {
+    const hits = [];
+    let conclusive = true, front = Infinity;
+    for (const a of assets) {
+      const pg = a.pg;
+      if (!pg || !pg.centers) { conclusive = false; continue; }
+      if (pg.bboxMin && pg.bboxMax &&
+          !worldBoxHit(a, pg.bboxMin, pg.bboxMax, o, d)) continue;
+      let t = Infinity;
+      for (const h of rayHits(pg, a.model, o, d, focal)) t = Math.min(t, h[0]);
+      if (t < Infinity) hits.push([t, a]);
+      front = Math.min(front, t);
+    }
+    let ref = null, vol = Infinity;
+    for (const [t, a] of hits) {
+      const v = a.half[0] * a.half[1] * a.half[2];
+      if (t <= front + pickBand(front, focal) && v < vol) { ref = a; vol = v; }
+    }
+    return { ref, conclusive };
+  }
+
+  /* _splat_bbox_entry twin: transform the payload's LOCAL hard box to world
    * (A@mid+t, |A|@half) and slab-test it. */
   function worldBoxHit(a, mn, mx, o, d) {
     const m = a.model;
@@ -370,6 +393,6 @@
   }
 
   MM.splat = { SplatPayload, frustumPlanes, aabbVisible, sortDepth,
-               resortNeeded, bucketOrder, rayHits, faceNormal, pickSplat,
+               resortNeeded, bucketOrder, rayHits, faceNormal, pickSplat, frontAsset,
                SPLAT_PICK_ALPHA, PICK_SIGMA };
 })();

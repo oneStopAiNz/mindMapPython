@@ -72,6 +72,15 @@ float slot_weight(int si) {               // binary search: range containing si
     vec4 fr = u_fade_ranges[lo];
     return (float(si) >= fr.x && float(si) < fr.y) ? fr.z : 1.0;
 }
+uniform int u_keep;    // 1: a later model group, leave other groups' tags alone
+uniform vec4 u_bake_tone;                 // brightness, gamma, contrast, saturation
+vec3 bake_tone(vec3 c) {                  // FRAG_SPLAT's u_tone chain, per splat
+    if (u_bake_tone == vec4(1.0)) return c;
+    c = (c * u_bake_tone.x - 0.5) * u_bake_tone.z + 0.5;
+    c = pow(max(c, vec3(0.0)), vec3(1.0 / max(u_bake_tone.y, 0.01)));
+    c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, u_bake_tone.w);
+    return max(c, vec3(0.0));
+}
 uint sortable(float f) {
     uint b = floatBitsToInt(f);
     return (b & 0x80000000u) != 0u ? ~b : (b | 0x80000000u);
@@ -80,11 +89,12 @@ void main() {
     int gx = int(gl_GlobalInvocationID.x);     // NOT x/y/z/r: PREP_ATTR_BODY
     if (gx >= n) return;                        // declares those at fn scope
     int i = u_base + gx;                        // absolute slot (P2a window)
-    dep.d[i] = 0u;                            // reset: INIT gathers nonzero
+    if (u_keep == 0) dep.d[i] = 0u;           // reset: INIT gathers nonzero
     // live-mask reject FIRST (P2a): dead gaps inside the window cost one
     // word read, not a projection attempt + bake. The window contains every
     // live range, so nothing that could survive is skipped by the offset.
     if (u_live != 0 && ((live.w[i >> 5] >> (i & 31)) & 1u) == 0u) return;
+    dep.d[i] = 0u;                            // own slot: always reset
     vec4 core = texelFetch(u_core, ivec2(i % u_w, i / u_w), 0);
     float d = -((mv[0][2]*core.x + mv[1][2]*core.y + mv[2][2]*core.z)
                 + mv[3][2]);
@@ -133,7 +143,8 @@ class GpuDenseSorter(GpuSplatSorter):
         super().__init__(ctx)
         self._cs_prep_d = ctx.compute_shader(
             source=_PREP_D.replace("@ATTRD@", PREP_ATTR_DECL)
-            .replace("@ATTR@", PREP_ATTR_BODY.replace("ATTR_DST", "at_rank")))
+            .replace("@ATTR@", PREP_ATTR_BODY.replace("ATTR_DST", "at_rank")
+                     .replace("ATTR_COL", "bake_tone")))
         self._cs_init_a = ctx.compute_shader(source=INIT_A)
         self._cs_scan_d = ctx.compute_shader(source=SCAN_D)
         self._cs_init_b = ctx.compute_shader(source=INIT_B)
@@ -206,10 +217,35 @@ class GpuDenseSorter(GpuSplatSorter):
         cs["u_shd"].value = int(cull.get("sh_degree", 3))
         cs["u_has_sh"].value = 1 if cull["has_sh"] else 0
         cs["u_cam_pos"].value = tuple(float(v) for v in cull["cam_pos"])
+        cs["u_bake_tone"].value = tuple(
+            float(v) for v in cull.get("tone", (1.0, 1.0, 1.0, 1.0)))
+
+    def _run_prep(self, n, base, core_tex, w_core, view, model, cull, live,
+                  attr_tex, w_attr, rows, extra):
+        """Cull + compact + bake, once per model group. The first group's window
+        [base, base+n) must cover every group: it also clears the depth tags.
+        ``extra`` groups (dicts n/base/model/cull/live, slots disjoint from all
+        others) then add their survivors to the same dense rows, so whatever
+        follows sees one splat set, whichever asset a splat came from."""
+        cs = self._cs_prep_d
+        groups = [{"n": n, "base": base, "model": model, "cull": cull,
+                   "live": live}, *extra]
+        for k, g in enumerate(groups):
+            mv = np.asarray(view, "f4") @ np.asarray(g["model"], "f4")
+            g["live"].bind_to_storage_buffer(binding=8)
+            self._bind_common_prep(cs, {**g["cull"], "n": g["n"]}, core_tex,
+                                   w_core, mv, attr_tex, w_attr)
+            cs["u_attr_on"].value = 1           # the bake is the point
+            cs["u_rows"].value = int(rows)
+            cs["u_base"].value = int(g["base"])
+            cs["u_keep"].value = 1 if k else 0
+            cs.run((g["n"] + _LOCAL - 1) // _LOCAL)
+            _barrier(self.ctx)
 
     def sort_dense(self, n: int, core_tex, w_core: int, model, view, dst,
                    cull, indirect, live, attr_tex, w_attr: int,
-                   rows: int, base: int = 0, most: int | None = None) -> None:
+                   rows: int, base: int = 0, most: int | None = None,
+                   extra=()) -> None:
         """Dense variant of sort_into: bakes attributes for the survivors of
         the cull into attr_tex (rows x w_attr packed RGBA32F — 2 texels, the P2c
         32 B row — per survivor)
@@ -225,11 +261,12 @@ class GpuDenseSorter(GpuSplatSorter):
 
         ``most``: an upper bound on the survivors (the live splats in the
         window). The radix passes are sized by it, not by the window: a small
-        drawn set scattered over a big atlas otherwise pays for the gaps."""
+        drawn set scattered over a big atlas otherwise pays for the gaps.
+
+        ``extra``: further model groups sorted together with this one
+        (``_run_prep``); [base, base+n) and ``most`` must cover them too."""
         if n == 0:
             return
-        cull = dict(cull)
-        cull["n"] = n                        # relative window guard
         self._grow(base + n)                 # dep is ABSOLUTE-slot indexed
         self._grow_rk(base + n)
         self._grow_cnt((n + 1023) // 1024)
@@ -237,7 +274,6 @@ class GpuDenseSorter(GpuSplatSorter):
         sgroups = (pairs + GROUP - 1) // GROUP
         self._grow_colpre(sgroups)
         self._grow_pairs(pairs)
-        live.bind_to_storage_buffer(binding=8)
         self.buf_rng.bind_to_storage_buffer(binding=1)
         self.buf_start.bind_to_storage_buffer(binding=3)
         dst.bind_to_storage_buffer(binding=5)
@@ -249,14 +285,8 @@ class GpuDenseSorter(GpuSplatSorter):
         indirect.write(b"\x00\x00\x00\x00", offset=4)   # survivor count restarts
         _barrier(self.ctx)
 
-        mv = np.asarray(view, "f4") @ np.asarray(model, "f4")
-        cs = self._cs_prep_d
-        self._bind_common_prep(cs, cull, core_tex, w_core, mv, attr_tex, w_attr)
-        cs["u_attr_on"].value = 1           # the bake is the point
-        cs["u_rows"].value = int(rows)
-        cs["u_base"].value = int(base)
-        cs.run((n + _LOCAL - 1) // _LOCAL)
-        _barrier(self.ctx)
+        self._run_prep(n, base, core_tex, w_core, view, model, cull, live,
+                       attr_tex, w_attr, rows, extra)
 
         # deterministic compaction: count per block, scan the bases (clamped
         # survivor total lands in the indirect count), place by index order —
@@ -304,7 +334,7 @@ class GpuDenseSorter(GpuSplatSorter):
 
     def compact_only(self, n, core_tex, w_core, model, view, dst, cull,
                      indirect, live, attr_tex, w_attr, rows, base=0,
-                     capacity=None):
+                     capacity=None, extra=()):
         """P6 stochastic sort-free path: prep (cull + compact + bake the attr
         rows by claimed rank) + the count scan, then an IDENTITY order buffer
         (ranks 0..m-1). No INIT_B gather, no radix — the opaque depth-tested
@@ -312,12 +342,9 @@ class GpuDenseSorter(GpuSplatSorter):
         needed. ``capacity`` sizes the identity fill (the order buffer length)."""
         if n == 0:
             return
-        cull = dict(cull)
-        cull["n"] = n
         self._grow(base + n)
         self._grow_rk(base + n)
         self._grow_cnt((n + 1023) // 1024)
-        live.bind_to_storage_buffer(binding=8)
         self.buf_rng.bind_to_storage_buffer(binding=1)
         dst.bind_to_storage_buffer(binding=5)
         self.buf_dep.bind_to_storage_buffer(binding=6)
@@ -326,14 +353,8 @@ class GpuDenseSorter(GpuSplatSorter):
         self.buf_rng.write(np.array([0xFFFFFFFF, 0, 0, 0], "u4").tobytes())
         indirect.write(b"\x00\x00\x00\x00", offset=4)
         _barrier(self.ctx)
-        mv = np.asarray(view, "f4") @ np.asarray(model, "f4")
-        cs = self._cs_prep_d
-        self._bind_common_prep(cs, cull, core_tex, w_core, mv, attr_tex, w_attr)
-        cs["u_attr_on"].value = 1
-        cs["u_rows"].value = int(rows)
-        cs["u_base"].value = int(base)
-        cs.run((n + _LOCAL - 1) // _LOCAL)
-        _barrier(self.ctx)
+        self._run_prep(n, base, core_tex, w_core, view, model, cull, live,
+                       attr_tex, w_attr, rows, extra)
         self.buf_cnt.bind_to_storage_buffer(binding=16)
         s1024 = (n + 1023) // 1024
         self._cs_init_a["n"].value = n

@@ -43,7 +43,7 @@ def _click(vp, x, y, shift=False):
 
 def _picks(vp, monkeypatch, seq):
     seq = list(seq)
-    monkeypatch.setattr(vp, "pick", lambda x, y: seq.pop(0))
+    monkeypatch.setattr(vp, "pick", lambda x, y, **kw: seq.pop(0))
 
 
 def test_shift_click_makes_pick_active(qapp, monkeypatch):

@@ -65,6 +65,30 @@ class SlotAtlas:
         self.version += 1
         return start, length
 
+    def make_room(self, length: int, frame: int) -> bool:
+        """Free the cheapest window of ``length`` contiguous slots: the one that
+        evicts the fewest splats, never a pinned record or one used in ``frame``.
+        A whole capture is far longer than a bundle chunk, and evicting by age
+        until a hole that size happens to open can empty the atlas."""
+        used = sorted((e[0], e[0] + e[1], k in self._pinned or e[2] >= frame, k)
+                      for k, e in self._used.items())
+        best = None
+        for start in [0] + [u[1] for u in used]:
+            end = start + int(length)
+            if end > self.capacity:
+                break
+            hit = [u for u in used if u[0] < end and u[1] > start]
+            if any(u[2] for u in hit):
+                continue
+            cost = sum(u[1] - u[0] for u in hit)
+            if best is None or cost < best[0]:
+                best = (cost, hit)
+        if best is None:
+            return False
+        for u in best[1]:
+            self.free(u[3])
+        return True
+
     def free(self, key) -> None:
         e = self._used.pop(key, None)
         if e is None:

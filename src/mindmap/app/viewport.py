@@ -353,7 +353,7 @@ class Viewport(DiagMixin, LodRingsMixin, LodOsdMixin, SplatAtlasMixin, SplatBund
         self._drag = (e.button(), x, y)
         if e.button() == Qt.LeftButton:
             o, d = self._ray(x, y)
-            sel = self.pick(x, y)
+            sel = self.pick(x, y, precise=True)
             if e.modifiers() & Qt.ShiftModifier:
                 if sel:
                     if not (self.nodes_selected and self.nodes_selected[-1] == sel):
@@ -442,12 +442,12 @@ class Viewport(DiagMixin, LodRingsMixin, LodOsdMixin, SplatAtlasMixin, SplatBund
             # Editing stays alive while walking: a double-click may still
             # release a dragged link arrow, but the fly-to tween would steal
             # the camera rig (disarming the walker) — navigation is skipped.
-            sel = self.pick(e.position().x(), e.position().y())
+            sel = self.pick(e.position().x(), e.position().y(), precise=True)
             if sel and sel[0] == "link" and self.release_link_arrow(sel[1]):
                 self._select_at(sel)
                 self.on_status("link arrow released to midpoint")
             return
-        sel = self.pick(e.position().x(), e.position().y())
+        sel = self.pick(e.position().x(), e.position().y(), precise=True)
         if sel:
             kind, key = sel
             if kind == "link" and self.release_link_arrow(key):

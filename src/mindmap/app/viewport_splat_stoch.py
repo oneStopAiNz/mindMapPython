@@ -30,14 +30,15 @@ class StochMixin:
                 self.ctx, rest_samples=splat_stochastic_samples())
         return True
 
-    def _stoch_sort(self, count, atlas, model, view, draw, cull, attr, base):
+    def _stoch_sort(self, count, atlas, model, view, draw, cull, attr, base,
+                    live=None, extra=()):
         """Sort-free compaction for the stochastic draw (prep bake + count +
         identity order; no radix)."""
         self._gpu_sorter.compact_only(
             count, atlas.tex[0], atlas.w[0], model, view, draw.buf_order, cull,
-            indirect=draw.buf_cmd, live=draw.buf_live, attr_tex=attr,
+            indirect=draw.buf_cmd, live=live or draw.masks[0].buf, attr_tex=attr,
             w_attr=atlas.w_attr, rows=atlas.attr_rows, base=base,
-            capacity=atlas.capacity)
+            capacity=atlas.capacity, extra=extra)
 
     def _stoch_render(self, draw, atlas, view, mvp, model, vw, vh, focal, eye,
                       has_sh, tone, fade_ranges, refresh=False):

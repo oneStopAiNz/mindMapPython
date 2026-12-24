@@ -151,6 +151,8 @@ PREP_ATTR_BODY = """
                      + E0 * X * (xx - 3.0 * yy) * sh_at_(i, 15);
             }
         }
+        // ATTR_COL: tone hook. The dense chain bakes the tone of each asset here,
+        // since one draw covers several assets; per-record keeps u_tone.
         // ATTR_DST: source index i for the per-record bake, dense survivor
         // rank for the atlas chain (splatsort_gpu / splatsort_dense).
         // P2c-v2 32 B row: t0 = (ndc.x, ndc.y, z_ndc, colour 10+10+10 |
@@ -163,7 +165,7 @@ PREP_ATTR_BODY = """
         vec3 ndc3 = cp2.xyz / cp2.w;              // cp2.w == d > near > 0
         float th = atan(u1.y, u1.x);
         float fogd2 = min(length(wp.xyz - u_cam_pos), 65504.0);
-        vec3 ccol = min(max(col, vec3(0.0)), vec3(8.0));
+        vec3 ccol = min(ATTR_COL(max(col, vec3(0.0))), vec3(8.0));
         float cmax = max(ccol.r, max(ccol.g, ccol.b));
         uint cexp = cmax <= 1.0 ? 0u : (cmax <= 2.0 ? 1u
                           : (cmax <= 4.0 ? 2u : 3u));

@@ -90,9 +90,9 @@
     "semantic_hash": ""
   },
   "src/mindmap/app/main.py": {
-    "mtime": 1798076287.5342467,
-    "seen": 1798076550.6447184,
-    "ast_hash": "b49dc6ab2a830a470b57ada2c11d7e64",
+    "mtime": 1798111192.0436306,
+    "seen": 1798114878.0101228,
+    "ast_hash": "c8b6a4ce654a34bf72036f3147f4c7e4",
     "semantic_hash": ""
   },
   "src/mindmap/app/menubar.py": {
@@ -1126,9 +1126,9 @@
     "semantic_hash": ""
   },
   "scripts/bench_splat_fps.py": {
-    "mtime": 1798035479.284639,
-    "seen": 1798036336.4745321,
-    "ast_hash": "bb2457f955defcc820bfbd3b69d17649",
+    "mtime": 1798111142.7059307,
+    "seen": 1798114878.0101228,
+    "ast_hash": "efa317b8aa3c168acdaa7482d2b64e4b",
     "semantic_hash": ""
   },
   "src/mindmap/render/splatshaders.py": {
@@ -1288,9 +1288,9 @@
     "semantic_hash": ""
   },
   "heavySplatsLOD.json": {
-    "mtime": 1798105379.54804,
-    "seen": 1798107755.6345825,
-    "ast_hash": "e60899356db9b76edca9aa23e27d2199",
+    "mtime": 1798110704.6132815,
+    "seen": 1798110764.8091552,
+    "ast_hash": "09e6d1d293a90cef7e847859cb2d803c",
     "semantic_hash": ""
   },
   "src/mindmap/app/viewport_splat_bundle.py": {

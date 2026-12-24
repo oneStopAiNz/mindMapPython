@@ -464,6 +464,14 @@ Lighting: two directional lights (pure blue + 0x002288, intensity 3), ambient
   selects the splat, as does a cluster genuinely in front; GLB-vs-topic and
   the other nearest orderings are unchanged. Mirrored in the exported
   viewer (`mm-pick.js`).
+- **Splat in front of a splat** (2026-12-25): a click selects the splat asset
+  whose Gaussians are actually **front-most under the cursor**, so an object
+  capture floating inside an environment capture is selectable even with the
+  eye inside the environment's box (before, the environment always won). Where
+  the two surfaces touch, the smaller asset wins; clicking through a gap in a
+  splat selects the topic/GLB seen behind it. Where no Gaussian is hit, a
+  smaller box beats the bigger one it overlaps. To select the environment,
+  click it anywhere outside the object. Same rule in the exported viewer.
 - **Shift + left-click**: multi-select, buffered to the **last two** picks —
   this is the ingredient for link creation (§5). The shift-clicked pick ALSO
   becomes the active selection: the gizmo moves to it, its outline goes bright
@@ -657,9 +665,8 @@ in `FRAG_SPLAT`, before fog; SOG bundle chunks mirror all four keys onto their
 pseudo-nodes each frame (§7.1a), so LOD captures correct with their parent.
 HTML export ships a per-asset `tone` [br,gamma,contrast,sat] quad that
 `mm-shaders.js` `FRAG_TEX`/`FRAG_SPLAT` consume via the same uniform, so the
-viewer matches the app (§6.13). Known edge: bundle chunks of ONE splat drawn
-in a single atlas call at IDENTICAL transforms share that draw's tone (first
-member's).
+viewer matches the app (§6.13). In the atlas
+draw (§7.1a) the tone is baked per splat, so every asset keeps its own.
 
 ### 6.5 Transform gizmo (keys `w` `e` `r` `q`)
 
@@ -2275,7 +2282,8 @@ viewport); plan: `.opencode/plan/splatLODimplmentation.md`)
   from disk instead of reusing the viewport's chunk cache.
 - **Global splat atlas — the default bundle path** (plan phase 4 steps 2–3,
   P1 + P1.5 of redesignSplatRender.md; `render/splatatlas_gpu.py`,
-  `render/splatsort_dense.py`, `app/viewport_splat_atlas.py`, mode/fade helpers
+  `render/splatsort_dense.py`, `app/viewport_splat_atlas.py` (residency),
+  `app/viewport_splat_atlas_draw.py` (draw), mode/fade helpers
   in `app/splat_atlas_mode.py`): every bundle
   chunk record lives in ONE shared texture set (core/shape/SH, one slot range
   per record) instead of a private `SplatGpu` per record. Config
@@ -2348,8 +2356,22 @@ viewport); plan: `.opencode/plan/splatLODimplmentation.md`)
   new ones, so the drawn blend set does not reshuffle and re-trigger the sort
   as priorities drift) keeps the
   drawn set from being evicted.
-  The atlas draw still runs after the per-record pass, so a bundle is not
-  interleaved with other splat assets in the same scene (documented limit).
+  **Several splat assets in one scene** (2026-12-25): with two or more visible
+  splat assets (a bundle plus a `.ply`, two `.ply` files, ...) and atlas `draw`
+  mode, single-file captures move into the atlas too
+  (`app/viewport_splat_solo.py`) and ALL assets are depth-sorted together, splat
+  by splat (`app/viewport_splat_atlas_draw.py`). They occlude each other
+  correctly even when one stands inside another. Before, the bundle was drawn
+  after everything else and painted over any capture inside it: the camera
+  capture in `heavySplatsLOD.json` was loaded but invisible. Each asset keeps
+  its own transform and Tone settings; two copies of one file use memory twice.
+  Limits: next to a bundle, captures may fill at most half the atlas, smallest
+  first; one that does not fit keeps its private record and is still painted
+  over by the assets behind it. The same applies with atlas mode `off`/`check`
+  (so with `splat.lod_bundles` off) and without a GL 4.3 GPU sorter. A bundle
+  placed twice is sorted per placement, not across the two. Captures count
+  against the bundle's detail ceiling. Perf stat `atlas_groups` = assets sorted
+  together.
   Perf stats: `atlas_used`/`atlas_capacity`/`atlas_full` (slots),
   `atlas_live` (nodes drawn from the atlas), `atlas_ranges`,
   `atlas_fade_ranges` (cross-fading slots in the table), `atlas_live_bytes`
@@ -2889,7 +2911,7 @@ viewport keys even when the gallery is open beside the 3D view.
 
 | Input | Action |
 |---|---|
-| Left-click | Select object (edit mode ON) — incl. **link arrows**; topics/GLB assets embedded in a splat cluster's box beat the splat (§4) |
+| Left-click | Select object (edit mode ON) — incl. **link arrows**; topics/GLB assets embedded in a splat cluster's box beat the splat, and the front-most of several overlapping splats wins (§4) |
 | Shift+left-click | Multi-select last two picks **and** set the active one (outline/gizmo follow) → `l` links topics |
 | Double-click object | Fly to it (1500 ms, pose recorded); **video-distill topics also seek the source video to their timestamp** (§6.14) |
 | Double-click link arrow | Release its anchor to the auto midpoint (undoable); unpinned → normal fly |
@@ -3307,7 +3329,7 @@ viewport keys even when the gallery is open beside the 3D view.
 | Screen-space thick lines (`LINE_WIDTH_ROTATE` rotate rings; constant-pixel ribbons) | `src/mindmap/render/thickline.py`, used by `_paint_gizmo` in `src/mindmap/app/viewport_paint.py`; zone-box twin `app/viewport_diag.py` (`_ZONE_VERT`) |
 | Menu bar + controls sheet | `src/mindmap/app/menubar.py` |
 | Keyboard registry | `src/mindmap/app/keymap.py` |
-| Mouse, picking, selection | `src/mindmap/app/viewport.py`, `viewport_pick.py` (splat-vs-topic overlap rule §4, twin `htmlexport/static/mm-pick.js`, tests `tests/unit/test_pick_splat_overlap.py`) |
+| Mouse, picking, selection | `src/mindmap/app/viewport.py`, `viewport_pick.py` (splat-vs-topic overlap rule §4; splat-vs-splat `_splat_front` in `viewport_splat_pick.py`, twin `htmlexport/static/mm-pick.js`, tests `tests/unit/test_pick_splat_overlap.py`) |
 | Selection stroke (silhouette mask + post edge) | `src/mindmap/app/viewport_outline.py`, `app/shaders.py` (`FRAG_SEL_OUTLINE`), `viewport_postfx.py` |
 | Link curves + draggable arrow anchors | `src/mindmap/render/procedural.py` (`link_anchor`), `src/mindmap/render/sceneops.py` (`LinkHelperAdapter`, `TransformAdapter` — asset gizmo target, re-exported from `render/gizmo.py`), `viewport_paint.py` (`_rebuild_dynamic`) |
 | Edits: add/delete/duplicate, **links**, tours, camera api | `src/mindmap/app/viewport_actions.py`; selection framing (`f`, §8) `src/mindmap/app/viewport_frame.py` (`FrameMixin`: `sel_bounds`, `_frame_fit_distance`, `frame_selection`; legacy `focus_selection` stays in `viewport_actions.py`, §13); scene save/load split to `src/mindmap/app/viewport_scene.py` (`SceneMixin`, 2026-12-23, §10) |

@@ -3,7 +3,9 @@
  * arrow anchors add a distance-scaled sphere around the curve midpoint.
  * Splat exception (mirrors the Python pick()): a splat's box only wins when
  * it fully occludes the nearest other hit — anything embedded in the box
- * (a topic or GLB asset intersecting the cluster) keeps the selection. */
+ * (a topic or GLB asset intersecting the cluster) keeps the selection.
+ * Splat vs splat: the front-most Gaussian surface wins, else a smaller box
+ * beats the bigger one it overlaps (an object inside a captured room). */
 (function () {
   'use strict';
   const MM = (window.MM = window.MM || {});
@@ -66,8 +68,20 @@
     return t >= 0 ? t : Infinity;
   }
 
-  /* viewport_pick.pick -> {kind, ref, label} or null */
-  function pick(scene, camera, style, x, y, w, h, linkHelpersVisible) {
+  function volume(a) { return a.half[0] * a.half[1] * a.half[2]; }
+
+  /* viewport_pick._splat_box_winner */
+  function splatBoxWinner(boxes) {
+    let best = null;
+    for (const b of boxes.slice().sort((p, q) => p.t0 - q.t0)) {
+      if (!best || (b.t0 <= best.t1 && volume(b.ref) < volume(best.ref))) best = b;
+    }
+    return best.ref;
+  }
+
+  /* viewport_pick.pick -> {kind, ref, label} or null. `focal` (device px)
+   * enables the per-Gaussian splat test, the app's precise=True. */
+  function pick(scene, camera, style, x, y, w, h, linkHelpersVisible, focal) {
     const r = ray(camera, style, x, y, w, h);
     if (!r) return null;
     const o = r.o, d = r.d;
@@ -91,15 +105,14 @@
         if (tn < bestT) { bestT = tn; best = { kind: 'filler', ref: q, ci, j }; }
       }
     }
-    let splat = null;          /* nearest-entry splat box: {ref, t0, t1} */
+    let splats = [];           /* hit splat boxes: {ref, t0, t1} */
     for (const a of scene.assets) {
       const c = a.center, hn = a.half;
       const span = slabSpan(o, d,
                             [c[0] - hn[0], c[1] - hn[1], c[2] - hn[2]],
                             [c[0] + hn[0], c[1] + hn[1], c[2] + hn[2]]);
       if (a.kind === 'splat') {
-        if (span[0] < 1e18 && (!splat || span[0] < splat.t0))
-          splat = {ref: a, t0: span[0], t1: span[1]};
+        if (span[0] < 1e18) splats.push({ref: a, t0: span[0], t1: span[1]});
       } else if (span[0] < bestT) {
         bestT = span[0]; best = { kind: 'asset', ref: a };
       }
@@ -116,8 +129,14 @@
       }
     }
     /* splat box wins only if it fully occludes the nearest other hit */
-    if (splat && (!best || bestT > splat.t1)) best = { kind: 'asset', ref: splat.ref };
-    return best;
+    splats = splats.filter((s) => !best || bestT > s.t1);
+    if (!splats.length) return best;
+    if (focal && MM.splat && (best || splats.length > 1)) {
+      const front = MM.splat.frontAsset(splats.map((s) => s.ref), o, d, focal);
+      if (front.ref) return { kind: 'asset', ref: front.ref };
+      if (front.conclusive && best) return best;   /* seen through a gap */
+    }
+    return { kind: 'asset', ref: splatBoxWinner(splats) };
   }
 
   /* sel_center / sel_top_center (viewport_pick.py) */

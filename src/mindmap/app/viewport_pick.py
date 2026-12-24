@@ -140,7 +140,20 @@ class PickMixin:
         t = -b - s
         return t if t >= 0.0 else (-b + s if -b + s >= 0.0 else np.inf)
 
-    def pick(self, x, y):
+    @staticmethod
+    def _splat_box_winner(boxes):
+        """Box-only choice among overlapping splats ``(t0, t1, node)``: the
+        nearest entry, unless a SMALLER box starts inside it. An environment
+        capture encloses the eye (entry 0) and would otherwise beat every
+        object standing in it."""
+        best = None
+        for b in sorted(boxes, key=lambda b: b[0]):
+            if best is None or (b[0] <= best[1] and np.prod(b[2]["half"])
+                                < np.prod(best[2]["half"])):
+                best = b
+        return best[2]
+
+    def pick(self, x, y, precise=False):
         """Nearest selectable — topics, filler cubes AND link arrows (the web
         raycasts scene children). Returns ('topic', uid) / ('filler', (ci, idx))
         / ('asset', node) / ('link', link-dict) / None.
@@ -153,7 +166,12 @@ class PickMixin:
         t lies behind the box's EXIT); a hit embedded in the volume keeps its
         selection. Splats stay click-selectable on empty sky, and the outliner
         and walk-mode Ctrl+click paths are untouched. Between topics, fillers,
-        GLB assets and link arrows the old nearest rule stands."""
+        GLB assets and link arrows the old nearest rule stands.
+
+        Splat vs splat (2026-12-25): boxes overlap by nature (an object inside
+        a captured room), so ``precise`` — every click — asks the Gaussians
+        which asset is really in front (SplatPickMixin._splat_front). Hover
+        calls this per mouse move and stays on the cheap box rule."""
         o, d = self._ray(x, y)
         best, best_t = None, 1e18
         for t in self.topics:
@@ -176,7 +194,7 @@ class PickMixin:
             j = int(np.argmin(ts))
             if ts[j] < best_t:
                 best, best_t = ("filler", (ci, j)), float(ts[j])
-        splat_node, splat_t0, splat_t1 = None, 1e18, 1e18   # nearest-entry box
+        splats = []                                        # (entry, exit, node)
         for node in self.asset_nodes:                      # GLB + splat assets (D20)
             if node["state"] != "ready" or not node["visible"] or node.get("center") is None:
                 continue
@@ -185,8 +203,8 @@ class PickMixin:
             if node.get("kind") == "splat":
                 tn0, tn1 = self._slab_pair(o, d, c - hn, c + hn)
                 tn0, tn1 = float(tn0[0]), float(tn1[0])
-                if tn0 < splat_t0:
-                    splat_node, splat_t0, splat_t1 = node, tn0, tn1
+                if math.isfinite(tn0):
+                    splats.append((tn0, tn1, node))
                 continue
             tn = float(self._slabs(o, d, c - hn, c + hn)[0])
             if tn < best_t:
@@ -205,9 +223,18 @@ class PickMixin:
                 tn = float(self._ray_sphere(o8, d, c, r))
                 if tn < best_t:
                     best, best_t = ("link", lk), tn
-        if splat_node is not None and (best is None or best_t > splat_t1):
-            best, best_t = ("asset", splat_node), splat_t0
-        return best
+        splats = [s for s in splats if best is None or best_t > s[1]]
+        if not splats:
+            return best
+        # getattr: bare PickMixin stubs (tests) carry no splat payloads
+        front = getattr(self, "_splat_front", None) if precise else None
+        if front is not None and (best is not None or len(splats) > 1):
+            node, conclusive = front(o, d, [s[2] for s in splats])
+            if node is not None:
+                return ("asset", node)
+            if conclusive and best is not None:
+                return best            # seen through a gap in the splats
+        return ("asset", self._splat_box_winner(splats))
 
     def sel_center(self):
         kind, obj = self._sel["kind"], self._sel["obj"]

@@ -22,24 +22,21 @@ on, else ``off``. Legacy env value ``1`` means ``check``.
           exact across blocks. Blocks mid level-switch (cross-fade) or mid
           spatial blend ride the SAME draw: their per-slot weights travel in
           the ``u_fade_ranges`` uniform table (render/splatshaders.py).
-          Single-file splat payloads keep the per-record path. Atlas draws
-          come after the per-record pass, so a bundle is not interleaved with
-          other splat assets in the same scene (documented limitation).
+          A scene with two or more splat assets also puts its single-file
+          captures in the atlas (viewport_splat_solo.py): every asset then goes
+          through the same global sort, so they occlude each other per splat.
+          The draw itself lives in viewport_splat_atlas_draw.py.
 """
 
 from __future__ import annotations
 
 import os
 from time import perf_counter as _perf
-from types import SimpleNamespace
 
-import numpy as np
-
-from mindmap.app.viewport_splats import (SPLAT_SORT_ANGLE_DEG, SPLAT_SORT_POS_FRAC,
-                                         _ema, _slim_key, splat_cull_params, tone_vec)
+from mindmap.app.viewport_splat_atlas_draw import SplatAtlasDrawMixin
+from mindmap.app.viewport_splat_solo import SplatSoloMixin
+from mindmap.app.viewport_splats import _ema
 from mindmap.config import splat_gpu_cache_bytes, splat_lod_budget
-from mindmap.render.gputimer import GpuTimer, stage
-from mindmap.render.splatsort import view_resort_needed
 
 ATLAS_ENV = "MINDMAP_SPLAT_ATLAS"
 ATLAS_UPLOAD_BYTES = 16 << 20       # per paint, shared by all atlas writes
@@ -73,7 +70,6 @@ ATLAS_BLEND_CAP = 48
 # queue of the 8 M BASE cannot physically fit the atlas (130 x 524 k splats
 # vs 16 M slots), and placing them all only builds an eviction treadmill.
 ATLAS_INFLIGHT = 12
-ATLAS_ATTR_MAX_ROWS = 12_000_000   # dense attr cap: 12 M survivors x 32 B = 384 MB
 SECONDARY_ROLES = ("pf", "bpf", "fb", "fo")
 
 
@@ -87,7 +83,7 @@ def atlas_mode(default: str = "") -> str:
 from mindmap.app.splat_atlas_mode import fade_table, resolve_mode  # noqa: E402,F401
 
 
-class SplatAtlasMixin:
+class SplatAtlasMixin(SplatSoloMixin, SplatAtlasDrawMixin):
     """State: ``_atlas`` (SplatAtlasGpu or None), ``_atlas_checked`` (set of keys),
     ``_atlas_draw_obj`` (AtlasDraw, draw mode), ``_atlas_sorted`` (last global sort)."""
 
@@ -169,6 +165,7 @@ class SplatAtlasMixin:
             order.append(key)
             return atlas.ready(key)
 
+        self._solo_feed(nodes, frame, feed, mode)    # whole captures first
         primaries, secondaries, coarser = [], [], set()
         for node in nodes:
             if not node.get("_bundle"):
@@ -250,6 +247,7 @@ class SplatAtlasMixin:
             if budget <= 0:
                 break
         streaming = any(not atlas.ready(k) for k in order)
+        self._solo_progress()
         st_stats["atlas_used"] = atlas.atlas.used()
         st_stats["atlas_capacity"] = atlas.capacity
         st_stats["atlas_vram_clamped"] = getattr(atlas, "vram_clamped", 0)
@@ -281,6 +279,8 @@ class SplatAtlasMixin:
         atlas = getattr(self, "_atlas", None)
         if atlas is None:
             return True
+        if not self._solo_settled():
+            return False
         for st in self._splat_bundles.values():
             if not st.complete():
                 continue
@@ -289,212 +289,3 @@ class SplatAtlasMixin:
                 if payload is not None and not atlas.ready(payload["sha"]):
                     return False
         return True
-
-    # ------------------------------------------------------------------ draw
-    def _atlas_takes(self, node) -> bool:
-        """True when the atlas draws this bundle node this frame (draw mode, the
-        record is complete in the atlas, and it is not a prefetch). Fading and
-        blending nodes ARE taken: their weight rides the fade table."""
-        if not node.get("_bundle") or node.get("_prefetch"):
-            return False
-        atlas = getattr(self, "_atlas", None)
-        if atlas is None or self._gpu_sorter is None or self._atlas_mode() != "draw":
-            return False
-        return atlas.range_ready(node["sha"])
-
-    def _atlas_draw_bundles(self, nodes, vis, mvp, view, eye, vw, vh,
-                            focal, max_radius, min_px) -> int:
-        """Global draw of the bundle nodes the atlas holds; returns nodes drawn."""
-        groups = {}
-        for i, node in enumerate(nodes):
-            if vis[i] and self._atlas_takes(node):
-                groups.setdefault(node["_mk"], []).append(node)     # one model per group
-        drawn = 0
-        for key, members in groups.items():
-            drawn += self._atlas_draw_group(key, members, mvp, view, eye, vw, vh,
-                                            focal, max_radius, min_px)
-        if os.environ.get("MINDMAP_SPLAT_HOLES") == "1":
-            # hole hunter: every visible bundle node whose record is NOT
-            # atlas-resident this paint — with the atlas-side state too
-            out = []
-            atlas = getattr(self, "_atlas", None)
-            for i, node in enumerate(nodes):
-                if not (vis[i] and node.get("_bundle")
-                        and not node.get("_prefetch")
-                        and node.get("_role", "draw") == "draw"):
-                    continue
-                sha = node["sha"]
-                if atlas is None or not atlas.ready(sha):
-                    rng = atlas.atlas.range_of(sha) if atlas else None
-                    rec = atlas._rec.get(sha) if atlas else None
-                    out.append((sha[-14:], rng, rec and list(rec),
-                                bool(node.get("_fading"))))
-            self.asset_stats["atlas_holes"] = out[:8]
-            self.asset_stats["atlas_hole_n"] = len(out)
-        return drawn
-
-    def _atlas_draw_group(self, key, members, mvp, view, eye, vw, vh, focal,
-                          max_radius, min_px) -> int:
-        import time as _time
-        from mindmap.render.splatatlas_gpu import AtlasDraw
-        atlas = self._atlas
-        first = members[0]
-        M = first["_model"] if "_model" in first else self._splat_model(first)
-        ranges = sorted({atlas.atlas.range_of(n["sha"]) for n in members})
-        live = tuple(ranges)
-        span_end = max(s + n for s, n in ranges)
-        # P2a: dispatch prep + INIT over the 1024-aligned live-range window
-        # (clamped to capacity — the radix is m-bounded; see atlas_prep_*)
-        base = ranges[0][0] & ~1023
-        count = min(((span_end + 1023) & ~1023), atlas.capacity) - base
-        if getattr(self, "_atlas_draw_obj", None) is None:
-            self._atlas_draw_obj = AtlasDraw(self.ctx, self.p_splat,
-                                             atlas.capacity,
-                                             getattr(self, "p_splat_attr", None))
-        if getattr(self, "_splat_gpu_timer", None) is None:
-            self._splat_gpu_timer = GpuTimer(self.ctx)   # opt-in: TIMER=1
-        draw = self._atlas_draw_obj
-        # per-slot cross-fade weights (level-switch fades + spatial blends);
-        # baked into alpha by the dense prep, so a weight change re-bakes
-        table = fade_table(members, atlas)
-        has_sh = bool(self._splat_payloads[first["sha"]].get("has_sh"))
-        eye_np = np.asarray(eye, "f8")
-        dist = float(np.linalg.norm(np.asarray(first["center"], "f8") - eye_np))
-        cache = getattr(self, "_atlas_sorted", None)
-        # P1.5: the sort doubles as the per-splat attribute bake, and baked
-        # screen positions are view-dependent — while the bake is active ANY
-        # camera move re-sorts (exact key, same rule as the per-record slim
-        # path that fixed the F3 flicker once already). Without a bake (no
-        # attr texture), the fat program recomputes per frame and the coarse
-        # 1 deg / 1 % hysteresis gate stands.
-        attr = atlas.ensure_attr()
-        ckey = (_slim_key(view, mvp, M, eye_np, vw, vh, min_px)
-                if attr is not None else None)
-        # Sort validity depends on the LIVE RANGE SET (slot indices the draw
-        # reads), the camera bake key and the model — NOT on the global atlas
-        # layout version. The dense order buffer holds attribute RANKS, and a
-        # placement/eviction of a record OUTSIDE the live set changes `layout`
-        # without touching a single drawn slot. Invalidating on `layout` alone
-        # re-ran the full ~50 ms prep+bake+radix on a STATIC camera every time
-        # the mirror aged a stray record out and re-placed it (measured 193
-        # sorts / 900 still frames). `live` (the sorted range tuple) already
-        # changes whenever a drawn record moves slot, so it is the correct and
-        # sufficient membership gate (the P1 "stale order after slot moves" bug
-        # was a membership-by-sha cache; ranges catch the move).
-        stale = (cache is None or cache["mk"] != key or cache["live"] != live
-                 or (attr is not None
-                     and (cache.get("key") is None
-                          or cache["fades"] != table
-                          or not np.array_equal(cache["key"], ckey)))
-                 or (attr is None and (not np.array_equal(cache["M"], M)
-                                       or view_resort_needed(
-                                           view, cache["view"], dist,
-                                           SPLAT_SORT_ANGLE_DEG,
-                                           SPLAT_SORT_POS_FRAC))))
-        if cache is None or cache["mk"] != key or cache["live"] != live:
-            self.asset_stats["atlas_live_bytes"] = draw.set_live(ranges)
-        st = self.asset_stats
-        # attribute-row capacity tracking. 2026-12-19: MOVED before the sort —
-        # growing after the draw decision let THIS paint render a stale order
-        # buffer over the fresh (uninitialized) texture: giant garbage quads,
-        # GPU fill stall -> TDR. Growth re-bakes same-paint (stale=True).
-        tick = int(getattr(self, "_atlas_grow_tick", 0)) + 1
-        self._atlas_grow_tick = tick
-        if attr is not None and tick % (300 if atlas.attr_err else 30) == 0:
-            try:
-                m = int(np.frombuffer(draw.buf_cmd.read(size=4, offset=4),
-                                      "u4")[0])
-                st["atlas_m"] = m
-                if m >= atlas.attr_rows - (atlas.attr_rows >> 3):
-                    new = min(max(atlas.attr_rows * 2, m + 65536),
-                              ATLAS_ATTR_MAX_ROWS)
-                    if new > atlas.attr_rows and atlas.ensure_attr(new):
-                        attr, stale = atlas.tex_attr, True  # re-bake, rebound
-                        self._atlas_sorted = None
-            except Exception:           # noqa: BLE001 — probe only
-                pass
-        t0 = _time.perf_counter()
-        stoch = self._stoch_on()
-        if stale:
-            rec = SimpleNamespace(tex_shape=atlas.tex[1], w_shape=atlas.w[1],
-                                  sh_stride=atlas.stride, sh_degree=atlas.sh_degree,
-                                  w_attr=atlas.w_attr, tex_sh=atlas.tex[2],
-                                  w_sh=atlas.w[2], has_sh=has_sh)
-            cull = splat_cull_params(rec, mvp, M, view, (focal, focal), (vw, vh),
-                                     max_radius, min_px=min_px, cam_pos=eye,
-                                     attr=attr)
-            cull["fades"] = table
-            sd = getattr(self._gpu_sorter, "sort_dense", None)
-            with stage(self._splat_gpu_timer, "splat_sort_gpu_ms"):
-                if stoch and sd is not None and attr is not None:
-                    self._stoch_sort(count, atlas, M, view, draw, cull, attr, base)
-                elif sd is not None and attr is not None:
-                    sd(count, atlas.tex[0], atlas.w[0], M, view,
-                       draw.buf_order, cull, indirect=draw.buf_cmd,
-                       live=draw.buf_live, attr_tex=attr,
-                       w_attr=atlas.w_attr, rows=atlas.attr_rows, base=base,
-                       most=sum(n for _s, n in ranges))
-                else:
-                    # no dense chain (allocation failed): legacy slot-order
-                    # sort, fat draw — drop the attr bundle so no stale bake
-                    # is read
-                    cull.pop("attr", None)
-                    cull.pop("w_attr", None)
-                    self._gpu_sorter.sort_into(span_end, atlas.tex[0],
-                                               atlas.w[0], M, view,
-                                               draw.buf_order, cull,
-                                               indirect=draw.buf_cmd,
-                                               live=draw.buf_live)
-            self._atlas_sorted = {"mk": key, "live": live, "layout": atlas.layout,
-                                  "M": np.array(M, "f8"), "key": ckey, "fades": table,
-                                  "dense": sd is not None and attr is not None,
-                                  "view": np.array(view, "f8")}
-            st["atlas_sorts"] = st.get("atlas_sorts", 0) + 1
-            st["atlas_sort_n"] = span_end
-            st["atlas_prep_base"] = base
-            st["atlas_prep_n"] = count
-            st["atlas_baked"] = int(attr is not None)
-            st["atlas_rows"] = atlas.attr_rows
-        if getattr(atlas, "attr_err", ""): st["atlas_attr_err"] = atlas.attr_err
-        st["atlas_sort_ms"] = round(_ema(st.get("atlas_sort_ms"),
-                                         (_time.perf_counter() - t0) * 1000.0), 2)
-        if os.environ.get("MINDMAP_SPLAT_PROFILE") == "1" and stale:
-            self.ctx.finish()   # attribution probe: sort GPU cost alone
-            st["prof_sort_gpu_ms"] = round(_ema(
-                st.get("prof_sort_gpu_ms"),
-                (_time.perf_counter() - t0) * 1000.0), 2)
-        t1 = _time.perf_counter()
-        from mindmap.render.splatprof import atlas_probe
-        atlas_probe(atlas, draw, st, M, view, focal, max_radius)
-        if os.environ.get("MINDMAP_SPLAT_NOATLASDRAW") != "1":
-            _r = os.environ.get("MINDMAP_SPLAT_RAD")
-            if _r:
-                max_radius = float(_r)      # diagnostic quad-size clamp
-            iccap = os.environ.get("MINDMAP_SPLAT_ICCAP")
-            if iccap:  # diagnostic: clamp the indirect instanceCount
-                try:
-                    ic = int(np.frombuffer(draw.buf_cmd.read(size=4, offset=4),
-                                           "u4")[0])
-                    if ic > int(iccap):
-                        draw.buf_cmd.write(
-                            np.array([4, int(iccap), 0, 0], "u4").tobytes())
-                except Exception:               # noqa: BLE001 — probe only
-                    pass
-            with stage(self._splat_gpu_timer, "splat_draw_gpu_ms"):
-                if stoch:
-                    self._stoch_render(draw, atlas, view, mvp, M, vw, vh, focal, eye, has_sh, tone_vec(first), table, refresh=stale)
-                else:
-                    draw.draw(atlas, view, mvp, M, (vw, vh), (focal, focal), eye,
-                              has_sh, tone=tone_vec(first), max_radius=max_radius,
-                              fade_ranges=table, slim=bool((self._atlas_sorted or {}).get("dense")))
-        st["atlas_draw_ms"] = round(_ema(st.get("atlas_draw_ms"),
-                                         (_time.perf_counter() - t1) * 1000.0), 2)
-        # honest GPU stage times (P2d; opt-in MINDMAP_SPLAT_TIMER=1)
-        for k, ms in self._splat_gpu_timer.poll():
-            st[k] = round(_ema(st.get(k), ms), 2)
-        st["atlas_live"] = len(members)
-        st["atlas_ranges"] = len(ranges)
-        st["atlas_ranges_sum"] = getattr(draw, "ranges_sum", 0)
-        st["atlas_mask_pop"] = getattr(draw, "mask_pop", 0)
-        st["atlas_fade_ranges"] = len(table)
-        return len(members)

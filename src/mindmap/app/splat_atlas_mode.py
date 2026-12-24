@@ -27,6 +27,14 @@ def resolve_mode(env_value: str | None, cfg_value: str | None,
     return "draw" if bundles_on else "off"
 
 
+def atlas_key(node):
+    """Atlas record key of a draw node. Bundle chunks are shared by payload; a
+    single-file capture is keyed per node (see viewport_splat_solo.py)."""
+    if node.get("_bundle"):
+        return node["sha"]
+    return (node["sha"], node.get("uid") or id(node))
+
+
 def fade_table(members, atlas) -> list:
     """(start, end, weight) rows for the members actually cross-fading —
     weight < 1 — sorted by start (the shader binary-searches the table).
@@ -37,7 +45,7 @@ def fade_table(members, atlas) -> list:
         w = float(node.get("_fade", 1.0))
         if w >= 0.999:
             continue
-        rng = atlas.atlas.range_of(node["sha"])
+        rng = atlas.atlas.range_of(node["sha"])       # only chunks fade
         if rng is None:
             continue
         start, length = rng

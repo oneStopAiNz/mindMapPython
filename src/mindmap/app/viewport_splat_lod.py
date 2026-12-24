@@ -83,7 +83,7 @@ class SplatLodMixin:
         self._lod_view = key
         atlas = getattr(self, "_atlas", None)
         cfg = int(self.splat_lod_budget)
-        ceil = ceiling(atlas.capacity, cfg) if atlas is not None else cfg
+        ceil = ceiling(atlas.capacity, cfg, getattr(atlas, "reserved", 0)) if atlas is not None else cfg
         drawn = 0
         for st in self._splat_bundles.values():
             if st.visible is not None:

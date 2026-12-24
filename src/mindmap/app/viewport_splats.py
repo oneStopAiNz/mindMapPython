@@ -382,8 +382,8 @@ class SplatMixin:
             payload = self._splat_payloads.get(node["sha"])
             if payload is None:
                 continue
-            if node.get("_bundle") and self._atlas_mode() == "draw":
-                continue        # P1: the atlas is this chunk's only GPU copy
+            if self._atlas_owns(node):
+                continue        # P1: the atlas is this record's only GPU copy
             rec = self._splat_gpu.touch(node["sha"], payload, frame)
             if rec is None:
                 continue
@@ -469,6 +469,8 @@ class SplatMixin:
         with span(self, _prof, "prof_atlasdraw_ms"):
             drawn += self._atlas_draw_bundles(nodes, vis, mvp, view, eye,
                                               vw, vh, focal, max_radius, min_px)
+        if self._atlas_solo and getattr(self, "_atlas_draw_obj", None):
+            sorted_recs.append((self._atlas_draw_obj, None))   # adaptive detail input
         # rolling averages surfaced through --perf (viewport_postfx collects
         # asset_stats into the perf row; keys match bench_splat_sort.py)
         st = self.asset_stats
