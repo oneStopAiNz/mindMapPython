@@ -110,8 +110,8 @@ if IS_MAC:
         icon=str(REPO / "packaging" / "MindMapApp.png"),
         bundle_identifier="nz.onestopai.mindmapapp",
         info_plist={
-            "CFBundleShortVersionString": "0.1.0",
-            "CFBundleVersion": "0.1.0",
+            "CFBundleShortVersionString": "0.1.2",
+            "CFBundleVersion": "0.1.2",
             "NSHighResolutionCapable": True,
             # Apple Silicon still serves legacy GL through the Metal layer;
             # no GL "deprecated" warning popup wanted:

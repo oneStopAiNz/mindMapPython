@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mindmapapp"
-version = "0.1.0"
+version = "0.1.2"
 description = "Pure-native Python re-implementation of the 1stopai.co.nz/sandbox2 3D MindMap app (Parity Option B: PySide6 + moderngl)"
 requires-python = ">=3.12"
 dependencies = [
