@@ -64,6 +64,8 @@ SPLAT_TARGET_PX = 1.0
 #: total/budget ratio under which a raised pin slack is allowed to tighten back
 #: (hysteresis: the governor steps x1.35, a 0.6 band stops slack flip-flop)
 SLACK_RELEASE = 0.6
+#: levels the field beyond the near pin may lose to frame time while moving
+MOTION_LEVELS = 1.0
 
 
 def window_finest(counts, min_level=None) -> np.ndarray:
@@ -255,6 +257,15 @@ def fit_ramp_budget(counts, need, visible, budget: int, band: float = BLEND_BAND
         if slack >= levels_n - 1.0:
             return slack, q, lo, hi, s, total, over   # coarsest cannot pay
         slack += 1.0
+
+
+def motion_floor(counts, need, visible, min_level=None) -> int:
+    """Splats a MOVING camera may always draw, however slow the frames: the near
+    pin intact and everything else at most MOTION_LEVELS coarser. Without it a
+    slow frame cut the foreground to the coarsest records, which streamed back at
+    the next stop: a visible reload at every stop and go."""
+    return ramp_total(counts, *ramp_select(counts, need, visible, MOTION_LEVELS,
+                                           min_level=min_level))
 
 
 def boundary_radii(counts, r_ref, scale: float, focal_px: float, q: float,

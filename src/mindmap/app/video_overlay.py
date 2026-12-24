@@ -60,12 +60,17 @@ class OverlayMixin:
 
     def start_snapshot_overlay(self, meta: dict, video_path: str,
                                fade_seconds: float | None = None,
-                               player_factory=None) -> bool:
+                               player_factory=None,
+                               fade_out_seconds: float | None = None) -> bool:
         """Arm a replay: walk to the stored pose + decode the video's frame 0;
         when both are in, fade viewport -> frame 0 over fade_seconds (default:
         the PNG's embedded value), then play the clip once. True = started;
         False = media backend failed to arm (status line reported, camera
-        still walks to the pose, no overlay guards left armed)."""
+        still walks to the pose, no overlay guards left armed).
+
+        fade_out_seconds overrides the exit dissolve; default is the PNG's
+        embedded fade_out_seconds, else the entry fade (Snapshots ▸ Edit,
+        2026-12-24 — an explicit 0 means an instant cut, not the legacy floor)."""
         if not video_path:
             return False
         fade = meta.get("fade_seconds")
@@ -73,8 +78,14 @@ class OverlayMixin:
                      else (fade if fade is not None else DEFAULT_FADE_SECONDS))
         if fade <= 0.05:                 # legacy zero fades -> default (2026-12-22)
             fade = DEFAULT_FADE_SECONDS
+        fo = meta.get("fade_out_seconds")
+        if fade_out_seconds is not None:
+            fo = float(fade_out_seconds)
+        elif fo is not None:
+            fo = float(fo)
         self.stop_overlay()                     # any previous session frees now
-        ov = SnapshotOverlay(self, dict(meta, fade_seconds=fade), video_path,
+        ov = SnapshotOverlay(self, dict(meta, fade_seconds=fade,
+                                        fade_out_seconds=fo), video_path,
                              player_factory=player_factory)
         now = _time.perf_counter() * 1000.0
         self._ov_attach_ms = now                # frame-0 timeout origin

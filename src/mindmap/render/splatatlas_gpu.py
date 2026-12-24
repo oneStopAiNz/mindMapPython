@@ -254,7 +254,7 @@ class SplatAtlasGpu:
         global sort's order buffer is only valid for the layout it ran on."""
         return self.atlas.version
 
-    def age_out(self, frame: int, stalls: int) -> int:
+    def age_out(self, frame: int, stalls: int, keep_below: float = 0.0) -> int:
         """Release records not PLACED for ``stalls`` paints — partial or
         complete. This is the atlas's LRU teeth: without the complete-record
         half, records abandoned by a level switch (or a dropped blend
@@ -264,11 +264,17 @@ class SplatAtlasGpu:
         never). Fresh partials still ride out a frustum flicker: re-referenced
         records are re-stamped by ``place`` every paint. A re-visible aged
         record re-places and re-uploads from zero — the same recovery the
-        per-record prune path has always had."""
+        per-record prune path has always had. Complete records go oldest first
+        and only while pressure is above ``keep_below``: with room to spare they
+        stay warm, so a block returning to a level needs no second upload."""
         gone = 0
-        for key in [k for k in self._rec
-                    if frame - int(self._seen.get(k, -10 ** 9)) >= int(stalls)
-                    and not self.atlas.is_pinned(k)]:
+        seen = {k: int(self._seen.get(k, -10 ** 9)) for k in self._rec}
+        stale = [k for k in seen if frame - seen[k] >= int(stalls)
+                 and not self.atlas.is_pinned(k)]
+        # partial records first (False < True), then by age
+        for key in sorted(stale, key=lambda k: (self.ready(k), seen[k])):
+            if self.ready(key) and self.pressure() <= keep_below:
+                break
             self.atlas.free(key)
             self._rec.pop(key, None)
             self._seen.pop(key, None)

@@ -18,6 +18,11 @@ file dialog).
 
 Env knob: ``MINDMAP_SNAPSHOT_FADE=<seconds>`` changes the default embedded at
 capture; a loaded PNG's own metadata always wins at playback.
+
+Snapshots ▸ Edit… (app/snapshot_edit.py) changes the embedded fade AFTER the
+fact: ``embed_fades()`` rewrites the PNG's ``fade_seconds``/``fade_out_seconds``
+in place, and the dialog can also remember the pair as the default embedded by
+future F9 captures.
 """
 
 from __future__ import annotations
@@ -49,7 +54,7 @@ def default_fade_seconds() -> float:
 
 # ---------------------------------------------------------------- metadata json
 def build_meta(camera, *, scene="", video="", fade_seconds=None,
-               fog=True, shadow=True) -> dict:
+               fade_out_seconds=None, fog=True, shadow=True) -> dict:
     """Qt-free camera snapshot of the render state (position/target mirror
     scene.json's save_state() so both restore through camera.set_state())."""
     pos = list(map(float, camera.position()))
@@ -57,6 +62,8 @@ def build_meta(camera, *, scene="", video="", fade_seconds=None,
     from mindmap.spec_constants import CAMERA
     if fade_seconds is None:
         fade_seconds = default_fade_seconds()
+    if fade_out_seconds is None:
+        fade_out_seconds = fade_seconds
     return {
         "v": META_SCHEMA_V,
         "position": pos, "target": tgt,
@@ -72,6 +79,9 @@ def build_meta(camera, *, scene="", video="", fade_seconds=None,
         "width": 0, "height": 0, "device_pixel_ratio": 1.0,
         "scene": str(scene or ""), "video": str(video or ""),
         "fade_seconds": float(fade_seconds),
+        # exit dissolve (Snapshots ▸ Edit, 2026-12-24): mirrors the entry fade
+        # unless set apart; an explicit 0 fades back as fast as the pump runs
+        "fade_out_seconds": float(fade_out_seconds),
         "saved": time.strftime("%Y-%m-%dT%H:%M:%S"),
     }
 
@@ -106,6 +116,28 @@ def load_rgba(path) -> tuple[int, int, bytes]:
     from PIL import Image
     img = Image.open(str(path)).convert("RGBA")
     return img.width, img.height, img.tobytes()
+
+
+def embed_fades(path, fade_in: float, fade_out: float) -> dict | None:
+    """Rewrite the MindMapCamera fade fields IN PLACE in an existing snapshot
+    PNG (Snapshots ▸ Edit, 2026-12-24). Pixels are re-encoded as RGBA8 (the
+    same layout F9 writes), every other metadata key is preserved; returns the
+    updated dict, or None when the PNG carries no snapshot metadata. A fade_in
+    below the 0.05 replay floor is clamped up; fade_out may be 0 (instant
+    exit dissolve)."""
+    try:
+        meta = load_meta(path)
+    except OSError:                     # missing file / not a PNG at all
+        return None
+    if meta is None:
+        return None
+    fade_in = max(0.05, min(120.0, float(fade_in)))
+    fade_out = max(0.0, min(120.0, float(fade_out)))
+    w, h, rgba = load_rgba(path)
+    meta["fade_seconds"] = fade_in
+    meta["fade_out_seconds"] = fade_out
+    save_rgba_png(path, rgba, w, h, meta)
+    return meta
 
 
 def apply_meta(viewport, meta: dict, animate: bool = False) -> list[str]:
@@ -199,9 +231,17 @@ class SnapshotMixin:
             "PNG image (*.png)")
         if not dest:
             return
-        fade = float(fade_seconds) if fade_seconds is not None \
-            else default_fade_seconds()
-        self._snap = {"dest": dest, "was_fs": self._fullscreen, "fade": fade}
+        # Snapshots ▸ Edit can remember (fade_in, fade_out) as the capture
+        # default (window._snap_fade); an explicit fade_seconds arg wins.
+        remembered = getattr(self, "_snap_fade", None)
+        if fade_seconds is not None:
+            fade, fade_out = float(fade_seconds), None
+        elif remembered is not None:
+            fade, fade_out = float(remembered[0]), float(remembered[1])
+        else:
+            fade, fade_out = default_fade_seconds(), None
+        self._snap = {"dest": dest, "was_fs": self._fullscreen, "fade": fade,
+                      "fade_out": fade_out}
         if not self._fullscreen:
             self._fs_enter()
         self.set_status(f"snapshot: capturing at {fade:g}s embedded fade…")
@@ -226,6 +266,7 @@ class SnapshotMixin:
         meta = build_meta(vp.camera, scene=getattr(self, "scene_path", "") or "",
                           video=getattr(vp, "source_video", "") or "",
                           fade_seconds=snap["fade"],
+                          fade_out_seconds=snap.get("fade_out"),
                           fog=getattr(vp, "fog_enabled", True),
                           shadow=getattr(vp, "sao_enabled", True))
         vp.grab_next(snap["dest"], self._snap_done, meta=meta)
@@ -238,8 +279,10 @@ class SnapshotMixin:
         if ok:
             self._snap_dir = str(Path(path).parent)
             fade = snap["fade"] if snap else 0.0
+            fo = (snap or {}).get("fade_out")
+            fo = fade if fo is None else fo
             self.set_status(f"snapshot saved -> {path} (camera embedded, "
-                            f"fade {fade:g}s)")
+                            f"fade {fade:g}s in / {fo:g}s out)")
         else:
             self.set_status(f"snapshot FAILED writing {path}")
 
@@ -269,6 +312,8 @@ class SnapshotMixin:
         self._snap_dir = str(Path(path).parent)
         video = find_sibling_video(path)
         fade = float(meta.get("fade_seconds", DEFAULT_FADE_SECONDS))
+        fo_raw = meta.get("fade_out_seconds")
+        fade_out = fade if fo_raw is None else float(fo_raw)
         if video is None:
             from PySide6.QtWidgets import QFileDialog
             video, _ = QFileDialog.getOpenFileName(
@@ -296,7 +341,8 @@ class SnapshotMixin:
         else:
             self._snap_replay_settle(0)
         self.set_status(f"snapshot loaded — walking to the pose; fading into "
-                        f"{Path(video).name}'s frame 0 over {fade:g}s" + extra)
+                        f"{Path(video).name}'s frame 0 over {fade:g}s in / "
+                        f"{fade_out:g}s out" + extra)
 
     def _snap_replay_settle(self, tries: int):
         """Wait until the viewport really covers the fullscreen rect (same
@@ -333,3 +379,48 @@ class SnapshotMixin:
         window-side landing point for close bookkeeping; the game trigger
         engine listens to the viewport's on_overlay_event directly."""
         self._snap_fs = False
+
+    # ---------------------------------------------------- Snapshots ▸ Edit…
+    def act_snapshot_edit(self, _checked: bool = False, path: str | None = None):
+        """Snapshots ▸ Edit… menu action: pick a snapshot PNG and change the
+        fade-in / fade-out of its video overlay via a popup
+        (app/snapshot_edit.py). `_checked` absorbs the QAction.triggered bool
+        (crash guard, same as act_snapshot)."""
+        if not isinstance(path, str):
+            from PySide6.QtWidgets import QFileDialog
+            last = getattr(self, "_snap_dir", None) or str(Path.cwd())
+            path, _ = QFileDialog.getOpenFileName(
+                self, "Edit snapshot fades", last, "Snapshot PNG (*.png)")
+            if not path:
+                return
+        meta = load_meta(path)
+        if meta is None:
+            self.set_status(f"{Path(path).name}: no {META_KEYWORD} metadata — "
+                            "this PNG was not saved by F9")
+            return
+        from mindmap.app.snapshot_edit import SnapshotFadeDialog
+        dlg = SnapshotFadeDialog(path, meta, self)
+        if not dlg.exec():
+            return
+        fade_in, fade_out, remember = dlg.values()
+        self.apply_snapshot_fades(path, fade_in, fade_out, remember)
+
+    def apply_snapshot_fades(self, path, fade_in: float, fade_out: float,
+                             remember: bool = False) -> bool:
+        """Dialog-free half of Snapshots ▸ Edit: rewrite the PNG's fade
+        metadata (embed_fades) and optionally store the pair on the window as
+        the future F9 capture default. True = the file was updated."""
+        meta = embed_fades(path, fade_in, fade_out)
+        if meta is None:
+            self.set_status(f"{Path(path).name}: no {META_KEYWORD} metadata — "
+                            "nothing was changed")
+            return False
+        self._snap_dir = str(Path(path).parent)
+        note = ""
+        if remember:
+            self._snap_fade = (float(fade_in), float(fade_out))
+            note = " — remembered for future F9 captures"
+        self.set_status(f"{Path(path).name}: fades {float(fade_in):g}s in / "
+                        f"{float(fade_out):g}s out (embedded){note}")
+        return True
+

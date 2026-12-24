@@ -224,9 +224,12 @@ def test_scale_boxes_are_solid_primitives():
 
 
 def test_rotate_rings_flagged_for_thicker_lines():
-    """The paint pass thickens 'circle' primitives via the rotate line width."""
+    """Rotate rings draw as constant-pixel screen-space ribbons: p_basic's
+    line_width is a no-op on core profiles, so the paint pass thickens
+    'circle' primitives via render/thickline.py instead (2026-12-24 fix —
+    LINE_WIDTH_ROTATE counts LOGICAL PIXELS and is a user knob, so the test
+    pins the contract, not the current taste value)."""
     from mindmap.render.gizmo import LINE_WIDTH_DEFAULT, LINE_WIDTH_ROTATE
-    assert math.isclose(LINE_WIDTH_ROTATE, 9.0)
     assert LINE_WIDTH_ROTATE > LINE_WIDTH_DEFAULT
     g = make_gizmo(mode="rotate")
     eye = np.array([300.0, 260.0, -300.0])

@@ -18,13 +18,13 @@ import numpy as np
 
 from mindmap.entities import AssetEntity, TopicEntity
 from mindmap.io.scene_json import component_colors
-from mindmap.render.gizmo import (HOVER_COLOR, LINE_WIDTH_DEFAULT,
-                                  LINE_WIDTH_ROTATE)
+from mindmap.render.gizmo import HOVER_COLOR, LINE_WIDTH_ROTATE
 from mindmap.render.matrix import look_at, mb, perspective, trs
 from mindmap.render.procedural import arrow as _arrow, box_edges as _box_edges
 from mindmap.render.procedural import catmull as _catmull, cube_geometry as _cube_geometry
 from mindmap.render.procedural import link_control
 from mindmap.render.textgeom import build_text_mesh
+from mindmap.render.thickline import draw_thick_segments
 from mindmap.spec_constants import CAMERA, TOPIC, WORLD
 
 # Max milliseconds _paint_text_labels will spend building NEW label meshes in
@@ -464,17 +464,18 @@ class PaintMixin:
             self.p_basic["u_camera_pos"].write(np.array(gc, "f4").tobytes())
             ctx.disable(moderngl.DEPTH_TEST)
             for verts, kind, axis, mode, col in prims:
-                # rotate rings get their own thickness (p_basic is shared with
-                # the link-line passes, so restore below)
-                self.p_basic.line_width = (LINE_WIDTH_ROTATE if kind == "circle"
-                                           else LINE_WIDTH_DEFAULT)
                 if self.gizmo.hover == (kind, axis) or active == (kind, axis):
                     col = HOVER_COLOR
+                if kind == "circle":
+                    # rotate rings: p_basic.line_width is a no-op on core
+                    # profiles, so they thicken as screen-space ribbons
+                    # (LINE_WIDTH_ROTATE counts logical pixels)
+                    draw_thick_segments(self, mvp, verts, col, LINE_WIDTH_ROTATE)
+                    continue
                 self.p_basic["u_color"].write(np.array(col, "f4").tobytes())
                 gbuf = ctx.buffer(verts.tobytes())
                 gvao = ctx.simple_vertex_array(self.p_basic, gbuf, "in_position")
                 gvao.render(moderngl.LINES if mode == "lines" else moderngl.TRIANGLES,
                             vertices=len(verts))
                 gvao.release(); gbuf.release()
-            self.p_basic.line_width = LINE_WIDTH_DEFAULT
             ctx.enable(moderngl.DEPTH_TEST)

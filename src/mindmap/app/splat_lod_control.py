@@ -10,6 +10,10 @@ There is no fixed budget. Three things decide how much detail is drawn:
   have measurably been slow. The limit is solved from the measured cost per
   splat in one step instead of being hunted for.
 
+The limit never reaches the foreground: the refine pass raises it to
+``sog_lod_rings.motion_floor`` (near blocks whole, the rest one level coarser),
+or every stop and go would reload the chunks the viewer is looking at.
+
 A resting camera goes back to the ceiling, so stills are always full detail.
 """
 
@@ -48,6 +52,7 @@ class LodController:
     def reset(self, target_ms: float) -> None:
         self.target_ms = float(target_ms)
         self.limit = None
+        self.ceil = 1                            # last memory ceiling (tick)
         self.frames = deque(maxlen=7)
         self.last = self.last_move = None
         self.last_step = -1e9
@@ -64,6 +69,7 @@ class LodController:
         """Once per paint: the splat limit for this frame."""
         dt = None if self.last is None else now - self.last
         self.last = now
+        self.ceil = ceil
         if self.limit is None:
             self.limit = ceil
         # Input arrives unevenly (a slow frame may see no mouse event at all), so

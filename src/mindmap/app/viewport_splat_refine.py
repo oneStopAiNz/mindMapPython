@@ -49,9 +49,11 @@ import numpy as np
 from mindmap.assets.culler import aabb_visible, frustum_planes
 from mindmap.app.viewport_splat_atlas import ATLAS_STALL_FRAMES
 from mindmap.app.viewport_splat_bundle import FADE_SECONDS
-from mindmap.app.splat_residency import DRAWN_SLACK, settle_drawn
+from mindmap.app.splat_residency import (DRAWN_SLACK, RELEASE_PRESSURE,
+                                         hold_foreground, settle_drawn)
 from mindmap.assets.sog_lod_rings import (boundary_radii, fit_ramp_budget,
-                                          level_need, ramp_select, ramp_total)
+                                          level_need, motion_floor, ramp_select,
+                                          ramp_total)
 from mindmap.assets.splat_order import separating_order
 from mindmap.render.splatsort import view_resort_needed
 from mindmap.spec_constants import CAMERA
@@ -74,10 +76,8 @@ SPLAT_FIT_ANGLE = 30.0
 # camera settles (one final re-fit). Small drags keep the level mix frozen:
 # per-paint refits were the interactive flicker.
 SPLAT_FIT_DIST = 0.25
-# moving re-fits happen at most every this many seconds (walking trips the
-# distance gate every frame; the settle re-fit bypasses the throttle).
-# A 0.6 s trial (flight replay 2026-12-24) tracked worse: slower refits delay
-# catch-up without shrinking the per-refit delta.
+# moving re-fits happen at most every this many seconds (the settle re-fit
+# bypasses the throttle); a 0.6 s trial tracked worse on the flight replay.
 SPLAT_FIT_MIN_S = 0.25
 # Stability (user report 2026-12-24: flicker while moving + foreground stuck
 # coarse): the DRAWN mix re-fits only at the move/settle gates above (a stable
@@ -132,34 +132,30 @@ class SplatRefineMixin:
                 from mindmap.config import splat_lod_behind_penalty
                 pen = self.splat_lod_behind_penalty = splat_lod_behind_penalty()
             if pen > 1.0:
-                # Only penalize blocks OUT of view: a visible foreground block
-                # whose centre falls behind the eye plane (large peripheral
-                # chunks) must NOT coarsen ("foreground stuck low", 2026-12-24).
-                # Behind-and-hidden blocks load coarse, refine when looked at.
+                # Only blocks OUT of view: a large visible block whose centre falls
+                # behind the eye plane must NOT coarsen ("foreground stuck low").
                 behind = ((centers - eye) @ view_forward(view) < 0.0) & ~vis
+                # (a frozen fit keeps the penalty after they turn into view: `late`)
                 sel_dist = np.where(behind, dist * pen, dist)
             else:
-                sel_dist = dist
-            budget = max(100_000, limit)
-            # P5-minimal (2026-12-18, user flicker report): the ramp re-fits
-            # only at LOD_FIT gates, not every paint. While the camera moves,
-            # the level mix FREEZES — blocks entering view keep drawing their
-            # warmed record, no band partner churn, no mid-drag switches (the
-            # interactive flicker was the per-paint refit oscillating). The
-            # moment the view settles (or turns past the angle/distance gates)
-            # one refit cascades, and the fade/blend machinery smooths it.
-            # Mirrors upstream supersplat-viewer's lodUpdateAngle design.
+                sel_dist, behind = dist, np.zeros(len(vis), bool)
+            limit_b = max(100_000, limit)
+            # The ramp re-fits only at the LOD_FIT gates, not every paint (that
+            # was the interactive flicker): the level mix FREEZES in between, and
+            # one refit follows when the view settles or passes a gate.
             fit = getattr(st, "fit", None)
-            key = (cap, budget, st.counts.shape[1], model.tobytes())
+            budget = fit["budget"] if fit else limit_b
+            key = (cap, limit_b, st.counts.shape[1], model.tobytes())
             dref = float(np.mean(dist[vis])) if np.any(vis) else 1.0
             now = time.perf_counter()
             moved = view_resort_needed(view, fit["view"] if fit else None,
                                        dref, SPLAT_FIT_ANGLE, SPLAT_FIT_DIST) \
                 if fit is not None else True
+            late = vis & fit["behind"] if fit else ~vis & vis
             stopped = (fit is not None and not moved
                        and fit.get("moved_last", False))
-            # The budget enters via `key`; SPLAT_FIT_MIN_S bounds mid-move re-fits.
-            due = (fit is None or moved or stopped or fit.get("key") != key
+            # The limit enters via `key`; SPLAT_FIT_MIN_S bounds mid-move re-fits.
+            due = (fit is None or moved or stopped or fit.get("key") != key or late.any()
                    or (ramp_total(st.counts, np.where(vis, fit["lo"], -1), fit["hi"],
                                   np.where(vis, fit["s"], 0.0)) > DRAWN_SLACK * budget
                        and not st.over_budget))
@@ -168,16 +164,16 @@ class SplatRefineMixin:
             if due and not throttled:
                 need = level_need(st.counts, sel_dist, r_ref, scale, focal,
                                   min_level=cap)
-                # fit_ramp_budget (2026-12-24, flight-capture diagnosis): the
-                # bare near pin made the budget UNREACHABLE when the eye sits
-                # inside heavy blocks — the adaptive governor bottomed out at
-                # its floor while 17 pinned L0 blocks held the mix at 7.6 M
-                # splats (45 fps ceiling). The searched pin slack keeps the
-                # foreground honest while the budget fits, and makes the
-                # budget a real ceiling when it cannot.
+                # Frame time may thin the far field, never reload the foreground.
+                budget = limit_b
+                if self.asset_stats.get("lod_moving"):
+                    budget = max(budget, min(self._lod_control.ceil, motion_floor(
+                        st.counts, need, vis, min_level=cap)))
+                # The searched pin slack makes the budget a real ceiling even with
+                # the eye inside heavy blocks, where the near pin alone overruns it.
                 # A raised budget searches afresh: slack left over from a tighter
                 # one kept the foreground coarse for good after a camera move.
-                keep = fit is not None and budget <= fit["key"][1]
+                keep = fit is not None and budget <= fit["budget"]
                 slack, q, lo, hi, s, drawn, st.over_budget = fit_ramp_budget(
                     st.counts, need, vis, budget, min_level=cap, min_q=0.0,
                     prev_q=st.ramp_q if keep else None,
@@ -187,15 +183,21 @@ class SplatRefineMixin:
                 # into view before the next re-fit then loads at once
                 lo, hi, s = ramp_select(st.counts, need, np.ones(len(vis), bool), q,
                                         min_level=cap, pin_slack=slack)
-                st.fit = {"view": np.array(view, "f8"), "key": key, "q": q,
+                st.fit = {"view": np.array(view, "f8"), "key": key, "q": q, "budget": budget,
+                          "behind": behind, "free": ramp_select(st.counts, need, np.ones(
+                              len(vis), bool), 0.0, min_level=cap)[0],
                           "lo": lo, "hi": hi, "s": s, "drawn": drawn,
                           "slack": slack, "moved_last": bool(moved), "t": now}
+                late = ~vis & vis
             else:
                 q, lo, hi, s = fit["q"], fit["lo"], fit["hi"], fit["s"]
                 drawn = fit["drawn"]
                 slack = fit.get("slack", 0.0)
                 st.fit["moved_last"] = bool(moved)
             lo, s = np.where(vis, lo, -1), np.where(vis, s, 0.0)
+            if self.asset_stats.get("lod_moving") and not getattr(self, "_atlas_tight", False):
+                lo, s = hold_foreground(st.drawn, lo, s, st.prio, st.fit["free"])
+            lo = np.where(late & (st.drawn < lo), st.drawn, lo)
             st.ramp_q, st.budget = q, budget
             st.ring_d = (boundary_radii(st.counts, r_ref, scale, focal, q,
                                         min_level=cap, pin_slack=slack)
@@ -230,9 +232,8 @@ class SplatRefineMixin:
                        or bool(st.blend_prefetch)
                        or bool(getattr(st, "fade", {}))
                        or bool(np.any(wanted & (lo != st.drawn))))
-        # Paint keep-alive (2026-12-18): the pipeline advances ONLY on paints, so
-        # ANY pending work must schedule the next frame, including a ready
-        # record that merely waits for its promotion (once frozen for 30 s).
+        # Paint keep-alive: the pipeline advances ONLY on paints, so any pending
+        # work (a ready record awaiting promotion too) schedules the next frame.
         if pending:
             self.update()
 
@@ -240,10 +241,9 @@ class SplatRefineMixin:
         """Release bundle records the paint no longer reaches.
 
         Atlas draw mode (P1): bundle chunks have no per-record copies, so the
-        equivalent prune is the atlas's own stall gate — records (partial OR
-        complete) not placed for ``ATLAS_STALL_FRAMES`` paints lose their
-        slots; this is the atlas's only LRU teeth, so dead fine-level records
-        abandoned by a switch actually return their capacity.
+        equivalent prune is the atlas's own stall gate: records not placed for
+        ``ATLAS_STALL_FRAMES`` paints lose their slots, complete ones only above
+        RELEASE_PRESSURE (a block going back to a level then needs no upload).
 
         Otherwise: ``_bundle_draw_nodes`` only iterates VISIBLE blocks (drawn +
         blend + prefetch), so a block that scrolled off-screen or changed level
@@ -267,7 +267,8 @@ class SplatRefineMixin:
             frame = getattr(self, "_frame_no", 0)
         if self._atlas_mode() == "draw":
             atlas = getattr(self, "_atlas", None)
-            dropped = atlas.age_out(frame, ATLAS_STALL_FRAMES) if atlas else 0
+            dropped = atlas.age_out(
+                frame, ATLAS_STALL_FRAMES, RELEASE_PRESSURE) if atlas else 0
             if dropped:
                 self.asset_stats["lod_gpu_pruned"] = \
                     self.asset_stats.get("lod_gpu_pruned", 0) + dropped

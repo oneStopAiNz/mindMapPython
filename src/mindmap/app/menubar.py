@@ -202,7 +202,14 @@ def install_menus(window) -> dict:
     add(m, "&Jump to Video Point\t v", window.act_jump_video,
         shortcut="Ctrl+Shift+B")
 
+    # ---- Snapshots: post-capture fade editing (app/snapshot_edit.py) ----------
+    m = bar.addMenu("&Snapshots")
+    # Popup to change the video-overlay fade-in / fade-out embedded in a
+    # snapshot PNG (and optionally remembered for future F9 captures).
+    add(m, "&Edit…", window.act_snapshot_edit)
+
     # ---- Transform: gizmo modes + the new size shortcuts (D25) ---------------
+
     m = bar.addMenu("&Transform")
     add(m, "&Translate Gizmo\t w", lambda: window._gizmo("translate"))
     add(m, "&Rotate Gizmo\t e", lambda: window._gizmo("rotate"))
@@ -288,14 +295,21 @@ def install_menus(window) -> dict:
         lod_cap[value] = act
     toggles["splat_lod_cap"] = lod_cap
     add(m, "Image &Gallery…", window.act_gallery, shortcut="Ctrl+Shift+G")
-    # Scene outliner: the dock's own toggle-view action keeps its checkmark in
-    # sync whichever way visibility changed (menu, OUTLINER button, window X).
-    dock = getattr(window, "outliner", None)
-    if dock is not None:
-        m.addSeparator()
+    # Dockable panels (app/docks.py): each dock's own toggle-view action keeps
+    # its checkmark in sync whichever way visibility changed (menu, header
+    # button, window X).
+    sep = False
+    for attr, text, sc in (("outliner", "Scene &Outliner", "Ctrl+G"),
+                           ("attr_editor", "&Attribute Editor", "Ctrl+M")):
+        dock = getattr(window, attr, None)
+        if dock is None:
+            continue
+        if not sep:
+            m.addSeparator()
+            sep = True
         act = dock.toggleViewAction()
-        act.setText("Scene &Outliner")
-        act.setShortcut(QKeySequence("Ctrl+G"))
+        act.setText(text)
+        act.setShortcut(QKeySequence(sc))
         m.addAction(act)
 
     # ---- Help -------------------------------------------------------------------

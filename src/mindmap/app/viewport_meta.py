@@ -34,8 +34,11 @@ class MetaMixin:
 
     def selected_entity(self):
         """Resolve the current selection to a (kind, entity) pair for the meta
-        panel; fillers / links / empty selection return (None, None)."""
+        panel; fillers / links / empty selection return (None, None). Asset
+        picks store the node itself (uid None), so resolve those by object."""
         sel = getattr(self, "_sel", None) or {}
+        if sel.get("kind") == "asset" and sel.get("obj") is not None:
+            return self.entity_from_uid(sel["obj"].get("uid"))
         return self.entity_from_uid(sel.get("uid"))
 
     @record_edit

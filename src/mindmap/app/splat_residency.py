@@ -23,6 +23,8 @@ DRAWN_SLACK = 1.10
 RELEASE_PRESSURE = 0.70
 #: paints a block must have been off screen before it gives up its fine record
 RELEASE_FRAMES = 30
+#: most prominent blocks that keep a loaded level while the camera moves
+HOLD_BLOCKS = 16
 
 
 def best_resident(level: int, ready) -> int | None:
@@ -42,10 +44,13 @@ def _size(counts, b, lv) -> int:
     return max(0, int(counts[b, lv])) if lv >= 0 else 0
 
 
-def shed(counts, drawn, want, prio, ready_of, over: int, most: int) -> dict:
+def shed(counts, drawn, want, prio, ready_of, over: int, most: int,
+         reach: int | None = None) -> dict:
     """At most ``most`` {block: level} switches that remove at least ``over`` splats (or as many
     as possible): blocks drawn finer than wanted fall to the nearest resident
-    level at or beyond the wanted one, lowest screen priority first."""
+    level at or beyond the wanted one, lowest screen priority first. ``reach``
+    limits how far beyond: a block whose replacement is still loading waits for it
+    instead of flashing the coarsest record (None: any level, memory is short)."""
     out = {}
     cand = np.flatnonzero((want >= 0) & (drawn < want))
     if prio is not None:
@@ -56,13 +61,29 @@ def shed(counts, drawn, want, prio, ready_of, over: int, most: int) -> dict:
         b = int(b)
         ready = ready_of(b)
         lv = next((k for k in range(int(want[b]), len(ready)) if ready[k]), None)
-        if lv is None:
+        if lv is None or (reach is not None and lv > want[b] + reach):
             continue
         gain = _size(counts, b, int(drawn[b])) - _size(counts, b, lv)
         if gain > 0:
             out[b] = lv
             over -= gain
     return out
+
+
+def hold_foreground(drawn, want, weight, prio, free, most: int = HOLD_BLOCKS):
+    """``(want, weight)`` for a moving camera: the ``most`` prominent visible
+    blocks coarsen only as far as their screen size asks (``free``, the level
+    without any frame-time cut), and not at all for a single level. The next stop
+    would ask for it back, and that round trip is a visible pulse."""
+    want, weight, drawn = np.array(want), np.array(weight), np.asarray(drawn)
+    vis = np.flatnonzero(want >= 0)
+    top = vis[np.argsort(-np.asarray(prio)[vis], kind="stable")[:most]]
+    top = top[want[top] > drawn[top]]
+    lv = np.maximum(drawn[top], np.minimum(want[top], np.asarray(free)[top]))
+    lv = np.where(lv == drawn[top] + 1, drawn[top], lv)
+    held = lv < want[top]
+    want[top[held]], weight[top[held]] = lv[held], 0.0
+    return want, weight
 
 
 def release_offscreen(counts, drawn, coarse: int, seen, frame: int,
@@ -121,7 +142,8 @@ def settle_drawn(vp, st, want, frame: int, max_switch: int) -> None:
     if tight:                                   # memory, not frame time, is short
         over = max(over, held - room)
     dropped = shed(counts, st.drawn, np.where(vis, want, -1), st.prio, ready_of,
-                   over, len(counts) if tight else max(0, max_switch - len(st.fade)))
+                   over, len(counts) if tight else max(0, max_switch - len(st.fade)),
+                   None if tight else 1)
     for b, lv in dropped.items():
         st.drawn[b] = lv
         if lv == want[b]:

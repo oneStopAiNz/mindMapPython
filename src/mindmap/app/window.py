@@ -37,7 +37,7 @@ from mindmap.app.scenefile import SceneFileMixin
 from mindmap.app.keymap import Keymap
 from mindmap.app.loading import ProgressOverlay, SceneOpenMixin
 from mindmap.app.menubar import install_menus, show_controls_dialog
-from mindmap.app.outliner import OutlinerDock
+from mindmap.app import docks
 from mindmap.app.scenenav import NAV_QSS, SceneNavMixin
 from mindmap.app.slides import PanelSlider
 from mindmap.app.snapshot import SnapshotMixin
@@ -110,6 +110,7 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
             ("SAVE", self.act_save),
             ("LOAD", self.act_load),
             ("OUTLINER", self.act_outliner),
+            ("ATTRIBUTES", self.act_attributes),
         ):
             b = QPushButton(label)
             b.clicked.connect(slot)
@@ -172,13 +173,9 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
         self._video_thread = None          # running video→map QThread (videoimport.py)
         self._video_worker = None
 
-        # ---- scene outliner dock (View menu / OUTLINER button; starts hidden,
-        # first open spawns it as its own window beside us — app/outliner.py) --
-        self.outliner = OutlinerDock(self.viewport, self)
-        self.addDockWidget(Qt.RightDockWidgetArea, self.outliner)
-        self.resizeDocks([self.outliner], [330], Qt.Horizontal)
-        self.outliner.hide()
-        self._outliner_spawned = False
+        # ---- dockable panels: Scene Outliner + Attribute Editor (View menu /
+        # header buttons; start hidden, first open floats them — app/docks.py) -
+        docks.create(self)
 
         self.statusBar().showMessage("Ready — click a topic, then W/E/R to move it")
 
@@ -309,23 +306,13 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
 
     def act_outliner(self):
         """Header button / View->Scene Outliner (Ctrl+G): toggles the element
-        tree. The first open floats it beside the window; drag its title bar
-        over the main window to dock it, or float + maximize for a dedicated
-        outline screen."""
-        d = self.outliner
-        if not d.isHidden():                 # isHidden, not isVisible: the
-            d.hide()                         # dock may float or sit docked
-            self.set_status("outliner closed")
-            return
-        if self._outliner_spawned:
-            d.show()
-            d.raise_()
-            self.set_status("outliner opened")
-        else:
-            self._outliner_spawned = True
-            d.spawn(self)
-            self.set_status("outliner opened — drag its title bar onto the "
-                            "window to dock it, or maximize once floated")
+        tree (app/outliner.py). First open floats it beside the window."""
+        docks.toggle(self, "outliner", "outliner")
+
+    def act_attributes(self):
+        """Header button / View->Attribute Editor (Ctrl+M): transform fields
+        for the selected node (app/attr_editor.py); docks like the outliner."""
+        docks.toggle(self, "attr_editor", "attribute editor")
 
     def show_controls_help(self):
         show_controls_dialog(self)

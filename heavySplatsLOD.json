@@ -25951,27 +25951,147 @@
             },
             "links": [],
             "uid": "8d92fa12-80f0-4969-bb26-79500be8bde4"
+        },
+        {
+            "posList": [
+                60.0,
+                30.0,
+                -200.0
+            ],
+            "colorList": [
+                0.5019607843137255,
+                0.0,
+                0.0
+            ],
+            "scaleList": [
+                45.0,
+                50.0,
+                50.0
+            ],
+            "message": "SubTopic 1",
+            "addLight": true,
+            "textMesh": {
+                "position": {
+                    "x": -100.0,
+                    "y": 18.0,
+                    "z": -200.0
+                },
+                "size": 1.0,
+                "offset": {
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 0.0
+                },
+                "rotation": {
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 0.0
+                }
+            },
+            "light": {
+                "intensity": 10.0,
+                "enabled": false
+            },
+            "topicBox": {
+                "position": {
+                    "x": 60.0,
+                    "y": 10.0,
+                    "z": -200.0
+                },
+                "rotation": {
+                    "isEuler": true,
+                    "_x": 0.0,
+                    "_y": 0.0,
+                    "_z": 0.0,
+                    "_order": "XYZ"
+                },
+                "lightHexColorOverride": "#800000",
+                "textHexColorOverride": "#800000",
+                "boxHexColorOverride": "#800000"
+            },
+            "links": [],
+            "uid": "aa5a6470-5a62-4e08-9bdb-c45c63b328c1"
+        },
+        {
+            "posList": [
+                220.0,
+                30.0,
+                -200.0
+            ],
+            "colorList": [
+                0.5019607843137255,
+                0.0,
+                0.0
+            ],
+            "scaleList": [
+                45.0,
+                50.0,
+                50.0
+            ],
+            "message": "SubTopic 1",
+            "addLight": true,
+            "textMesh": {
+                "position": {
+                    "x": -100.0,
+                    "y": 18.0,
+                    "z": -200.0
+                },
+                "size": 1.0,
+                "offset": {
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 0.0
+                },
+                "rotation": {
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 0.0
+                }
+            },
+            "light": {
+                "intensity": 10.0,
+                "enabled": false
+            },
+            "topicBox": {
+                "position": {
+                    "x": 220.0,
+                    "y": 10.0,
+                    "z": -200.0
+                },
+                "rotation": {
+                    "isEuler": true,
+                    "_x": 0.0,
+                    "_y": 0.0,
+                    "_z": 0.0,
+                    "_order": "XYZ"
+                },
+                "lightHexColorOverride": "#800000",
+                "textHexColorOverride": "#800000",
+                "boxHexColorOverride": "#800000"
+            },
+            "links": [],
+            "uid": "429ca6f1-8b50-4b3d-b191-82e41d861623"
         }
     ],
     "camera": {
         "position": {
-            "x": -1397.8071788656848,
-            "y": 58.21211658082718,
-            "z": -83.88748625125325
+            "x": -918.2239130411502,
+            "y": 132.91531291725056,
+            "z": 84.52332237034533
         },
         "rotation": {
             "isEuler": true,
-            "_x": -0.09901659348510128,
-            "_y": -2.196653776838945,
+            "_x": -0.7037446405643563,
+            "_y": 2.013813982139466,
             "_z": 0.0,
             "_order": "XYZ"
         }
     },
     "target": {
         "position": {
-            "x": -1359.6793112606172,
-            "y": 53.53863130260897,
-            "z": -56.32908160701505
+            "x": -926.5367907017214,
+            "y": 125.10621826125954,
+            "z": 88.46755217481866
         }
     },
     "assets": [
@@ -26039,14 +26159,14 @@
             "auto_fitted": false,
             "transform": {
                 "position": [
-                    -943.4776107902836,
-                    103.89018077136974,
-                    129.94174028066504
+                    -948.3948833240063,
+                    104.08575237356283,
+                    129.9260251850173
                 ],
                 "rotation": [
-                    0.22378441329602247,
-                    0.9222860924893678,
-                    1.8820941966218345
+                    2.9466646418114095,
+                    -5.232672182837015,
+                    1.474772030933215
                 ],
                 "scale": [
                     6.645898987043137,
@@ -26059,10 +26179,10 @@
             "message": "",
             "has_light": false,
             "light_off": false,
-            "brightness": 2.52,
-            "gamma": 2.0,
-            "contrast": 1.0,
-            "saturation": 1.0,
+            "brightness": 3.41,
+            "gamma": 1.8,
+            "contrast": 1.88,
+            "saturation": 1.26,
             "text_size": 1.0,
             "text_offset": [
                 0.0,
@@ -26337,6 +26457,42 @@
                 {
                     "action": "load_snapshot",
                     "path": "heavySplatsLOD/001.png"
+                }
+            ],
+            "once": false,
+            "cooldown_ms": 0.0
+        },
+        {
+            "uid": "zone2",
+            "name": "docOutofDoor01",
+            "enabled": true,
+            "on": {
+                "event": "zone",
+                "video": null,
+                "bbox": {
+                    "min": [
+                        -1045.05,
+                        96.67087290429879,
+                        -99.4
+                    ],
+                    "max": [
+                        -1023.55,
+                        141.3291270957012,
+                        -46.400000000000006
+                    ]
+                },
+                "facing": {
+                    "azimuth_deg": 229.5,
+                    "tolerance_deg": 45.0,
+                    "elevation_deg": null
+                },
+                "dwell_ms": 300.0,
+                "exit": false
+            },
+            "do": [
+                {
+                    "action": "load_snapshot",
+                    "path": "heavySplatsLOD/002.png"
                 }
             ],
             "once": false,

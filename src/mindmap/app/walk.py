@@ -307,8 +307,8 @@ class WalkController(QObject):
         mw = self.vp.window()
         if mw is obj or mw.isAncestorOf(obj):
             return True
-        outliner = getattr(mw, "outliner", None)
-        return outliner is not None and outliner.isAncestorOf(obj)
+        return any(d is not None and d.isAncestorOf(obj) for d in
+                   (getattr(mw, a, None) for a in ("outliner", "attr_editor")))
 
     def prime_look(self) -> None:
         """Call when a right-drag look starts: seed the warp reference from the

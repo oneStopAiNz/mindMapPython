@@ -200,6 +200,25 @@ def test_meta_panel_edits_entity(qapp, tmp_path, monkeypatch):
     assert t["documents"][-1]["url"] == "https://a.b/c"
 
 
+@pytest.mark.parametrize("kind", ["glb", "splat"])
+def test_selected_entity_resolves_a_clicked_asset(qapp, kind):
+    """`k` on a viewport-picked model/splat: asset picks carry the node, not a
+    uid, in the selection — the meta panel must still find the entity."""
+    from mindmap.app.viewport import Viewport
+    vp = Viewport(boot_scene=False)
+    node = {"uid": "AS1", "file": "a." + kind, "name": "prop", "kind": kind,
+            "state": "ready", "visible": True, "cullable": True, "message": "",
+            "transform": {"position": [0, 0, 0], "rotation": [0, 0, 0],
+                          "scale": [1, 1, 1]},
+            "center": [0, 0, 0], "half": [1, 1, 1]}
+    vp.asset_nodes.append(node)
+    vp._select_at(("asset", node))                         # the real click path
+    got, ent = vp.selected_entity()
+    assert got == "asset" and ent is node
+    vp._select_at(None)
+    assert vp.selected_entity() == (None, None)
+
+
 # ------------------------------------------------------ distiller wiring
 def test_tree2scene_writes_notes_tags_and_docs():
     from mindmap.ai import tree2scene

@@ -120,8 +120,9 @@ class FullscreenMixin:
         self._fs_backend_name = self._fs_backend()
         self._fs_hidden = tuple(w for w in
                                 (self.menuBar(), self.header,
-                                 self.statusBar(), self.outliner)
-                                if not w.isHidden())
+                                 self.statusBar(), self.outliner,
+                                 getattr(self, "attr_editor", None))
+                                if w is not None and not w.isHidden())
         for w in self._fs_hidden:
             w.hide()
         if self._fs_backend_name == "native":

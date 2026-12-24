@@ -65,12 +65,18 @@ class OverlayState:
         tween's on_done — the motion is requested by the window/overlay glue),
       * the video's frame 0 decoded (first_frame()).
     Phases: loading (gates) -> fade_in (0->1 over fade_seconds, held on frame
-    0) -> playing -> fade_out (->0) -> done. tick(dt_ms) returns an event
-    string or None: "started" (first tick), "play" (fade completed, roll the
-    clip), "done" (fade-out finished, release everything)."""
+    0) -> playing -> fade_out (->0 over fade_out_seconds) -> done. tick(dt_ms)
+    returns an event string or None: "started" (first tick), "play" (fade
+    completed, roll the clip), "done" (fade-out finished, release everything).
 
-    def __init__(self, fade_seconds: float):
+    fade_out_seconds=None keeps the historical single-value behaviour (exit
+    fade mirrors the entry fade). An explicit 0 dissolves as fast as the pump
+    can (1 ms floor guards the division; it reads as an instant cut)."""
+
+    def __init__(self, fade_seconds: float, fade_out_seconds: float | None = None):
         self.fade_ms = max(1.0, float(fade_seconds) * 1000.0)
+        fo = fade_seconds if fade_out_seconds is None else float(fade_out_seconds)
+        self.fade_out_ms = max(1.0, fo * 1000.0)
         self.phase = "loading"
         self.alpha = 0.0
         self._elapsed = 0.0
@@ -116,9 +122,9 @@ class OverlayState:
                 self.phase = "playing"
                 return "play"
         elif self.phase == "fade_out":
-            p = _smooth(self._elapsed / self.fade_ms)
+            p = _smooth(self._elapsed / self.fade_out_ms)
             self.alpha = self._from * (1.0 - p)
-            if self._elapsed >= self.fade_ms:
+            if self._elapsed >= self.fade_out_ms:
                 self.alpha = 0.0
                 self.phase = "done"
                 ev = "done"
@@ -231,7 +237,11 @@ class SnapshotOverlay:
         # so the dissolve always exists (2026-12-22).
         if fade <= 0.05:
             fade = DEFAULT_FADE_SECONDS
-        self.state = OverlayState(fade)
+        # fade_out_seconds (Snapshots ▸ Edit, 2026-12-24): absent on older
+        # PNGs -> mirrors the entry fade exactly as before; an explicit 0 is
+        # honoured as an instant cut (OverlayState floors at 1 ms).
+        fo = meta.get("fade_out_seconds")
+        self.state = OverlayState(fade, None if fo is None else max(0.0, float(fo)))
         self.video_path = video_path
         self._player_factory = player_factory
         self._player = None

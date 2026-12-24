@@ -34,9 +34,13 @@ SIZE_MAX = 3.0
 # pick tolerances scale with the factor
 SIZE_DEFAULT = 0.4
 
-# GL line widths used by the viewport's gizmo pass (p_basic.line_width)
+# Gizmo line thicknesses for the viewport pass. LINE_WIDTH_DEFAULT stays the
+# plain GL line width of the 1 px passes (link arms etc. through p_basic).
+# LINE_WIDTH_ROTATE is SCREEN PIXELS: glLineWidth > 1 is ignored on the
+# Windows/NVIDIA core profile, so the rotate rings draw as screen-space
+# ribbons (render/thickline.py) — raising it thickens them for real now.
 LINE_WIDTH_DEFAULT = 1.0
-LINE_WIDTH_ROTATE = 9.0   # rotate rings read too thin at the default width
+LINE_WIDTH_ROTATE = 10.0   # rotate rings read too thin at the default width
 
 # auto-shrink (2026-12-22): the LEN world floor makes the gizmo balloon when
 # the camera moves closer to the pivot than LEN. The floor is therefore capped

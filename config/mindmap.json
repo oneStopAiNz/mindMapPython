@@ -3,7 +3,7 @@
     "sh_degree": 1,
     "gpu_cache_gb": 6,
     "lod_budget": "auto",
-    "lod_density": 1.0,
+    "lod_density": 1,
     "lod_bundles": true,
     "lod_cpu_cache_gb": 8,
     "osd_font_px": 18
