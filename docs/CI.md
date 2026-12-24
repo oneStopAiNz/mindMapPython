@@ -90,6 +90,11 @@ committed workflow).
 ```powershell
 git tag v0.1.0; git push origin v0.1.0
 ```
+Bump the version **before** tagging - four hand-maintained copies:
+`pyproject.toml` (the zip name comes from here), `src/mindmap/__init__.py`,
+`packaging/version.txt` (win32 version resource, both tuples + both strings)
+and the `CFBundle*Version*` pair in `packaging/mindmapapp.spec`. `v0.1.1` was
+tagged without it, so its zips and exe still reported `0.1.0`.
 The `release` job then attaches all three zips + screenshots to a
 `Releases ▸ v0.1.0` page. Re-pushing is safe (falls back to
 `gh release upload --clobber`).
