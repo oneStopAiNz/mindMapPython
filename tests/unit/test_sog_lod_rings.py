@@ -2,8 +2,10 @@
 
 import numpy as np
 
-from mindmap.assets.sog_lod_rings import (BLEND_BAND, boundary_radii, fit_ramp_q,
-                                          level_need, ramp_select, ramp_total)
+from mindmap.assets.sog_lod_rings import (BLEND_BAND, SLACK_RELEASE,
+                                          boundary_radii, fit_ramp_budget,
+                                          fit_ramp_q, level_need, ramp_select,
+                                          ramp_total)
 
 
 def _counts(n, levels):
@@ -230,3 +232,78 @@ def test_boundary_radii_blank_levels_above_the_cap():
     assert len(capped) == len(full) == 6
     assert capped[:3] == [0.0, 0.0, 0.0]       # no r1..r3 crossings under an L3 cap
     assert capped[3:] == full[3:]              # colours stay aligned by position
+
+
+# ---- pin slack: the budget as an enforceable ceiling (flight capture 2026-12-24)
+
+def test_pin_slack_coarsens_only_the_pinned_blocks():
+    counts = _counts(4, 7)
+    need = np.array([0.0, 0.0, 2.0, 6.0])
+    vis = np.ones(4, bool)
+    lo0, _hi, _s = ramp_select(counts, need, vis, 2.0, pin_slack=0.0)
+    lo2, _hi, _s = ramp_select(counts, need, vis, 2.0, pin_slack=2.0)
+    assert lo0[0] == 0 and lo0[1] == 0         # pinned without slack (old contract)
+    assert lo2[0] == 2 and lo2[1] == 2         # fully pinned: exactly +slack
+    assert lo2[2] == lo0[2] and lo2[3] == lo0[3]   # gated blocks untouched
+
+
+def test_fit_ramp_budget_reaches_an_otherwise_unreachable_budget():
+    """The flight-capture failure: every block pinned at L0 (eye inside the
+    boxes) and a budget below the pinned floor. Without slack the fit is
+    over-budget forever; with the searched slack it lands exactly at the
+    level where the mix fits."""
+    counts = _counts(20, 7)                    # L0 6400 ... L6 100 per block
+    need = np.zeros(20)                        # all fully pinned
+    vis = np.ones(20, bool)
+    _q, _lo, _hi, _s, _tot, over = fit_ramp_q(counts, need, vis, 2500)
+    assert over                                # the old oracle CANNOT pay
+    slack, q, lo, _hi, _s, tot, over = fit_ramp_budget(counts, need, vis, 2500)
+    assert not over and tot <= 2500 and slack == 6.0
+    assert (lo == 6).all()                     # coarsest (and it fits: 2000)
+    # the smallest slack that fits, not the coarsest: slack 5 costs 20*200 =
+    # 4000, so a 4200 budget stops there
+    slack5, _q, lo5, _hi, _s, tot5, over5 = fit_ramp_budget(counts, need, vis, 4200)
+    assert not over5 and slack5 == 5.0 and tot5 == 4000 and (lo5 == 5).all()
+
+
+def test_fit_ramp_budget_noop_when_the_gated_fit_fits():
+    """Ample budget: identical to fit_ramp_q, slack stays 0 (behaviour freeze)."""
+    rng = np.random.default_rng(5)
+    counts = _counts(40, 5)
+    need = rng.uniform(0, 4, 40)
+    vis = np.ones(40, bool)
+    budget = 40 * 1600                          # every block at its finest
+    q_ref, lo_ref = fit_ramp_q(counts, need, vis, budget)[:2]
+    slack, q, lo = fit_ramp_budget(counts, need, vis, budget)[:3]
+    assert slack == 0.0 and q == q_ref and (lo == lo_ref).all()
+
+
+def test_fit_ramp_budget_tightens_slack_only_with_a_release_margin():
+    """Hysteresis: prev slack is kept while the fit stays inside the SLACK_RELEASE
+    band, so the governor's x1.35 budget steps do not flip-flop the pin."""
+    counts = _counts(20, 7)
+    need = np.zeros(20)
+    vis = np.ones(20, bool)
+    # slack 2 costs 20*1600 = 32000: with budget 33000 the fit is inside the
+    # release band (32000 > SLACK_RELEASE*33000) -> prev slack stays (no flip-flop)
+    assert 32000 > SLACK_RELEASE * 33000
+    slack, _q, lo, _hi, _s, tot, over = fit_ramp_budget(
+        counts, need, vis, 33000, prev_slack=3.0)
+    assert not over and slack == 3.0 and tot == 16000 and (lo == 3).all()
+    # a budget that gives slack 2's cost a real margin -> tighten one rung, and
+    # no further (slack 1's 64000 does not fit 60000)
+    slack2 = fit_ramp_budget(counts, need, vis, 60000, prev_slack=3.0)
+    assert slack2[0] == 2.0 and (slack2[2] == 2).all()
+    # over-budget at prev: coarsen immediately (no band on the safety side)
+    slack_up = fit_ramp_budget(counts, need, vis, 16500, prev_slack=2.0)
+    assert slack_up[0] == 3.0 and slack_up[5] == 16000 and not slack_up[6]
+
+
+def test_fit_ramp_budget_carries_q_hysteresis_into_the_search():
+    counts = _counts(20, 7)
+    need = np.linspace(0.0, 6.0, 20)
+    vis = np.ones(20, bool)
+    q0 = fit_ramp_budget(counts, need, vis, 20_000)[1]
+    slack, q1 = fit_ramp_budget(counts, need, vis, 20_000, prev_q=q0,
+                                prev_slack=0.0)[:2]
+    assert abs(q1 - q0) <= 1e-9                # same answer, stable

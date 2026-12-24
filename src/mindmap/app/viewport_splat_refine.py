@@ -11,6 +11,10 @@ splat-screen-size ramp, and the blocks that want a change get it:
 * a wanted level not yet decoded is requested on the thread pool, the blocks that
   fill the CENTRE of the view first (``block_priority``; face distance only breaks
   ties), at most REFINE_SUBMIT new decodes per paint and REFINE_INFLIGHT at once.
+  Decodes the CURRENT mix no longer wants are cancelled each refit
+  (``_cancel_superseded``) — an obsolete queued decode holding one of the six
+  in-flight slots is how the heavy-scene walk-through starved wanted records
+  (stuck:151) while the workers finished chunks nobody asked for.
 * a block inside the blend band of its level boundary also wants the NEXT COARSER
   record (cheap, half the splats): it is requested, uploaded and drawn cross-faded
   by distance (``st.blend``), turning every boundary into a gradient instead of a
@@ -45,14 +49,18 @@ import numpy as np
 from mindmap.assets.culler import aabb_visible, frustum_planes
 from mindmap.app.viewport_splat_atlas import ATLAS_STALL_FRAMES
 from mindmap.app.viewport_splat_bundle import FADE_SECONDS
-from mindmap.assets.sog_lod_rings import boundary_radii, fit_ramp_q, level_need
-from mindmap.assets.sog_lod_select import box_distance, project_area
+from mindmap.assets.sog_lod_rings import (boundary_radii, fit_ramp_budget,
+                                          level_need)
 from mindmap.assets.splat_order import separating_order
 from mindmap.render.splatsort import view_resort_needed
 from mindmap.spec_constants import CAMERA
 
-REFINE_INFLIGHT = 6      # concurrent Stage B decodes per bundle
-REFINE_SUBMIT = 4        # new Stage B decodes queued per paint
+REFINE_INFLIGHT = 10     # concurrent Stage B decodes per bundle (6 could not
+                         # pay a full-mix refit: ~100 wanted records land per
+                         # gate on the heavy bundle — the flight capture's
+                         # stuck storm; supersplat streams far more chunks in
+                         # parallel by design)
+REFINE_SUBMIT = 6        # new Stage B decodes queued per paint
 PRUNE_STALL_FRAMES = 60  # paints a partial upload must sit untouched before the
                          # GPU prune releases it (re-entry then resumes, not
                          # restarts from zero — the frustum-flicker hole fix)
@@ -64,7 +72,11 @@ SPLAT_FIT_ANGLE = 30.0
 # per-paint refits were the interactive flicker.
 SPLAT_FIT_DIST = 0.25
 # moving re-fits happen at most every this many seconds (walking trips the
-# distance gate every frame; the settle re-fit bypasses the throttle)
+# distance gate every frame; the settle re-fit bypasses the throttle).
+# A 0.6 s trial (flight replay 2026-12-24) measured WORSE tracking at the
+# 16 M budget (stuck p95 151 vs 105): slower refits delay catch-up without
+# shrinking the per-refit delta — the fix for the backlog is pool throughput
+# (REFINE_SUBMIT/INFLIGHT/WORKERS), not a blinder gate.
 SPLAT_FIT_MIN_S = 0.25
 # Stability (user report 2026-12-24: flicker while moving + foreground stuck
 # coarse): the DRAWN mix re-fits only at the move/settle gates above (a stable
@@ -72,81 +84,12 @@ SPLAT_FIT_MIN_S = 0.25
 # motion so it is ready to switch in once the view settles.
 
 
-def block_boxes(st, model):
-    """World centres and half-sizes of every block, from its robust box (the
-    coarse record's p1-p99 bounds, pivot-shifted), the same box its draw node
-    uses. The tree bounds are far looser (leaf boxes hold many more splats than
-    their share of any block) and would over-select and over-cull."""
-    A, t = model[:3, :3], model[:3, 3]
-    c = (st.box_mn + st.box_mx) * 0.5
-    h = (st.box_mx - st.box_mn) * 0.5
-    return c @ A.T + t, h @ np.abs(A).T
-
-
-def block_cull_boxes(st, model):
-    """World centres/half-sizes of the PADDED cull boxes (record hard bbox +
-    3 sigma splat reach, built in ``viewport_splat_bundle._bundle_shift``).
-    Frustum visibility must use these, not the robust boxes: on the coarse
-    levels most splats paint outside their p1-p99 centre box, so a box-cull
-    there popped whole chunks at the screen edge while their content was still
-    on screen (probe on the heavy bundle: 78-100 % of an L6 block's splats
-    reach past its robust box). LOD choice stays on the robust box so the
-    detail selection does not drift."""
-    A, t = model[:3, :3], model[:3, 3]
-    mn = st.cull_mn if st.cull_mn is not None else st.box_mn
-    mx = st.cull_mx if st.cull_mx is not None else st.box_mx
-    c = (mn + mx) * 0.5
-    h = (mx - mn) * 0.5
-    return c @ A.T + t, h @ np.abs(A).T
-
-
-def block_distances(st, model, eye):
-    """World distance from the eye to each block's true (rotated) box, measured
-    in the block's own frame. The world AABB from ``block_boxes`` encloses a
-    rotated block and reads up to ~25 % closer than the block at tilted poses,
-    which moved blocks to finer levels early. The parent scale is uniform, so
-    the local distance times the scale is the exact world distance."""
-    A, t = model[:3, :3], model[:3, 3]
-    s = float(np.linalg.norm(A[:, 0]))
-    R = A / s
-    eye_local = (np.asarray(eye, "f8") - t) @ R / s
-    c = (st.box_mn + st.box_mx) * 0.5
-    h = (st.box_mx - st.box_mn) * 0.5
-    return s * box_distance(c, h, eye_local)
-
-
-def block_priority(centers, halves, eye, fwd, fov_deg: float, vh: float):
-    """(n,) decode/upload rank for wanted records: what fills the CENTRE of the
-    frame first, what only grazes the screen edge or sits behind the eye last.
-    Face distance alone misleads here: the blocks whose box surrounds the eye all
-    score 0 whether they are in view or not, so at scene open the six in-flight
-    decodes filled up with off-screen shells while the chunk ahead stayed coarse.
-    Priority = projected screen area x a Gaussian falloff off the view axis
-    (behind the eye the angle exceeds the fov and the factor collapses to ~0)."""
-    area, _depth, _d = project_area(centers, halves, eye, fwd, fov_deg, vh)
-    area = np.minimum(area, vh * vh * 2.0)    # no block covers more than the screen
-    rel = np.asarray(centers, "f8") - np.asarray(eye, "f8")
-    fwd = np.asarray(fwd, "f8")
-    t = rel @ fwd
-    lat = np.linalg.norm(rel - t[:, None] * fwd, axis=1)
-    ang = np.where(t > 0.0, np.arctan2(lat, np.maximum(t, 1e-9)), np.pi / 2)
-    ang = ang / math.radians(fov_deg)          # 0 = dead centre, >= ~0.5 = off view
-    center = np.exp(-(3.0 * ang) ** 2)         # behind the eye: half-turn away
-    return np.maximum(area, 1.0) * center
-
-
-def view_forward(view):
-    """Unit view direction: ``look_at`` stores the BACK axis in row 2."""
-    fwd = -np.asarray(view, "f8")[2, :3]
-    n = float(np.linalg.norm(fwd))
-    return fwd / n if n > 1e-9 else fwd
-
-
-def _ready(gpu, sha) -> bool:
-    """Per-record residency (the classic path); atlas draw mode answers this
-    through ``SplatAtlasMixin.chunk_ready`` instead."""
-    e = gpu.entries.get(sha)
-    return e is not None and e["rec"] is not None and bool(getattr(e["rec"], "ready", False))
+# Geometry helpers live in app/splat_lod_geom.py (500-line rule); re-exported
+# so the diag overlay, ring overlay, tests and sweep harness keep their
+# existing `from mindmap.app.viewport_splat_refine import …` paths.
+from mindmap.app.splat_lod_geom import (  # noqa: E402,F401
+    _ready, block_boxes, block_cull_boxes, block_distances, block_priority,
+    view_forward)
 
 
 class SplatRefineMixin:
@@ -219,27 +162,38 @@ class SplatRefineMixin:
                        and fit.get("moved_last", False))
             # P5-minimal freeze: the DRAWN mix re-fits at the move/settle gates
             # (small drags keep the loaded set stable -> no mid-drag flicker).
-            # The governor budget enters via `key`; the 0.25 s throttle bounds
-            # mid-move refits (the earlier unthrottled mid-move bypass flickered).
+            # The governor budget enters via `key`; the SPLAT_FIT_MIN_S throttle
+            # bounds mid-move refits (the earlier unthrottled mid-move bypass
+            # flickered; 0.25 s still re-rolled faster than the pool could pay).
             due = (fit is None or moved or stopped or fit.get("key") != key)
             throttled = (fit is not None and not stopped
                          and now - fit.get("t", 0.0) < SPLAT_FIT_MIN_S)
             if due and not throttled:
                 need = level_need(st.counts, sel_dist, r_ref, scale, focal,
                                   min_level=cap)
-                q, lo, hi, s, drawn, st.over_budget = fit_ramp_q(
+                # fit_ramp_budget (2026-12-24, flight-capture diagnosis): the
+                # bare near pin made the budget UNREACHABLE when the eye sits
+                # inside heavy blocks — the adaptive governor bottomed out at
+                # its floor while 17 pinned L0 blocks held the mix at 7.6 M
+                # splats (45 fps ceiling). The searched pin slack keeps the
+                # foreground honest while the budget fits, and makes the
+                # budget a real ceiling when it cannot.
+                slack, q, lo, hi, s, drawn, st.over_budget = fit_ramp_budget(
                     st.counts, need, vis, budget,
-                    prev_q=getattr(st, "ramp_q", None), min_level=cap)
+                    prev_q=getattr(st, "ramp_q", None), min_level=cap,
+                    prev_slack=getattr(st, "pin_slack", 0.0))
+                st.pin_slack = slack
                 st.fit = {"view": np.array(view, "f8"), "key": key, "q": q,
                           "lo": lo, "hi": hi, "s": s, "drawn": drawn,
-                          "moved_last": bool(moved), "t": now}
+                          "slack": slack, "moved_last": bool(moved), "t": now}
             else:
                 q, lo, hi, s = fit["q"], fit["lo"], fit["hi"], fit["s"]
                 drawn = fit["drawn"]
+                slack = fit.get("slack", 0.0)
                 st.fit["moved_last"] = bool(moved)
             st.ramp_q, st.budget = q, budget
             st.ring_d = (boundary_radii(st.counts, r_ref, scale, focal, q,
-                                        min_level=cap)
+                                        min_level=cap, pin_slack=slack)
                          if st.r_ref is not None else [])
             st.prev = lo
             self._refine_stage_b(st, lo, dist, frame, hi, s)
@@ -250,6 +204,7 @@ class SplatRefineMixin:
             wanted = lo >= 0
             self.asset_stats["lod_selected_splats"] = drawn
             self.asset_stats["lod_ramp_q"] = round(float(q), 2)
+            self.asset_stats["lod_pin_slack"] = round(float(slack), 1)
             self.asset_stats["lod_ring_width"] = round(
                 float(st.ring_d[-1]) if st.ring_d else 0.0, 1)
             self.asset_stats["lod_visible_blocks"] = int(np.count_nonzero(wanted))
@@ -433,12 +388,46 @@ class SplatRefineMixin:
             if len(st.futures) >= REFINE_INFLIGHT:
                 break
             self._bundle_request(st, b, lv)
+        self._cancel_superseded(st, levels, blend_hi, blend_s)
         self._bundle_evict(st)
 
+    def _cancel_superseded(self, st, levels, blend_hi, blend_s):
+        """Cancel queued decodes the current mix no longer wants (flight-capture
+        diagnosis 2026-12-24: a refit re-rolls ~100+ blocks mid-flight while the
+        in-flight window (6) and the 4-worker pool keep finishing records nobody
+        asked for — every paint, so wanted records STARVED (stuck:151) and the
+        mix caught up minutes late: the visible chunk-drop + pop storm).
+
+        ``cancel`` only stops still-queued work; a running decode finishes and
+        lands as a normal (evictable) record. Kept: everything the mix wants
+        (primary + blend partner), the drawn/coarse fallback of every block,
+        and the coarse Stage A set (it is the always-available safety net)."""
+        if not st.futures:
+            return
+        keep = set(st.coarse)
+        for b in range(st.blocks.n):
+            lv = int(levels[b]) if b < len(levels) else -1
+            if lv >= 0:
+                keep.add((b, lv))
+            d = int(st.drawn[b])
+            if d >= 0:
+                keep.add((b, d))
+        if blend_hi is not None and blend_s is not None:
+            for b in np.flatnonzero(np.asarray(blend_s, "f8") > 0.0):
+                hv = int(blend_hi[b])
+                if hv >= 0:
+                    keep.add((int(b), hv))
+        for key in [k for k in st.futures if k not in keep]:
+            st.futures.pop(key).cancel()
+
     def _prefetch_foreground(self, st, vis, frame, k=6):
-        """During motion, request the fine record for the k highest-priority
+        """During motion, request the wanted record for the k highest-priority
         visible blocks (background load), ready to switch in at settle. Bounded:
-        a full-mix load target overwhelmed the atlas upload budget (2026-12-24)."""
+        a full-mix load target overwhelmed the atlas upload budget (2026-12-24).
+        Wanted = the current fit's level (``st.prev``), NOT the finest present:
+        under budget pressure (pin slack) the fit already decided the fine
+        record is not wanted, and prefetching it anyway re-loaded exactly the
+        heavy chunks the governor had just shed."""
         prio = getattr(st, "prio", None)
         if prio is None:
             return
@@ -446,12 +435,15 @@ class SplatRefineMixin:
         if cand.size == 0:
             return
         order = cand[np.argsort(-prio[cand], kind="stable")][:k]
+        prev = getattr(st, "prev", None)
         for b in order:
             b = int(b)
             present = np.flatnonzero(st.counts[b] >= 0)
             if present.size == 0:
                 continue
-            lv = int(present[0])               # finest present = foreground detail
+            lv = -1 if prev is None else int(prev[b])
+            if lv < 0:
+                lv = int(present[0])           # no fit yet: finest present
             key = (b, lv)
             if key in st.chunks or key in st.failed or key in st.futures:
                 continue

@@ -174,3 +174,18 @@ class LodTrack:
             except (OSError, ValueError):
                 continue               # a half-written newest file: fall back
         return None
+
+
+def load_capture(arg) -> LodTrack:
+    """Resolve a ``--play-lod`` value into a track: a lodcap JSON path, or a
+    folder whose newest readable capture is used. Raises FileNotFoundError /
+    ValueError (bad JSON, wrong kind) like LodTrack.load — the CLI reports it."""
+    p = Path(arg)
+    if p.is_dir():
+        tr = LodTrack.latest(p)
+        if tr is None:
+            raise FileNotFoundError(f"no readable lodcap_*.json in {p}")
+        return tr
+    if not p.exists():
+        raise FileNotFoundError(p)
+    return LodTrack.load(p)

@@ -122,6 +122,7 @@ def _bundle_facts(st) -> dict:
             if (int(b), int(lo[b])) not in live and int(b) not in st.prefetch:
                 stuck += 1
     q = st.ramp_q
+    slack = getattr(st, "pin_slack", 0.0)
     return {
         "name": _bundle_name(st), "blocks": n, "levels": levels,
         "vis": int(np.count_nonzero(vis)), "drawn_s": drawn_s,
@@ -131,6 +132,7 @@ def _bundle_facts(st) -> dict:
         "failed": len(st.failed), "stuck": stuck,
         "cpu": int(sum(getattr(st, "cpu_bytes", {}).values())),
         "q": float(q) if isinstance(q, (int, float)) else None,
+        "slack": float(slack) if isinstance(slack, (int, float)) else 0.0,
         "over": bool(getattr(st, "over_budget", False)),
         "budget": int(getattr(st, "budget", 0) or 0),
         "complete": bool(st.complete()), "progress": float(st.progress()),
@@ -217,10 +219,12 @@ def bundle_lines(f: dict, eff: int) -> list:
     """The three per-bundle panel rows (name comes from the capture too)."""
     pct = 100.0 * f["drawn_s"] / eff if eff else 0.0
     q = f["q"]
+    slack = f.get("slack") or 0.0
     out = [(f"[{f['name']}] vis {f['vis']}/{f['blocks']} blocks  drawn "
             f"{_fmt_n(f['drawn_s'])} = {pct:.0f}% of eff  want "
             f"{_fmt_n(f['want_s'])}  q "
-            + (f"{q:.2f}" if q is not None else "-"),
+            + (f"{q:.2f}" if q is not None else "-")
+            + (f"  pin {slack:.1f}" if slack else ""),
             "bad" if f["over"] else "warn" if pct >= 85 else "val")]
     out.append((f"   placed {f['placed']}  inflight {f['inflight']}  "
                 f"prefetch {f['prefetch']}  blend {f['blend']}  fade "

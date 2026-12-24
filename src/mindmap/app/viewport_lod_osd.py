@@ -306,6 +306,33 @@ class LodOsdMixin:
         self.update()
         return getattr(self, "_lod_play", None) is not None
 
+    def start_lod_playback(self, tr) -> bool:
+        """Programmatic start (CLI ``--play-lod``): replay THIS track — the
+        panel is switched on, no live capture is armed (nothing records while
+        playing), and `\\` off restores the camera. Same pump/scrub controls
+        as `.` playback; unlike `.` it never falls back to the newest file."""
+        if tr is None or len(tr.samples) < 2:
+            self.on_status("LOD playback: capture has no camera path")
+            return False
+        self._lod_play_stop()
+        if not self.lod_osd_on:
+            self.toggle_lod_osd()           # panel + refresh loop on
+        self._lod_rec = None                # playback-only session
+        c = self.camera
+        self._lod_play = {
+            "tr": tr, "t": 0.0, "paused": False, "last_i": -1,
+            "restore": [float(c.azimuth), float(c.elevation),
+                        float(c.distance), float(c.target[0]),
+                        float(c.target[1]), float(c.target[2])]}
+        self._lod_play_clock = _time.monotonic()
+        self._lod_play_timer().start(PLAY_TICK_MS)
+        self.on_status(f"LOD playback: {len(tr.samples)} samples / "
+                       f"{tr.duration_ms() / 1000.0:.0f}s — '.' pause, "
+                       "wheel scrub, '\\' ends")
+        self._lod_osd_refresh()
+        self.update()
+        return True
+
     def lod_playback_step(self, delta: int = PLAY_STEP_SAMPLES) -> bool:
         """`,` while playing/paused: pause and jump (default a second back)."""
         play = getattr(self, "_lod_play", None)

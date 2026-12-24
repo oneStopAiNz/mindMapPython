@@ -489,3 +489,4 @@ def test_bundle_refine_runs_the_oracle_on_a_real_camera(vp, bundle):
     vp._bundle_refine(proj @ view, view, np.array([0.0, 0.0, 6.0]), 600)
     assert st.prev is not None and st.prev.shape == (st.blocks.n,)
     assert vp.asset_stats["lod_selected_splats"] >= 0
+    assert vp.asset_stats["lod_pin_slack"] >= 0.0

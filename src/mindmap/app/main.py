@@ -2,6 +2,7 @@
 
     mindmapapp [--check] [--screenshot out.png] [scene.json] [--lod N]
     mindmapapp [scene.json] --export-html out.html [--split] [--lod N]
+    mindmapapp [scene.json] --play-lod REC.json [--warmup SEC]
 
 --check        headless self-test (deps, bundled assets, contract values)
 --screenshot   boot the GUI, capture the viewport after the first frames, quit
@@ -17,6 +18,13 @@
                finer than LN is ever decoded or drawn, so adaptive loading
                ramps between the coarsest fallback and LN (0 = full detail,
                6 = coarsest only)
+--play-lod REC GUI: once the scene has loaded, replay an LOD capture
+               (lodRecordings/lodcap_*.json — a file path, or a folder to take
+               its newest) exactly like the `.` key: the camera walks the
+               recorded path and the OSD panel shows the recorded telemetry
+--warmup SEC   with --play-lod: after the scene load finishes, let the view
+               sit this many seconds (LOD ramp settles, caches warm) before
+               playback starts; 0 (default) plays as soon as the scene lands
 
 When scene.json is given, the default boot map (topics + skyline fillers) is
 never built; the file streams in through the floating progress wheel
@@ -155,7 +163,8 @@ def export_cli(scene: str | None, out: str, split: bool = False,
 
 def gui(scene: str | None = None, screenshot: str | None = None,
         assets: str | None = None, perf: int = 0,
-        splat_lod: int | None = None) -> int:
+        splat_lod: int | None = None, play_lod: str | None = None,
+        warmup: float = 0.0) -> int:
     from PySide6.QtCore import QTimer
     from PySide6.QtGui import QSurfaceFormat
     from PySide6.QtWidgets import QApplication
@@ -168,6 +177,22 @@ def gui(scene: str | None = None, screenshot: str | None = None,
     app = QApplication(sys.argv[:1])
     from mindmap.app.refine_status import RefineStatus
     from mindmap.app.window import MainWindow
+
+    # --play-lod REC: read the capture up front so a bad path fails before a
+    # window ever opens (LodTrack is Qt-free). --warmup counts from scene-load
+    # completion: the LOD ramp needs that time to settle before the recorded
+    # camera path starts demanding chunks.
+    lod_track = None
+    if play_lod:
+        from mindmap.app.lod_recorder import load_capture
+        try:
+            lod_track = load_capture(play_lod)
+        except (OSError, ValueError) as ex:
+            print(f"[lod-play] cannot load {play_lod}: {ex}")
+            return 6
+        print(f"[lod-play] {Path(play_lod).name}: {len(lod_track.samples)} "
+              f"samples / {lod_track.duration_ms() / 1000.0:.0f}s, "
+              f"warm-up {warmup:g}s after scene load")
 
     # A scene file on the CLI replaces the whole default map, so don't build
     # it at all: boot_scene=False skips the 4 topics + 1500 filler cubes and
@@ -191,6 +216,18 @@ def gui(scene: str | None = None, screenshot: str | None = None,
     # the full pipeline at boot, then opens the generated scene (app/videoimport.py)
     win._maybe_auto_import_video()
 
+    def _lod_start(_n=0):
+        if win.viewport.start_lod_playback(lod_track):
+            print("[lod-play] started: '.' pause, ',' back, wheel scrub, "
+                  "'\\' ends")
+        else:
+            print("[lod-play] capture has no usable camera path - not playing")
+    # on_done (staged flow) fires once the scene is fully live: the warm-up
+    # countdown runs from there. With the boot map (no scene arg) MainWindow
+    # has already built it synchronously, so the countdown starts immediately.
+    def _lod_after_load(_n=0):
+        QTimer.singleShot(max(0, int(round(warmup * 1000))), _lod_start)
+
     if scene:
         import os
         def _boot_fallback():
@@ -201,7 +238,10 @@ def gui(scene: str | None = None, screenshot: str | None = None,
         # must not carry the overlay — those load synchronously.
         staged = not (screenshot or perf or assets
                       or any(k.startswith("MINDMAP_") for k in os.environ))
-        win.open_scene(scene, staged=staged, on_error=_boot_fallback)
+        win.open_scene(scene, staged=staged, on_error=_boot_fallback,
+                       on_done=_lod_after_load if lod_track else None)
+    elif lod_track is not None:
+        _lod_after_load()
 
     if assets:
         from mindmap.assets.manifest import default_layout, normalize, scan
@@ -344,6 +384,16 @@ def main(argv: list[str] | None = None) -> int:
                          "coarsest). Alone with a GUI scene load: pins View ▸ "
                          "Max Splat LOD to N (0..6, 0 = finest … 6 = coarsest "
                          "only) before any bundle decodes.")
+    ap.add_argument("--play-lod", metavar="REC", default=None,
+                    help="GUI: replay an LOD capture (lodRecordings/"
+                         "lodcap_*.json file, or a folder to take its newest) "
+                         "once the scene has loaded — camera walks the "
+                         "recorded path, the OSD panel shows the recorded "
+                         "telemetry (same as the '.' key)")
+    ap.add_argument("--warmup", type=float, default=0.0, metavar="SEC",
+                    help="with --play-lod: seconds to let the loaded scene "
+                         "settle (LOD ramp, caches) before playback starts "
+                         "(0 = play as soon as the scene lands)")
     args = ap.parse_args(argv)
 
     if args.lod is not None:
@@ -352,12 +402,19 @@ def main(argv: list[str] | None = None) -> int:
                 ap.error("--lod must be 0 or greater (0 = finest level)")
         elif not 0 <= args.lod <= 6:
             ap.error("--lod must be 0..6 (0 = finest, 6 = coarsest only)")
+    if args.warmup and not args.play_lod:
+        ap.error("--warmup needs --play-lod (it delays that playback)")
+    if args.warmup < 0:
+        ap.error("--warmup must be 0 seconds or more")
+    if args.play_lod and (args.check or args.export_html):
+        ap.error("--play-lod needs the GUI boot (not --check/--export-html)")
     if args.check:
         return check()
     if args.export_html:
         return export_cli(args.scene, args.export_html, args.split,
                           args.assets, args.lod)
-    return gui(args.scene, args.screenshot, args.assets, args.perf, args.lod)
+    return gui(args.scene, args.screenshot, args.assets, args.perf, args.lod,
+               args.play_lod, args.warmup)
 
 
 if __name__ == "__main__":

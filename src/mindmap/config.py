@@ -21,7 +21,10 @@ Keys (all optional):
     splat.gpu_cache_gb  0.5..64  VRAM budget (GB) for resident Gaussian splat
                             records (LRU). Default 4. Sized for a 6 GB card.
     splat.lod_budget    100000..20000000  drawn-splat budget for LOD bundles
-                            (sum over all visible chunks). Default 6000000.
+                            (sum over all visible chunks). It is a CEILING: when
+                            the near-pinned foreground alone exceeds it, the ramp
+                            relaxes the pins just far enough to fit (pin slack).
+                            Default 6000000.
     splat.lod_bundles   true/false  load SOG LOD bundles (lod-meta.json). Off by
                             default; when off, a bundle import is quarantined
                             with the reason. Replaces the old MINDMAP_SPLAT_LOD

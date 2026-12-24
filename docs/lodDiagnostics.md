@@ -91,12 +91,13 @@ flags: stuck:1
 | `drawn X = P% of eff` | `st.counts` at `st.drawn` (+ blend partners) | The number the user asked for: **how much of the budget is consumed right now.** ≥85 % amber, and if `TOTAL` ≥100 % the ramp can no longer honour it. |
 | `want Y` | same at `st.prev` (the ramp's last selection) | `want > drawn` = blocks still upgrading; `want < drawn` mid-motion is normal (the mix freezes while moving — P5-minimal). |
 | `q` | `st.ramp_q` | Ramp offset: 0 ≈ per-distance choice, growing = budget coarsening pushed over the whole ramp. `q ≈ levels+4` with `over` = the clamp. |
+| `pin N.N` | `st.pin_slack` | Near-pin slack in force (only shown when > 0): how many levels the budget forces the PINNED foreground blocks to give. Big `pin` + a blurry foreground = the budget cannot afford near detail for what the eye is inside — raise `splat.lod_budget`, leave an adaptive mode, or accept the coarsening (the alternative was the old absolute pin: a mix no budget could shrink). |
 | `placed` | `len(st.chunks)` | Records decoded & pivoted on the CPU. Compare against blocks × active levels. |
-| `inflight` | `len(st.futures)` | Decodes on the thread pool (≤6). Stuck non-zero with a dead `frame` counter = pool starvation. |
+| `inflight` | `len(st.futures)` | Decodes on the thread pool (≤10). Stuck non-zero with a dead `frame` counter = pool starvation. |
 | `prefetch` | `st.prefetch + st.blend_prefetch` | Placed but not yet resident on the GPU — an upload-budget queue. |
 | `blend` / `fade` | `st.blend` / `st.fade` | Boundary cross-fades (they draw *both* records — counted in `drawn`). |
 | `failed` | `len(st.failed)` | **Red: decode failures are permanent for the session** — those exact blocks keep their old level or, if evicted, show nothing. Fix: check the file exists / re-add the asset / reload the scene. |
-| `stuck` | wanted ∧ ∉ chunks ∪ futures ∪ failed ∧ ∉ prefetch | **Red: a wanted record nobody is loading or loading-failed** — the strongest vanishing-chunk signal; usually starved submits (`inflight` pinned at 6 while this grows). |
+| `stuck` | wanted ∧ ∉ chunks ∪ futures ∪ failed ∧ ∉ prefetch | **Red: a wanted record nobody is loading or loading-failed** — the strongest vanishing-chunk signal; usually starved submits (`inflight` pinned at 10 while this grows). |
 | `cpu` | `sum(st.cpu_bytes)` | Against `splat.lod_cpu_cache_gb`; thrashing (evict → re-decode loops) inflates `inflight` and stalls upgrades. |
 | `want L [..] drawn L [..]` | histograms over visible blocks | Two rows of one number per level L0→Lmax. `drawn` far finer than `want` = switches pending; all coarse = budget/cap pressure; a level present in `want` but never reaching `drawn` = that ring of chunks is the one going missing. |
 | `stage-A %` / `ERROR` | `st.progress()` / `st.error` | Coarse-fallback load incomplete — the bundle cannot refine at all yet; errors carry the reason string. |
@@ -138,6 +139,12 @@ blending in.
    (nobody working), `upload` (streaming), `pruned` (aged out mid-stream).
 4. `TOTAL ≥ 100 %` or `over-budget` → the ramp is clamped: everything legal
    is coarse; the "missing detail" is budget, not geometry loss.
+4a. `pin N.N` visible → the budget is binding ON THE FOREGROUND (the eye is
+   inside blocks whose detail exceeds the budget): pinned blocks gave `N.N`
+   levels and near geometry reads soft. Not a bug — raise `splat.lod_budget`,
+   leave an adaptive mode, or accept it (without slack the budget simply
+   could not be met at any frame rate — the pre-2026-12-24 stuck-at-7.6M
+   walk-through).
 5. `atlas-holes` > 0 → residency problem, not loading: `gpu_cache_gb`,
    VRAM clamps, eviction storms.
 6. `hidden`/`error` nodes → scene state, not LOD at all.
@@ -233,6 +240,28 @@ Recording is *not* sampling the wall clock of your GPU stalls — it records the
 paint sequence itself (`frame` per sample), so a laggy session shows up as a
 frame-number jump, which is its own diagnostic.
 
+### Replaying a capture straight from the CLI
+
+    mindmapapp scene.json --play-lod lodRecordings\lodcap_20261223_225517_mindMapPython.json --warmup 10
+
+* `--play-lod REC` boots the GUI, opens `scene.json` (or the default map when
+  no scene is given) and, once the scene is fully live, starts the replay of
+  that exact capture — the same camera pump, panel (`PLAYBACK i/N t +s`) and
+  eye-path overlay as `.`, wired through the programmatic
+  `viewport.start_lod_playback(track)` entry. `REC` may be a lodcap JSON path
+  or a folder (newest readable capture inside, `lod_recorder.load_capture`).
+  Afterwards all `.`/`,`/wheel/`\` controls work as usual.
+* `--warmup SEC` (requires `--play-lod`) holds the view still that many seconds
+  after the scene load before the first frame is walked: the LOD ramp and the
+  atlas/caches get time to settle, so playback starts from a warmed scene
+  instead of racing the load — the numbers you then see are ramp behaviour, not
+  load noise. `0` (default) plays as soon as the scene lands.
+* The capture is read **before** the window opens; an unreadable file prints
+  `[lod-play] cannot load …` and exits with code 6. Nothing is recorded during
+  a CLI playback, and the auto-save on `\` off writes no file (the live capture
+  was never armed). `--play-lod` is a GUI-boot flag: combining it with
+  `--check`/`--export-html` is a usage error.
+
 ### Capture file layout (schema v1)
 
 ```jsonc
@@ -255,9 +284,11 @@ frame-number jump, which is its own diagnostic.
   size actually changed* (`_lod_osd_key`); the same quad then re-renders free.
 * A paint-side failure disables the OSD with a console line instead of
   crashing `paintGL` (same hardening as the snapshot overlay).
-* `st.budget` and `st.over_budget` are recorded by `_bundle_refine` at every
-  ramp fit so the OSD reports the *actual* fit verdict rather than
-  re-deriving it from the current scale.
+* `st.budget`, `st.over_budget` and `st.pin_slack` are recorded by
+  `_bundle_refine` at every ramp fit so the OSD reports the *actual* fit
+  verdict rather than re-deriving it from the current scale (`pin_slack` > 0
+  means the budget forced the near pins to give levels — see the `pin N.N`
+  field above; it rides along in every capture snapshot).
 * Recording piggybacks on the OSD's post-chain paint hook (`_lod_rec_sample`) —
   paint-driven, 30 Hz throttle, muted while playback owns the camera; a failing
   snapshot prints a console note and drops the track rather than killing the

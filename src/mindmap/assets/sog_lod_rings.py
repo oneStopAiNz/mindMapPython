@@ -23,7 +23,15 @@ starving: the near cluster's L0 records no longer eat the whole budget. The
 already projects above one pixel per splat (need ~ 0) is pinned at its finest
 level — an unforgiving budget coarsens the far field first, never the leaves
 20 units from the lens (an ungated q lifted the eye-surrounding canopy blocks to
-L1 and the smears stayed smeared).
+L1 and the smears stayed smeared). The pin is RELATIVE, not absolute:
+``fit_ramp_budget`` searches a ``pin_slack`` — when even the fully gated ramp
+misses the budget, the pinned blocks give slack levels each
+(``u = need + q·g + slack·(1−g)``, ``ramp_select``), so the budget stays an
+enforceable ceiling (the supersplat-viewer's semantics: without it a camera
+INSIDE heavy blocks floored the mix at their L0 records — 7.6 M splats on the
+heavy bundle — and no governor could reach any frame target). Slack releases
+back one rung per refit only with a ``SLACK_RELEASE`` margin, so the governor
+never flip-flops it.
 
 Ring boundaries are NOT hard steps: inside the last ``BLEND_BAND`` fraction of a
 block's ramp position it cross-fades into the next coarser record.
@@ -53,6 +61,9 @@ Q_HYSTERESIS = 0.15
 BLEND_BAND = 0.5
 #: average splat screen radius (px) a block is kept at when the budget allows
 SPLAT_TARGET_PX = 1.0
+#: total/budget ratio under which a raised pin slack is allowed to tighten back
+#: (hysteresis: the governor steps x1.35, a 0.6 band stops slack flip-flop)
+SLACK_RELEASE = 0.6
 
 
 def window_finest(counts, min_level=None) -> np.ndarray:
@@ -111,7 +122,7 @@ def q_gate(need, base=0.0) -> np.ndarray:
 
 
 def ramp_select(counts, need, visible, q: float, band: float = BLEND_BAND,
-                min_level=None):
+                min_level=None, pin_slack: float = 0.0):
     """Per block ``(lo, hi, s)`` at ramp offset ``q``: the primary level, the
     coarser blend partner (== lo at the coarsest level), and the partner's weight
     in [0, 1]. Invisible blocks get ``lo = -1, s = 0`` (draw nothing). ``q`` is
@@ -119,15 +130,27 @@ def ramp_select(counts, need, visible, q: float, band: float = BLEND_BAND,
     ``min_level`` the fine end of the ramp is the capped level: the selection
     transitions only between L(min_level) (or the block's finest present level
     when that is coarser) and the coarsest, and a capped near block is pinned
-    at the cap instead of at L0."""
+    at the cap instead of at L0.
+
+    ``pin_slack`` is how far the NEAR PIN itself may pay into the budget: the
+    gated part of a block's ramp position is pushed coarser by
+    ``slack * (1 - gate)`` levels, so a fully pinned block (gate 0, the eye
+    inside its box) drops exactly ``slack`` levels while a far block (gate 1)
+    is untouched by it. Without this term the pin is absolute: a bundle whose
+    near blocks' finest records sum above the budget can NEVER be brought
+    under it — the adaptive governor bottoms out at its floor and the drawn
+    count stays multi-million regardless (measured on a walk-through of the
+    53.7 M heavy bundle: 17 eye-inside L0 blocks floor the mix at 7.6 M
+    splats = 45 fps max, the fps target was unreachable by construction)."""
     counts = np.asarray(counts, np.int64)
     levels_n = counts.shape[1]
     present = counts >= 0
     coarsest = (levels_n - 1) - np.argmax(present[:, ::-1], axis=1)
     floor = np.minimum(window_finest(counts, min_level), coarsest)
     need = np.asarray(need, "f8")
-    u = np.clip(np.clip(need + float(q) * q_gate(need, floor), 0.0, levels_n - 1.0),
-                0.0, coarsest)
+    g = q_gate(need, floor)
+    u = np.clip(np.clip(need + float(q) * g + float(pin_slack) * (1.0 - g),
+                        0.0, levels_n - 1.0), 0.0, coarsest)
     u = np.maximum(u, floor)
     lo = np.minimum(np.floor(u).astype(np.int64), coarsest)
     hi = np.minimum(lo + 1, coarsest)
@@ -155,8 +178,9 @@ def ramp_total(counts, lo, hi, s) -> int:
 
 def fit_ramp_q(counts, need, visible, budget: int, band: float = BLEND_BAND,
                iters: int = 40, prev_q=None, hysteresis: float = Q_HYSTERESIS,
-               min_level=None):
-    """Smallest ramp offset q whose blended total fits ``budget``.
+               min_level=None, pin_slack: float = 0.0):
+    """Smallest ramp offset q whose blended total fits ``budget``, with the
+    near pin relaxed by ``pin_slack`` levels (see ``ramp_select``).
 
     Returns ``(q, lo, hi, s, total, over_budget)``. When even the coarsest ramp
     exceeds the budget, ``over_budget`` is True and that coarsest ramp returns.
@@ -165,43 +189,100 @@ def fit_ramp_q(counts, need, visible, budget: int, band: float = BLEND_BAND,
     counts = np.asarray(counts, np.int64)
     levels_n = counts.shape[1]
     lo_q, hi_q = -float(levels_n) - 4.0, float(levels_n) + 4.0   # all finest / all coarsest
-    sel = ramp_select(counts, need, visible, lo_q, band, min_level=min_level)
+    sel = ramp_select(counts, need, visible, lo_q, band, min_level=min_level,
+                      pin_slack=pin_slack)
     if ramp_total(counts, *sel) <= budget:
         return lo_q, *sel, ramp_total(counts, *sel), False       # budget affords everything
-    sel = ramp_select(counts, need, visible, hi_q, band, min_level=min_level)
+    sel = ramp_select(counts, need, visible, hi_q, band, min_level=min_level,
+                      pin_slack=pin_slack)
     if ramp_total(counts, *sel) > budget:
         return hi_q, *sel, ramp_total(counts, *sel), True        # can't afford the coarsest
     for _ in range(iters):
         mid = 0.5 * (lo_q + hi_q)
         if ramp_total(counts, *ramp_select(counts, need, visible, mid, band,
-                                           min_level=min_level)) <= budget:
+                                           min_level=min_level,
+                                           pin_slack=pin_slack)) <= budget:
             hi_q = mid
         else:
             lo_q = mid
-    sel = ramp_select(counts, need, visible, hi_q, band, min_level=min_level)
+    sel = ramp_select(counts, need, visible, hi_q, band, min_level=min_level,
+                      pin_slack=pin_slack)
     total = ramp_total(counts, *sel)
     if prev_q is not None and abs(float(prev_q) - hi_q) <= hysteresis:
         sel_p = ramp_select(counts, need, visible, float(prev_q), band,
-                            min_level=min_level)
+                            min_level=min_level, pin_slack=pin_slack)
         total_p = ramp_total(counts, *sel_p)
         if total_p <= budget:
             return float(prev_q), *sel_p, total_p, False
     return hi_q, *sel, total, False
 
 
+def fit_ramp_budget(counts, need, visible, budget: int, band: float = BLEND_BAND,
+                    iters: int = 40, prev_q=None, hysteresis: float = Q_HYSTERESIS,
+                    min_level=None, prev_slack: float = 0.0):
+    """Budget fit with a SEARCHED pin slack: the smallest ``pin_slack`` (>=
+    ``prev_slack`` while over budget, and back down one level when the fit
+    leaves a wide SLACK_RELEASE margin) for which some q meets ``budget``.
+
+    Returns ``(slack, q, lo, hi, s, total, over_budget)``. ``prev_q`` carries
+    into every trial fit, so the offset's own hysteresis still applies at the
+    current slack. Stepping one level per call keeps a still camera frozen:
+    a coarsen cascades through the always-resident coarse records (no decodes,
+    no holes), the release margin stops the coarsen/tighten flip-flop the
+    governor's x1.35 steps would otherwise chase. This is the supersplat-
+    viewer's semantics: the budget is a CEILING, enforced even on the
+    foreground, not a wish the near pin can veto."""
+    counts = np.asarray(counts, np.int64)
+    levels_n = counts.shape[1]
+    slack = max(0.0, float(prev_slack or 0.0))
+    while True:
+        q, lo, hi, s, total, over = fit_ramp_q(
+            counts, need, visible, budget, band, iters, prev_q, hysteresis,
+            min_level, pin_slack=slack)
+        if not over:
+            if slack > 0.0:
+                t = fit_ramp_q(counts, need, visible, budget, band, iters,
+                               prev_q, hysteresis, min_level,
+                               pin_slack=slack - 1.0)
+                if not t[5] and t[4] <= SLACK_RELEASE * budget:
+                    slack -= 1.0
+                    continue
+            return slack, q, lo, hi, s, total, over
+        if slack >= levels_n - 1.0:
+            return slack, q, lo, hi, s, total, over   # coarsest cannot pay
+        slack += 1.0
+
+
 def boundary_radii(counts, r_ref, scale: float, focal_px: float, q: float,
-                   target_px: float = SPLAT_TARGET_PX, min_level=None) -> list:
+                   target_px: float = SPLAT_TARGET_PX, min_level=None,
+                   pin_slack: float = 0.0) -> list:
     """World radii of the ramp's level boundaries AROUND THE EYE for a reference
     block holding the median coarsest-level splat radius: radius k is the distance
     where a block of that size crosses into level k. The ring overlay draws one
     sphere per radius; real blocks deviate with their own ``r_ref``. With
     ``min_level`` (the loader cap = finest level in use) the entries for the
     levels above the cap are 0.0 — inside r(cap+1) everything stays at the cap —
-    and the list keeps one entry per boundary so overlay colours stay aligned."""
+    and the list keeps one entry per boundary so overlay colours stay aligned.
+    ``pin_slack`` collapses the innermost boundaries the same way: inside the
+    pin band every block sits at floor+slack or coarser, so those rings have no
+    crossing distance (0.0) when the slack is in force."""
     levels_n = np.asarray(counts, np.int64).shape[1]
     m = 0 if min_level is None else max(0, int(min_level))
     wr = max(float(np.median(np.asarray(r_ref, "f8"))) * abs(float(scale))
              * float(focal_px), 1e-9)
-    return [0.0 if k <= m else
-            wr * 2.0 ** ((k - (levels_n - 1) - float(q)) / 2.0) / float(target_px)
-            for k in range(1, levels_n)]
+    # the reference block's own floor is 0; a block at need n lands at
+    # u(n) = n + q*gate(n) + slack*(1-gate(n)). With no slack in force the
+    # radii keep the original (fully-gated) closed form so the overlay never
+    # shifts for existing behaviour; with slack, the pin band's inner rings
+    # collapse (no crossing distance) and the first surviving ring moves out.
+    slack = max(0.0, float(pin_slack))
+    out = []
+    for k in range(1, levels_n):
+        if k <= m:
+            out.append(0.0)
+            continue
+        if slack > 0.0 and q >= 0.0 and k <= m + slack:
+            out.append(0.0)
+            continue
+        out.append(wr * 2.0 ** ((k - (levels_n - 1) - float(q)) / 2.0) / float(target_px))
+    return out

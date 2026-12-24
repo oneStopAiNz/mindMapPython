@@ -42,7 +42,9 @@ from mindmap.assets.splat_math import _bbox_and_percentiles
 from mindmap.entities import AssetEntity
 from mindmap.render.matrix import trs
 
-BUNDLE_WORKERS = 4
+BUNDLE_WORKERS = 6      # Stage B decode pool (was 4; the 2026-12-24 flight
+                        # replay showed the queue, not GL, was the catch-up
+                        # bottleneck during budget refits)
 #: a block that changes level cross-fades old -> new over this many seconds
 FADE_SECONDS = 0.25
 _PAYLOAD_SHIFT = ("bbox_min", "bbox_max", "robust_min", "robust_max")
@@ -81,6 +83,7 @@ class _Bundle:
         self.blend_prefetch = {}             # block -> level of a placed, not-yet-resident blend
         self.r_ref = None                    # (B,) median splat radius per block at the coarse level
         self.ramp_q = None                   # last frame's fitted ramp offset (hysteresis)
+        self.pin_slack = 0.0                 # last frame's near-pin relaxation (fit_ramp_budget)
         self.ring_d = None                   # level-boundary sphere radii (ring overlay)
         self.prio = None                     # (B,) decode/upload rank per block (viewport_splat_refine.block_priority)
         self.prev = None                     # last selection (hysteresis)
