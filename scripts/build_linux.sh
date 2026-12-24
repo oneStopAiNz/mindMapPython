@@ -62,6 +62,10 @@ MindMapApp v$version (Linux $target)
 - Minimal Qt/xcb packages on Debian/Ubuntu: libxkbcommon0 libxkbcommon-x11-0
   libgl1 libegl1 libxcb-cursor0 libxcb-xinerama0 libxcb-xkb1. Under Wayland
   force X11 with QT_QPA_PLATFORM=xcb if the window misbehaves.
+- Snapshot video replay (F8) and game audio (ambient/SFX) additionally need
+  QtMultimedia's own libraries: libva2 libva-drm2 libpulse0. Without them the
+  app still runs (F8 reports "snapshot video unavailable: ..." and stays on the
+  camera walk; --check prints the missing library), but replays are dead.
 - assets/ holds the demo GLBs (drag them into the window) and the image
   attachment library (assets/images). This folder is plain data: edit freely.
 - config/mindmap.json sets splat behaviour (lod_bundles, sh_degree, budgets);

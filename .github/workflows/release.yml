@@ -59,14 +59,18 @@ jobs:
           # libxcb-cursor0 is what the bundled Qt xcb plugin refuses to load
           # without ("xcb-cursor0 or libxcb-cursor0 is needed", run #3);
           # --no-install-recommends does NOT pull it transitively.
+          # libva2/libva-drm2/libpulse0 are QtMultimedia's own deps (Qt ships an
+          # FFmpeg build linked against them, see the "could not resolve
+          # libva-drm.so.2 / libpulse.so.0" PyInstaller warnings). Without them
+          # `import PySide6.QtMultimedia` raises ImportError, which killed the
+          # audio/video-overlay tests and would fail the frozen --check too
+          # (run #8, tag v0.1.1).
           sudo apt-get install -y --no-install-recommends \
             xvfb zip libxkbcommon0 libxkbcommon-x11-0 libgl1 libegl1 \
             libxcb1 libxcb-cursor0 libxcb-xinerama0 libxcb-xkb1 \
             libxcb-icccm4 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 \
             libxcb-randr0 libxcb-shm0 libxcb-sync1 libxcb-xfixes0 \
-            libdbus-1-3
-          ldd .venv/lib/python3.12/site-packages/PySide6/Qt/plugins/platforms/libqxcb.so \
-            | grep 'not found' && { echo 'missing xcb deps above'; exit 1; } || true
+            libdbus-1-3 libva2 libva-drm2 libpulse0
 
       - name: Venv + dependencies
         shell: bash
@@ -80,6 +84,25 @@ jobs:
           # Windows build.
           "$PY" -m pip install -e ".[test]" pyinstaller av faster-whisper onnxruntime
           echo "PY=$PY" >> "$GITHUB_ENV"
+
+      # Gate on the two Qt families the app loads lazily, once the venv exists.
+      # The xcb check used to sit inside the apt step - before .venv was built -
+      # so it globbed a non-existent path and never verified anything (run #8).
+      - name: Qt runtime deps (linux)
+        if: matrix.os == 'ubuntu-22.04'
+        shell: bash
+        run: |
+          QT="$("$PY" -c 'import os, PySide6; print(os.path.join(os.path.dirname(PySide6.__file__), "Qt"))')"
+          if ! "$PY" -c 'from PySide6.QtMultimedia import QMediaPlayer' 2>/dev/null; then
+            for lib in "$QT/plugins/platforms/libqxcb.so" "$QT/lib/libQt6Multimedia.so.6"; do
+              if [ -f "$lib" ]; then
+                echo "-- unresolved in ${lib##*/}:"
+                ldd "$lib" | awk '/not found/ {print "   " $1}' || true
+              fi
+            done
+            "$PY" -c 'from PySide6.QtMultimedia import QMediaPlayer'  # real traceback
+          fi
+          echo "[qt] xcb plugin + QtMultimedia import OK"
 
       - name: PyInstaller build
         shell: bash

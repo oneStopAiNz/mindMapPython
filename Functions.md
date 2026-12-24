@@ -174,7 +174,7 @@ PyInstaller cannot cross-compile, so each OS builds on its own runner (or box):
 
 | Target | Script | Output | Notes |
 |---|---|---|---|
-| Linux | `scripts/build_linux.sh` (`SKIP_ASSETS=1` to omit GLBs) | `dist/MindMapApp-<ver>-linux-<arch>.zip` | onefile binary + `assets/` beside it; needs glibc ≥ build host, `xcb` Qt libs listed in the bundled README |
+| Linux | `scripts/build_linux.sh` (`SKIP_ASSETS=1` to omit GLBs) | `dist/MindMapApp-<ver>-linux-<arch>.zip` | onefile binary + `assets/` beside it; needs glibc ≥ build host, the `xcb` Qt libs **plus `libva2 libva-drm2 libpulse0`** for video replay/game audio — all listed in the bundled README |
 | macOS (Apple Silicon) | `scripts/build_mac.sh` | `dist/MindMapApp-<ver>-macos-<arch>.zip` | a real **`MindMapApp.app` bundle** (ad-hoc `codesign`), `assets/` beside the bundle; other Macs need right-click ▸ Open once |
 
 The spec picks `.ico`+version metadata on Windows, the regenerated
@@ -193,14 +193,23 @@ headless `--export-html` smoke → **UI-launch proof**: the frozen binary boots 
 real Qt window and writes `--screenshot shot.png`, sanity-checked by
 `scripts/verify_shot.py` (rejects missing/tiny/flat/black frames). On Linux the
 screenshot runs under Xvfb (`QT_QPA_PLATFORM=xcb`, Mesa software GL); on macOS
-in the runner's live WindowServer session. The Windows leg skips the screenshot
+in the runner's live WindowServer session. The Linux leg additionally installs
+**`libva2 libva-drm2 libpulse0`** and runs a **"Qt runtime deps (linux)"** gate
+right after the venv (added 2026-12-25 after run #8, tag `v0.1.1`): Qt's bundled
+FFmpeg links those three, so without them `import PySide6.QtMultimedia` raises
+`ImportError: libva-drm.so.2 …` and takes the audio/video-overlay tests **and**
+the frozen `--check` down with it; the gate now names the unresolved soname
+instead of leaving a test cascade to explain it. The Windows leg skips the screenshot
 step (runners have no OpenGL-3.3 GPU) — check visually on a real desktop. `zip +
 shot.png + export.html` upload as artifacts; a tag additionally publishes a
 GitHub Release with the three zips and screenshots. Tick **ship_assets** in the
 dispatch form to bundle the demo GLBs into the zips (off by default; a CI zip
 carries the five **committed** corpus GLBs — the extra local demo models and
 `assets/images/` are deliberately never pushed, so they ship only from
-builds made on this machine). Full setup/pending/troubleshooting handbook:
+builds made on this machine). Re-publishing a fixed Linux build means a **new
+tag** (or a moved one): a tag push always replays the workflow exactly as
+committed on that tag, so *Re-run failed jobs* cannot pick up a workflow fix
+made afterwards on `main`. Full setup/pending/troubleshooting handbook:
 **`docs/CI.md`**.
 
 **On-demand remote desktop — `scripts/verify_runpod.ps1` (2026-12-22)** — when

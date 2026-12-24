@@ -103,8 +103,9 @@ gh workflow run release.yml --ref main -f ship_assets=false
 
 | Step | windows | linux | macos |
 |---|---|---|---|
-| apt deps (xcb libs, xvfb, zip) | — | ✓ | — |
+| apt deps (xcb libs, xvfb, zip, **libva2/libva-drm2/libpulse0**) | — | ✓ | — |
 | venv + `-e ".[test]" pyinstaller av faster-whisper onnxruntime` | ✓ | ✓ | ✓ |
+| Qt runtime deps gate (`import PySide6.QtMultimedia`, else prints unresolved sonames) | — | ✓ | — |
 | PyInstaller build script | `build_exe.ps1` | `build_linux.sh` | `build_mac.sh` + ad-hoc codesign |
 | `pytest tests -q -m "not gpu and not slow"` | direct | under `xvfb-run` | direct |
 | frozen `--check` | Start-Process -Wait | `dist/MindMapApp` | `.app/Contents/MacOS/…` |
@@ -182,6 +183,7 @@ No volume is created, so nothing persists or bills after stop.
 | macos job "cancelled" after long queue or in ~1 s with 0 steps | label availability: `macos-latest` queued forever, `macos-14` rejected instantly (retired image); **`macos-15` works** — verified green run #4. Free-tier mac queues are also capacity-flaky: if a leg sits queued ~15 min then cancels, use **Re-run failed jobs** on the run page — only macos redoes itself, then `release` proceeds |
 | windows leg "still queued" for ages | macOS/Windows runners provision slower than Linux — wait; `fail-fast: false` keeps the other legs going |
 | linux `--screenshot` TIMEOUT | glcontext picked a backend with no GLX under Xvfb — ensure `libgl1`/`libglx` installed (workflow does) and `QT_QPA_PLATFORM=xcb` |
+| linux pytest cascade: `ImportError: libva-drm.so.2: cannot open shared object file` in `test_audio.py` / `test_video_overlay.py` (plus `test_ambient_starts_looping_and_fades_in` asserting `loops is None`) | the runner image has no QtMultimedia deps — Qt's bundled FFmpeg links `libva.so.2`, `libva-drm.so.2`, `libpulse.so.0`, so `import PySide6.QtMultimedia` fails and `AudioBus._new_channel` never reaches `setLoops()`. Fixed in the apt list (`libva2 libva-drm2 libpulse0`, run #8 / tag v0.1.1, 2026-12-25); the "Qt runtime deps (linux)" step now fails fast with the unresolved sonames instead of a test cascade. Same libs are a **runtime** requirement for the shipped Linux zip (`scripts/build_linux.sh` README). Note: **Re-run failed jobs** on run #8 cannot fix this — a tag run replays the workflow file as it existed on the tag commit; land the fix on `main` and push a new tag |
 | mac leg fails at context creation | runner's legacy GL unsupported/refused — fall back: keep `--check`+`--export-html` gates, use a real Mac (rented/self-hosted runner) for the visual proof |
 | `verify_shot` fails a legit dark frame | contrast thresholds in `scripts/verify_shot.py::verdict` — tune there, not in CI |
 | zip huge / artifact upload fails | you used `ship_assets=true`; artifact storage is ~500 MB/account — tag a Release instead (no cap on public repos) |
