@@ -14,6 +14,14 @@ While the dialog is open the viewport draws every zone as a wireframe box
 box turns amber as you dwell inside and green when the visit completes.
 F7 pins the preview on even with the dialog closed.
 
+2026-12-25 (§6.20b): the condition form grew CLICK events (click on an
+object / on a zone box, with a subject filter + "Add button" that parks an
+own-box invisible button at the camera) and the **Conditions** rows
+(`trigger_ui_conds.py`) that gate every fire on rule-fired state and live
+entity attributes. 2026-12-26: rules are stored live into the scene but the
+engine only plays them in GAME MODE (File ▸ Game Mode / F6, §6.22) — watch
+the real behaviour by flipping into game mode, press-start included.
+
 Edits land in ``viewport.triggers`` + the running engine IMMEDIATELY (rules
 re-arm, no restart needed); scene.json gets them on the next SAVE/Ctrl+U.
 """
@@ -30,12 +38,15 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDoubleSpinBox,
                                QSpinBox, QTextEdit, QVBoxLayout, QWidget)
 
 from mindmap.game.triggers import norm_triggers
+from mindmap.app.trigger_ui_conds import (DEFAULT_SIZE, ConditionRows,
+                                          new_rule)
 
 EVENT_CHOICES = (("overlay.closed", "overlay closed (video played to the end)"),
                  ("overlay.started", "overlay started (fade done, clip rolls)"),
                  ("scene.loaded", "scene loaded"),
-                 ("zone", "camera enters zone (box + look cone)"))
-DEFAULT_SIZE = (120.0, 120.0, 120.0)
+                 ("zone", "camera enters zone (box + look cone)"),
+                 ("click.object", "click on an object (topic / asset)"),
+                 ("click.zone", "click on a zone box (invisible button)"))
 
 
 def _spin(lo: float, hi: float, val: float, step: float = 1.0,
@@ -90,6 +101,7 @@ class TriggerDialog(QDialog):
         head = QHBoxLayout()
         for label, slot in (("Add zone", self._add_zone),
                             ("Add event", self._add_event),
+                            ("Add button", self._add_button),
                             ("Duplicate", self._dup), ("Delete", self._del)):
             b = QPushButton(label)
             b.clicked.connect(slot)
@@ -106,6 +118,10 @@ class TriggerDialog(QDialog):
         self.event.currentIndexChanged.connect(self._on_event_choice)
         self.video = QLineEdit()
         self.video.setPlaceholderText("clip basename filter — e.g. intro.mp4, * = any")
+        self.target = QLineEdit()
+        self.target.setPlaceholderText("click filter: object/zone uid or name,"
+                                       " * or empty = any")
+        self.lbl_video = QLabel("Video filter")
         self.once = QCheckBox("once per scene session")
         self.cooldown = QSpinBox()
         self.cooldown.setRange(0, 60000)
@@ -113,7 +129,8 @@ class TriggerDialog(QDialog):
         f1.addRow("Name", self.name)
         f1.addRow(self.enabled)
         f1.addRow("Event", self.event)
-        f1.addRow("Video filter", self.video)
+        f1.addRow(self.lbl_video, self.video)
+        f1.addRow("Subject filter", self.target)
         f1.addRow(self.once)
         f1.addRow("Cooldown", self.cooldown)
         form.addLayout(f1)
@@ -156,9 +173,17 @@ class TriggerDialog(QDialog):
         self.dwell.setSuffix(" ms")
         self.dwell.setValue(300)
         self.exit_rule = QCheckBox("fire on EXIT of the zone (ambience off)")
+        self.own_box = QCheckBox("this rule IS the button (own clickable box)")
         zf.addRow("Dwell", self.dwell)
         zf.addRow(self.exit_rule)
+        zf.addRow(self.own_box)
         form.addWidget(self.zone_box)
+
+        cg = QGroupBox("Conditions — fire only while ALL of these hold")
+        cl = QVBoxLayout(cg)
+        self.conds = ConditionRows()
+        cl.addWidget(self.conds)
+        form.addWidget(cg)
 
         self.actions = QTextEdit()
         self.actions.setAcceptRichText(False)
@@ -229,6 +254,7 @@ class TriggerDialog(QDialog):
         i = self.event.findData(on.get("event", "overlay.closed"))
         self.event.setCurrentIndex(max(i, 0))
         self.video.setText(on.get("video") or "")
+        self.target.setText(on.get("target") or "")
         self.once.setChecked(bool(r.get("once")))
         self.cooldown.setValue(int(r.get("cooldown_ms") or 0))
         bb = on.get("bbox") or {}
@@ -248,6 +274,11 @@ class TriggerDialog(QDialog):
         self.el.setValue(float(f.get("elevation_deg") or 0.0))
         self.dwell.setValue(int(on.get("dwell_ms") or 0))
         self.exit_rule.setChecked(bool(on.get("exit")))
+        self.own_box.setChecked(on.get("bbox") is not None)
+        self.conds.set_rules([(x.get("uid"), x.get("name") or x.get("uid"))
+                              for x in self.rules()
+                              if x.get("uid") != r.get("uid")])
+        self.conds.set_conds(r.get("when") or [])
         self.actions.setPlainText(json.dumps(r.get("do") or [], indent=1))
         self._loading = False
         self._on_event_choice()
@@ -255,9 +286,15 @@ class TriggerDialog(QDialog):
         self._sync_sel()
 
     def _on_event_choice(self):
-        zone = self.event.currentData() == "zone"
-        self.zone_box.setEnabled(zone)
-        self.video.setEnabled(self.event.currentData() != "scene.loaded")
+        ev = str(self.event.currentData() or "")
+        click = ev.startswith("click")
+        self.zone_box.setEnabled(ev in ("zone", "click.zone"))
+        self.video.setEnabled(ev in ("overlay.closed", "overlay.started"))
+        self.lbl_video.setText("Video filter" if not click else
+                               "Video filter (unused for clicks)")
+        self.target.setEnabled(click)
+        self.own_box.setVisible(ev == "click.zone")
+        self.exit_rule.setVisible(ev == "zone")
 
     # ------------------------------------------------------------- capture
     def _camera(self):
@@ -285,36 +322,27 @@ class TriggerDialog(QDialog):
     def _add_zone(self):
         p = self._camera().position()
         az, el = look_angles(self._forward())
-        uid = f"zone{len(self.rules()) + 1}"
-        rule = {"uid": uid, "name": uid, "enabled": True,
-                "on": {"event": "zone",
-                       "bbox": {"min": [p[0] - DEFAULT_SIZE[0] / 2,
-                                        p[1] - DEFAULT_SIZE[1] / 2,
-                                        p[2] - DEFAULT_SIZE[2] / 2],
-                                "max": [p[0] + DEFAULT_SIZE[0] / 2,
-                                        p[1] + DEFAULT_SIZE[1] / 2,
-                                        p[2] + DEFAULT_SIZE[2] / 2]},
-                       "facing": {"azimuth_deg": round(az, 1),
-                                  "tolerance_deg": 45.0},
-                       "dwell_ms": 300, "exit": False},
-                "do": [{"action": "ambient", "file": "", "volume": 0.6,
-                        "fade_ms": 1200}],          # legal stop-ambient stub
-                "once": False, "cooldown_ms": 0}
-        self._store(rule)
+        self._store(new_rule("zone", f"zone{len(self.rules()) + 1}", p, az, el))
         self.reload()
         self.list.setCurrentRow(self.list.count() - 1)
         self.status.setText("new zone captured at the camera — set its "
                             "actions, then Apply")
 
     def _add_event(self):
-        uid = f"rule{len(self.rules()) + 1}"
-        self._store({"uid": uid, "name": uid, "enabled": True,
-                     "on": {"event": "overlay.closed"},
-                     "do": [{"action": "ambient", "file": "",
-                             "volume": 0.6, "fade_ms": 1200}],
-                     "once": False, "cooldown_ms": 0})
+        self._store(new_rule("event", f"rule{len(self.rules()) + 1}", (0, 0, 0)))
         self.reload()
         self.list.setCurrentRow(self.list.count() - 1)
+
+    def _add_button(self):
+        """A click.zone rule carrying its OWN box (§6.20b): park an invisible
+        button on the camera spot — in GAME MODE a click on its face (from
+        outside) runs the actions."""
+        p = self._camera().position()
+        self._store(new_rule("button", f"btn{len(self.rules()) + 1}", p))
+        self.reload()
+        self.list.setCurrentRow(self.list.count() - 1)
+        self.status.setText("new invisible button at the camera — swap its "
+                            "action, then Apply (plays in GAME MODE, F6)")
 
     def _dup(self):
         r = self._rule_by_uid(self.current_uid())
@@ -338,13 +366,18 @@ class TriggerDialog(QDialog):
     def _collect_raw(self):
         """Current form -> raw rule dict (pre-sanitise). None + reason on
         bad action JSON."""
-        on = {"event": self.event.currentData()}
-        if on["event"] == "zone":
+        ev = self.event.currentData()
+        on = {"event": ev}
+        if ev in ("zone", "click.zone"):
             c = (self.cx.value(), self.cy.value(), self.cz.value())
             s = (max(0.1, self.sx.value()), max(0.1, self.sy.value()),
                  max(0.1, self.sz.value()))
-            on["bbox"] = {"min": [c[i] - s[i] / 2 for i in range(3)],
-                          "max": [c[i] + s[i] / 2 for i in range(3)]}
+            if ev == "zone" or self.own_box.isChecked():
+                # a click.zone rule may listen to ANOTHER box (target filter)
+                # instead of carrying its own — then no bbox is emitted
+                on["bbox"] = {"min": [c[i] - s[i] / 2 for i in range(3)],
+                              "max": [c[i] + s[i] / 2 for i in range(3)]}
+        if ev == "zone":
             if self.use_facing.isChecked():
                 on["facing"] = {"azimuth_deg": self.az.value(),
                                 "tolerance_deg": self.tol.value(),
@@ -353,6 +386,10 @@ class TriggerDialog(QDialog):
                                                   else None)}
             on["dwell_ms"] = self.dwell.value()
             on["exit"] = self.exit_rule.isChecked()
+        elif str(ev).startswith("click"):
+            t = self.target.text().strip()
+            if t:
+                on["target"] = t
         else:
             v = self.video.text().strip()
             if v:
@@ -366,6 +403,7 @@ class TriggerDialog(QDialog):
         uid = self.current_uid() or f"rule{len(self.rules()) + 1}"
         return {"uid": uid, "name": self.name.text().strip(),
                 "enabled": self.enabled.isChecked(), "on": on, "do": do,
+                "when": self.conds.conds(),
                 "once": self.once.isChecked(),
                 "cooldown_ms": self.cooldown.value()}, None
 
@@ -383,9 +421,18 @@ class TriggerDialog(QDialog):
                 self.status.setText(f"rule rejected: unknown action(s) "
                                     f"{', '.join(bad)} (valid: "
                                     f"{', '.join(ACTIONS)})")
+            elif raw.get("when"):
+                self.status.setText("rule rejected: click-zone rules need "
+                                    "their own box or a subject filter, and "
+                                    "every condition needs its fields filled")
             else:
                 self.status.setText("rule rejected: event/zone condition or "
                                     "actions invalid (see schema, §6.20)")
+            return
+        if len(raw.get("when") or ()) > len(clean[0].get("when") or ()):
+            self.status.setText("rule rejected: a condition row is "
+                                "incomplete — every field must be filled "
+                                "(a rule choice, or target + attribute)")
             return
         if len(clean[0]["do"]) < len(raw["do"]):
             kept = ", ".join(a["action"] for a in clean[0]["do"])
@@ -407,7 +454,10 @@ class TriggerDialog(QDialog):
     def _store_rules(self, rules):
         rules = norm_triggers(rules)              # sanitise BEFORE the engine
         self.win.viewport.triggers = rules
-        self.win.engine.set_rules(rules)      # re-arms firing state
+        # the engine only plays in GAME MODE (§6.20b): editor edits keep the
+        # rules live in the scene but cold in the engine
+        self.win.engine.set_rules(
+            rules if getattr(self.win, "game_mode", False) else [])
         self.win.viewport.update()
 
     def _sync_sel(self):

@@ -25,7 +25,8 @@ EXPECTED_ACTIONS = {
     "pose_prev", "pose_next", "commit_text",
     "toggle_fullscreen", "exit_fullscreen", "toggle_diagnostics",
     "toggle_lod_rings", "toggle_walk", "save_snapshot", "load_snapshot",
-    "toggle_trigger_preview", "toggle_lod_osd", "toggle_lod_playback",
+    "toggle_trigger_preview", "toggle_game_mode", "toggle_lod_osd",
+    "toggle_lod_playback",
     "lod_playback_step",
 }
 

@@ -37,15 +37,16 @@ having to notify anyone.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
-    QApplication, QDockWidget, QHBoxLayout, QTreeWidget,
+    QHBoxLayout, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget, QLabel,
 )
 
 # Presentation data + pure helpers live in outline_data.py, the tree widget
-# classes in outline_view.py (names re-exported here so every existing
+# classes in outline_view.py, the OutlinerDock frame in outliner_dock.py
+# (names re-exported here so every existing
 # `from mindmap.app.outliner import ...` keeps working).
 from mindmap.app.outline_data import (
     OUTLINER_QSS, PARENT_BG, SEEK_BADGE_COLOR, TYPE_COLORS, R_DESC, R_POP,
@@ -198,15 +199,19 @@ class OutlinePanel(QWidget):
             badge = topic_badge(t)
             portal = t.get("subscene")
             hidden = not t.get("visible", True)
+            locked = bool(t.get("locked"))
             tip = (f"uid  {uid}\nmessage  {one_line(t.get('message')) or '(none)'}"
                    f"\npos  {' '.join(f'{float(v):.0f}' for v in pos) if pos else '-'}"
                    + (f"\nsub-scene  {portal}" if portal else "")
                    + ("\nhidden — select the row and press h to re-show"
                       if hidden else "")
+                   + ("\nlocked — viewport clicks skip it; the row + Ctrl+K releases"
+                      if locked else "")
                    + (f"\nvideo  double-click / v to seek  {badge}" if badge else ""))
+            name = display_name(t.get("message"), "topic", i + 1)
             row = self._row(parent_item,
-                            display_name(t.get("message"), "topic", i + 1)
-                            + (" · hidden" if hidden else ""),
+                            name + (" · hidden" if hidden else "")
+                            + (" · locked" if locked else ""),
                             ("topic", uid), "topic", node=t, tip=tip,
                             muted=hidden,
                             shaded=bool(kids.get(uid)))
@@ -232,9 +237,13 @@ class OutlinePanel(QWidget):
                       else " · loading" if state == "pending" else " · failed")
             if not n.get("visible", True):
                 suffix += " · hidden"
+            if n.get("locked"):
+                suffix += " · locked"
             tip = (f"{n.get('file', '')}\nstate  {state}  kind  {n.get('kind', 'glb')}"
                    f"\nmessage  {one_line(n.get('message')) or '(none)'}"
-                   + (f"\nsub-scene  {n['subscene']}" if n.get("subscene") else ""))
+                   + (f"\nsub-scene  {n['subscene']}" if n.get("subscene") else "")
+                   + ("\nlocked — viewport clicks skip it; the row + Ctrl+K releases"
+                      if n.get("locked") else ""))
             self._row(g, display_name(n.get("message"), "asset", i + 1) + suffix,
                       ("asset", n.get("uid")), "asset", node=n,
                       tip=tip, muted=state != "ready" or not n.get("visible", True))
@@ -255,7 +264,8 @@ class OutlinePanel(QWidget):
         # ---- Scene trigger zones (§6.20): selectable + gizmo-editable ------
         zones = [r for r in (getattr(vp, "triggers", None) or [])
                  if isinstance(r, dict)
-                 and (r.get("on") or {}).get("event") == "zone"]
+                 and (r.get("on") or {}).get("event") in ("zone", "click.zone")
+                 and (r.get("on") or {}).get("bbox")]
         g = self._group_row(tree, "Triggers", len(zones), "zone")
         for i, z in enumerate(zones):
             bb = (z.get("on") or {}).get("bbox") or {}
@@ -266,8 +276,11 @@ class OutlinePanel(QWidget):
                    f"\nbbox  {rng}"
                    f"\ndwell  {(z.get('on') or {}).get('dwell_ms', 0):.0f} ms"
                    + ("" if z.get("enabled", True) else "\ndisabled")
+                   + ("\nlocked — Ctrl+K releases (zones are outliner-only anyway)"
+                      if z.get("locked") else "")
                    + "\nselect to edit with the gizmo — moves/resizes the box")
-            self._row(g, display_name(z.get("name"), "zone", i + 1),
+            self._row(g, display_name(z.get("name"), "zone", i + 1)
+                      + (" · locked" if z.get("locked") else ""),
                       ("zone", z.get("uid")), "zone", node=z, tip=tip,
                       muted=not z.get("enabled", True))
 
@@ -414,82 +427,8 @@ class OutlinePanel(QWidget):
         self._updating = False
 
 
-class OutlinerDock(QDockWidget):
-    """Floatable / dockable host window for the outline panel.
-
-    * spawns as its own frameless-free tool window beside the main window;
-    * dragging the title bar back over the main window docks it (splitter
-      resize), pulling it out floats it again;
-    * while floating the frame carries minimize + maximize buttons, and the
-      Qt maximize animation snaps it to the current screen.
-    """
-
-    def __init__(self, viewport, parent=None):
-        super().__init__("Scene Outliner", parent)
-        self.setObjectName("outlinerDock")
-        self.setFeatures(QDockWidget.DockWidgetClosable
-                         | QDockWidget.DockWidgetMovable
-                         | QDockWidget.DockWidgetFloatable)
-        self.setAllowedAreas(Qt.LeftDockWidgetArea | Qt.RightDockWidgetArea)
-        self.setMinimumSize(260, 240)
-        self._panel = OutlinePanel(viewport, self)
-        self.setWidget(self._panel)
-        self.setStyleSheet(OUTLINER_QSS)
-
-    @property
-    def panel(self) -> OutlinePanel:
-        return self._panel
-
-    # ----------------------------------------------------------- dock <-> float
-    def changeEvent(self, e):
-        super().changeEvent(e)
-        if e.type() == QEvent.Type.ParentChange:
-            QTimer.singleShot(0, self._apply_frame_hints)
-
-    def event(self, e):
-        # Qt recreates the platform window on every dock<->float transition
-        # (WinIdChange) - ParentChange alone misses the programmatic ones.
-        # Show covers the first open. Adjust the frame after it settles.
-        if e.type() in (QEvent.Type.Show, QEvent.Type.WinIdChange):
-            QTimer.singleShot(0, self._apply_frame_hints)
-        return super().event(e)
-
-    def _apply_frame_hints(self, tries: int = 2):
-        """Floating: grow minimize/maximize buttons (maximizable dedicated
-        window). Docked: strip the hints again - on a child widget they can
-        promote it to a window. Qt's own float bookkeeping can rewrite the
-        flags a beat AFTER this runs, so the check re-validates a couple of
-        queued times; matching bits make each pass a no-op, so it converges."""
-        hints = Qt.WindowMaximizeButtonHint | Qt.WindowMinimizeButtonHint
-        wanted = hints if self.isFloating() else Qt.WindowType(0)
-        if self.windowFlags() & hints != wanted:
-            was = self.isVisible()
-            flags = self.windowFlags()
-            self.setWindowFlags(flags | hints if wanted else flags & ~hints)
-            # setWindowFlags recreates the frame and starts hidden
-            if was or self.isFloating():
-                self.show()
-        if tries > 0:
-            QTimer.singleShot(0, lambda: self._apply_frame_hints(tries - 1))
-
-    def spawn(self, anchor: QWidget):
-        """First open: appear as a separate window hugging the anchor's
-        right-hand side (clamped to the screen it lives on)."""
-        self.show()
-        self.setFloating(True)
-        scr = anchor.screen() or QApplication.primaryScreen()
-        avail = scr.availableGeometry()
-        mg = anchor.frameGeometry()
-        w, h = 340, max(320, min(640, avail.height() - 90))
-        x = (mg.right() - w - 16 if mg.width() >= w + 160
-             else min(mg.right() + 10, avail.right() - w - 8))
-        y = max(avail.top() + 8, min(mg.top() + 64, avail.bottom() - h - 8))
-
-        def settle():
-            # the (un)dock transition restores Qt's remembered dock geometry
-            # AFTER spawn returns: finalize the frame hints, then pin place.
-            self._apply_frame_hints()
-            self.setGeometry(int(x), int(y), w, h)
-            self.raise_()
-
-        QTimer.singleShot(0, settle)
+# OutlinerDock (the float/dock frame host) moved to app/outliner_dock.py on
+# 2026-12-25 (500-line gate); re-exported here so every existing
+# `from mindmap.app.outliner import OutlinerDock` keeps working
+# (window glue, docks.py, attr_editor, tests).
+from mindmap.app.outliner_dock import OutlinerDock  # noqa: E402,F401

@@ -352,25 +352,9 @@ class Viewport(DiagMixin, LodRingsMixin, LodOsdMixin, SplatAtlasMixin, SplatBund
                 return
         self._drag = (e.button(), x, y)
         if e.button() == Qt.LeftButton:
-            o, d = self._ray(x, y)
-            sel = self.pick_click(x, y, not e.modifiers() & Qt.ShiftModifier)
-            if e.modifiers() & Qt.ShiftModifier:
-                if sel:
-                    if not (self.nodes_selected and self.nodes_selected[-1] == sel):
-                        self.nodes_selected.append(sel)
-                        if len(self.nodes_selected) > 2:
-                            self.nodes_selected = self.nodes_selected[-2:]
-                    # Blender semantics: the last-clicked pick also becomes the
-                    # ACTIVE element — the gizmo moves, the outline brightens and
-                    # the outliner row follows (it used to do nothing visually).
-                    self._select_at(sel)
-                self.on_status(f"multi-select: {len(self.nodes_selected)}")
-            else:
-                self.nodes_selected = [sel] if sel else []
-                msg = self._select_at(sel)
-                if msg:
-                    self.on_status(msg)
-            self.update()
+            # 2026-12-25: pick + apply + game click-report extracted to
+            # PickMixin.select_with_click (viewport.py sits at the 500-line cap)
+            self.select_with_click(x, y, bool(e.modifiers() & Qt.ShiftModifier))
 
     def mouseMoveEvent(self, e):
         if self._ov_guard_move():

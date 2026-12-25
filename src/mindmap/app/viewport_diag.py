@@ -175,6 +175,7 @@ ZONE_PHASE_COLORS = {
     "inside": (0.95, 0.65, 0.10),    # amber  — dwell accumulating
     "visit":  (0.10, 0.90, 0.25),    # green  — visit completed (armed edge)
     "cool":   (0.95, 0.20, 0.25),    # red    — fired, in cooldown
+    "wait":   (0.62, 0.42, 1.00),    # violet — visit done, 'when' gates block it
     "off":    (0.45, 0.45, 0.50),    # grey   — rule disabled in the scene
     "edit":   (1.00, 0.20, 0.90),    # magenta — selected in the trigger dialog
 }
@@ -228,7 +229,9 @@ class ZonePreviewMixin:
         sel = getattr(self, "_zone_sel", None)
         for rule in getattr(self, "triggers", []) or []:
             on = (rule or {}).get("on") or {}
-            if on.get("event") != "zone":
+            # click.zone rules with their OWN bbox are invisible buttons (§6.20b)
+            # — they preview (and pick) exactly like camera zones
+            if on.get("event") not in ("zone", "click.zone"):
                 continue
             bbox = on.get("bbox") or {}
             lo, hi = bbox.get("min"), bbox.get("max")

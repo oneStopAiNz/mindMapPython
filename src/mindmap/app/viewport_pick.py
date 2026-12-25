@@ -15,6 +15,7 @@ import math
 
 import numpy as np
 
+from mindmap.entities import read_locked
 from mindmap.render.gizmo import TransformAdapter
 from mindmap.render.matrix import look_at, perspective
 from mindmap.render.procedural import anchor_to_control, link_anchor
@@ -156,7 +157,9 @@ class PickMixin:
     def pick(self, x, y, precise=False):
         """Nearest selectable — topics, filler cubes AND link arrows (the web
         raycasts scene children). Returns ('topic', uid) / ('filler', (ci, idx))
-        / ('asset', node) / ('link', link-dict) / None.
+        / ('asset', node) / ('link', link-dict) / None. Hidden (`h`) and locked
+        (Ctrl+K, §6.23) entities are skipped here; the outliner selects through
+        `_select_at` directly, so a locked row stays reachable.
 
         Splat exception (app extension, 2026-12-20): a splat asset is a point
         cloud and its pick box is only the coarse robust AABB around it. Pure
@@ -178,6 +181,9 @@ class PickMixin:
             if not t.get("visible", True):
                 continue       # hidden by h (§6.21) — the outliner row is the
                                # only route back to an invisible entity
+            if read_locked(t):
+                continue       # Ctrl+K lock (§6.23) — clicks fall through; the
+                               # outliner row stays the selection route
             oy = t.get("_box_y", TOPIC.box_y_offset)
             ctr = np.array([[t["pos"][0], t["pos"][1] + oy, t["pos"][2]]])
             half = np.array(t["scale"], "f8")[None, :] * 0.5
@@ -197,6 +203,12 @@ class PickMixin:
         splats = []                                        # (entry, exit, node)
         for node in self.asset_nodes:                      # GLB + splat assets (D20)
             if node["state"] != "ready" or not node["visible"] or node.get("center") is None:
+                continue
+            if read_locked(node):
+                # Ctrl+K lock (§6.23): GLB + splat assets alike — a locked splat
+                # also leaves the splat-occlusion pool, so it cannot win the box
+                # and topics/GLBs embedded in it stay reachable. The outliner
+                # row (and walk-mode Ctrl+click pivot) remain live routes.
                 continue
             c = np.array(node["center"], "f8")[None, :]
             hn = np.array(node["half"], "f8")[None, :]
@@ -223,6 +235,9 @@ class PickMixin:
                 tn = float(self._ray_sphere(o8, d, c, r))
                 if tn < best_t:
                     best, best_t = ("link", lk), tn
+        zt = self._pick_zone_box(o, d, best_t)
+        if zt is not None:
+            best, best_t = zt
         splats = [s for s in splats if best is None or best_t > s[1]]
         self._pick_under = [s[2] for s in splats]
         if not splats:
@@ -264,6 +279,76 @@ class PickMixin:
                                "ring": [sel[1], *rest], "i": 0}
         return sel
 
+    def _pick_zone_box(self, o, d, best_t):
+        """Nearest trigger-zone box the ray enters from OUTSIDE (§6.20b):
+        a GAME-MODE-only candidate ('invisible button' — click.zone rules,
+        camera zones alike). Returns ('zone', rule) or None. Skipped when
+        ``game_zones`` is False so editor picking never changes."""
+        if not getattr(self, "game_zones", False):
+            return None
+        eye = np.asarray(self.camera.position(), "f8")
+        out = None
+        for rule in getattr(self, "triggers", ()) or ():
+            if not rule.get("enabled", True) or rule.get("locked"):
+                continue                       # disabled/locked boxes lie dead
+            on = (rule or {}).get("on") or {}
+            if on.get("event") not in ("zone", "click.zone"):
+                continue
+            bb = on.get("bbox") or {}
+            lo, hi = bb.get("min"), bb.get("max")
+            if not (isinstance(lo, (list, tuple)) and len(lo) == 3
+                    and isinstance(hi, (list, tuple)) and len(hi) == 3):
+                continue
+            lo, hi = np.asarray(lo, "f8")[None, :], np.asarray(hi, "f8")[None, :]
+            if bool(np.all((lo[0] <= eye) & (eye <= hi[0]))):
+                continue                       # pressed only from outside
+            tn = float(self._slabs(o, d, lo, hi)[0])
+            if tn < best_t:
+                best_t, out = tn, ("zone", rule)
+        return out
+
+    def select_with_click(self, x, y, shift):
+        """Left-click pipeline (extracted from Viewport.mousePressEvent,
+        2026-12-25): pick, apply the selection, and report the hit to the
+        game glue. Shift keeps Blender-style 2-slot multi-select with the
+        last click ACTIVE (gizmo/outline/outliner follow)."""
+        sel = self.pick_click(x, y, not shift)
+        if shift:
+            if sel:
+                if not (self.nodes_selected and self.nodes_selected[-1] == sel):
+                    self.nodes_selected.append(sel)
+                    if len(self.nodes_selected) > 2:
+                        self.nodes_selected = self.nodes_selected[-2:]
+                self._select_at(sel)
+            self.on_status(f"multi-select: {len(self.nodes_selected)}")
+        else:
+            self.nodes_selected = [sel] if sel else []
+            msg = self._select_at(sel)
+            if msg:
+                self.on_status(msg)
+        self.report_scene_click(sel)
+        self.update()
+
+    def report_scene_click(self, sel):
+        """Feed click.object / click.zone through ``on_scene_click`` (§6.20b).
+        Editor mode: the callback exists but the engine is cold — no mode test
+        belongs here (the viewport stays engine-agnostic, §6.20)."""
+        cb = getattr(self, "on_scene_click", None)
+        if cb is None or sel is None:
+            return
+        kind, obj = sel
+        if kind == "topic":
+            t = self._topic(obj)
+            cb("click.object", {"kind": "topic", "target": obj,
+                                "name": (t or {}).get("message") or ""})
+        elif kind == "asset":
+            cb("click.object", {"kind": "asset", "target": obj.get("uid"),
+                                "name": obj.get("name")
+                                or obj.get("message") or ""})
+        elif kind == "zone":
+            cb("click.zone", {"zone": obj.get("uid"),
+                              "name": obj.get("name") or ""})
+
     def sel_center(self):
         kind, obj = self._sel["kind"], self._sel["obj"]
         if kind == "zone":
@@ -303,7 +388,7 @@ class PickMixin:
         kind, key = sel
         if kind == "zone":
             on = (key.get("on") or {}) if isinstance(key, dict) else {}
-            if on.get("event") != "zone" or not on.get("bbox"):
+            if on.get("event") not in ("zone", "click.zone") or not on.get("bbox"):
                 return "trigger rule is not an editable zone"
             self._zone_sel = key.get("uid")
             self._set_selection("zone", key, key.get("uid"), None,

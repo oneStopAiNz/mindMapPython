@@ -274,12 +274,14 @@ def scene_signature(vp) -> tuple:
     this and rebuilds only when something actually changed (including a topic
     gaining/losing its seek timestamp)."""
     topics = tuple((t.get("uid"), one_line(t.get("message")), t.get("time"),
-                    bool(t.get("subscene")), bool(t.get("visible", True)))
+                    bool(t.get("subscene")), bool(t.get("visible", True)),
+                    bool(t.get("locked", False)))
                    for t in getattr(vp, "topics", ()))
     links = tuple(sorted((str(l.get("a")), str(l.get("b")))
                          for l in getattr(vp, "links", ())))
     assets = tuple((n.get("uid"), n.get("name"), one_line(n.get("message")),
                     n.get("state"), bool(n.get("visible", True)),
+                    bool(n.get("locked", False)),
                     n.get("kind"), bool(n.get("subscene")))
                    for n in getattr(vp, "asset_nodes", ()))
     fillers = tuple(len(c.get("cubes") or ()) for c in getattr(vp, "fillers", ()))
@@ -287,9 +289,11 @@ def scene_signature(vp) -> tuple:
     planes = () if plane is None else ((              # visibility only — an
         plane.get("uid"), one_line(plane.get("name")),   # opacity tweak moves
         bool(plane.get("visible", True)),),)          # no row text or icon
-    zones = tuple((r.get("uid"), one_line(r.get("name")),   # §6.20: the zone
-                   bool(r.get("enabled", True)))             # rules only
+    zones = tuple((r.get("uid"), one_line(r.get("name")),   # §6.20: boxed
+                   bool(r.get("enabled", True)),             # zone rules (§6.20)
+                   bool(r.get("locked", False)))             # + §6.23 lock
                   for r in (getattr(vp, "triggers", None) or ())
                   if isinstance(r, dict)
-                  and (r.get("on") or {}).get("event") == "zone")
+                  and (r.get("on") or {}).get("event") in ("zone", "click.zone")
+                  and (r.get("on") or {}).get("bbox"))
     return (topics, links, assets, fillers, planes, zones)

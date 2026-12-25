@@ -125,3 +125,78 @@ def test_dock_shortcuts_cleared(qapp):
     win = _win(qapp, True)
     for attr in ("outliner", "attr_editor"):
         assert getattr(win, attr).toggleViewAction().shortcut().isEmpty()
+
+
+# ------------------------------------------------- runtime toggle (§6.22, 26)
+
+def test_game_boot_has_no_way_out(qapp):
+    """A --game launch is permanent: no toggle action, and toggle() refuses
+    with an explanation (the F6 key stays dead-simple through it)."""
+    from mindmap.app import gamemode
+    win = _win(qapp, True)
+    assert win.game_boot and win.menu_actions.get("game_mode") is None
+    gamemode.toggle(win)
+    assert win.game_mode
+    assert "--game build" in win.statusBar().currentMessage()
+
+
+def test_runtime_toggle_roundtrip(qapp):
+    """File ▸ Game Mode / F6 on a NORMAL boot: enter locks the shell, leave
+    restores menus, shortcuts, keymap handlers, banner and viewport flags."""
+    from mindmap.app import gamemode
+    win = _win(qapp, False)
+    assert win.menu_actions.get("game_mode") is not None
+    bar = win.menuBar()
+    save_sc = _file_shortcut(bar, "Save Scene")
+    assert save_sc == "Ctrl+S"
+    win.keyPressEvent(_key(Qt.Key_F6, ""))       # the bare-key route
+    assert win.game_mode and win.viewport.edit_locked
+    assert win.header.isHidden()
+    tops = [a.text() for a in bar.actions() if a.menu() is not None]
+    assert tops == ["&File"]
+    # the surviving File rows: Load Scene + Exit + the Game Mode switch itself
+    texts = [a.text().replace("&", "") for a in
+             bar.actions()[0].menu().actions() if a.text()]
+    assert any("Game Mode" in t for t in texts)
+    win.keyPressEvent(_key(Qt.Key_D, "d"))
+    assert "edits are locked" in win.statusBar().currentMessage()
+    gamemode.leave(win)
+    assert not win.game_mode and not win.viewport.edit_locked
+    assert not win.header.isHidden()
+    tops = [a.text() for a in bar.actions() if a.menu() is not None]
+    assert "&Edit" in tops and "&View" in tops
+    assert _file_shortcut(bar, "Save Scene") == "Ctrl+S"    # shortcut reborn
+    win.keyPressEvent(_key(Qt.Key_D, "d"))                   # edits answer
+    assert "edits are locked" not in win.statusBar().currentMessage()
+    # docks + their Ctrl+G/Ctrl+M chords restored as they were (hidden here)
+    for attr in ("outliner", "attr_editor"):
+        assert getattr(win, attr).toggleViewAction().shortcut().toString()
+
+
+def _file_shortcut(bar, needle):
+    for a in bar.actions()[0].menu().actions():
+        if needle.lower() in a.text().replace("&", "").lower():
+            return a.shortcut().toString()
+    return None
+
+
+def test_triggers_only_play_in_game_mode(qapp):
+    """§6.20b: rules survive SAVE-side as scene data, but the engine arms on
+    the mode flip (and disarms + goes silent on the way back)."""
+    from mindmap.app import gamemode
+    from mindmap.game.triggers import norm_triggers
+    win = _win(qapp, False)
+    win.viewport.triggers = norm_triggers([
+        {"uid": "g", "on": {"event": "scene.loaded"},
+         "do": [{"action": "sfx", "file": "x.wav"}]}])
+    win._game_scene_loaded()
+    assert win.engine.rules == []                # editor: press-start pending
+    gamemode.enter(win)
+    try:
+        assert len(win.engine.rules) == 1
+        assert win.viewport.game_zones is True
+    finally:
+        gamemode.leave(win)
+    assert win.engine.rules == []
+    assert win.viewport.game_zones is False
+

@@ -55,6 +55,10 @@ from mindmap.app.window_transform import TransformActionsMixin
 from mindmap import images
 from mindmap.render import relayout
 
+# Bare F-key code map for the keymap: F6 game switch (§6.22), F7-F12 old ones.
+_F_KEYS = {Qt.Key_F6: "F6", Qt.Key_F7: "F7", Qt.Key_F8: "F8",
+           Qt.Key_F9: "F9", Qt.Key_F12: "F12"}
+
 HEADER_QSS = """
 QMainWindow, #root { background: #121212; }
 QMenuBar { background: #1e1e1e; color: #f0f0f0; }
@@ -84,9 +88,11 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
 
         game_mode=True: the read-only viewer boot (app/gamemode.py, CLI
         --game or mindmap.deploy.DEPLOY_GAME_MODE) — header banner hidden,
-        menu bar reduced to File ▸ Load/Exit, every scene edit locked."""
+        menu bar reduced to File ▸ Load/Exit, every scene edit locked. That
+        boot is PERMANENT: the F6 runtime switch exists only on normal boots."""
         super().__init__()
         self.game_mode = False          # real flag set by gamemode.apply()
+        self.game_boot = bool(game_mode)   # --game boots are permanent (§6.22)
         self.setWindowTitle("MindMap Example")
         self.resize(1280, 760)
         self.setStyleSheet(HEADER_QSS + NAV_QSS)
@@ -283,7 +289,7 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
             "save_snapshot": self.act_snapshot,
             "load_snapshot": lambda: self.act_load_snapshot(),
             "toggle_trigger_preview": self.viewport.toggle_zone_preview,
-            "toggle_diagnostics": self.viewport.toggle_diagnostics, "toggle_lod_rings": self.viewport.toggle_lod_rings, "toggle_walk": self.viewport.walk.toggle, "toggle_lod_osd": self.viewport.toggle_lod_osd, "toggle_lod_playback": self.viewport.toggle_lod_playback, "lod_playback_step": self.viewport.lod_playback_step,
+            "toggle_diagnostics": self.viewport.toggle_diagnostics, "toggle_lod_rings": self.viewport.toggle_lod_rings, "toggle_walk": self.viewport.walk.toggle, "toggle_lod_osd": self.viewport.toggle_lod_osd, "toggle_lod_playback": self.viewport.toggle_lod_playback, "lod_playback_step": self.viewport.lod_playback_step, "toggle_game_mode": self.act_game_mode,
         })
 
     def act_jump_video(self):
@@ -347,14 +353,8 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
             key = "PageUp"
         elif e.key() in (Qt.Key_PageDown,):
             key = "PageDown"
-        elif e.key() == Qt.Key_F12:
-            key = "F12"          # viewport-only fullscreen toggle
-        elif e.key() == Qt.Key_F9:
-            key = "F9"           # viewport snapshot (F12 dance + save)
-        elif e.key() == Qt.Key_F8:
-            key = "F8"           # load snapshot + play video (replay flow)
-        elif e.key() == Qt.Key_F7:
-            key = "F7"           # trigger zone preview boxes
+        elif e.key() in _F_KEYS:
+            key = _F_KEYS[e.key()]       # F6 game · F7 zones · F8/F9 · F12
         elif e.key() == Qt.Key_Escape:
             key = "Escape"       # leave F12 fullscreen
         elif key == "" and e.key() in (Qt.Key_BracketLeft, Qt.Key_BracketRight):

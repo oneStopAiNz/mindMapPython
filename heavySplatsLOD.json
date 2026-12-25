@@ -26015,23 +26015,23 @@
     ],
     "camera": {
         "position": {
-            "x": -1373.2783196764894,
-            "y": 53.04790304123375,
-            "z": -70.3077516314972
+            "x": -1384.2290285823844,
+            "y": 55.09484861260104,
+            "z": -64.15407897589
         },
         "rotation": {
             "isEuler": true,
-            "_x": 0.12299191423580892,
-            "_y": -2.3713889418126533,
+            "_x": 0.01681555470032,
+            "_y": -1.982815426473584,
             "_z": 0.0,
             "_order": "XYZ"
         }
     },
     "target": {
         "position": {
-            "x": -1370.5142325660074,
-            "y": 53.53863130260897,
-            "z": -67.4583642904789
+            "x": -1379.648105706393,
+            "y": 55.1789224238131,
+            "z": -62.15206069463345
         }
     },
     "assets": [
@@ -26060,6 +26060,7 @@
             },
             "visible": true,
             "cullable": true,
+            "locked": true,
             "message": "",
             "has_light": true,
             "light_off": false,
@@ -26116,6 +26117,7 @@
             },
             "visible": true,
             "cullable": true,
+            "locked": false,
             "message": "",
             "has_light": false,
             "light_off": false,
@@ -26170,6 +26172,7 @@
             },
             "visible": true,
             "cullable": true,
+            "locked": false,
             "message": "",
             "has_light": true,
             "light_off": true,
@@ -26227,6 +26230,7 @@
             },
             "visible": true,
             "cullable": true,
+            "locked": false,
             "message": "",
             "has_light": true,
             "light_off": false,
@@ -26281,6 +26285,7 @@
             },
             "visible": true,
             "cullable": true,
+            "locked": false,
             "message": "",
             "has_light": true,
             "light_off": false,
@@ -26335,6 +26340,7 @@
             },
             "visible": true,
             "cullable": true,
+            "locked": false,
             "message": "",
             "has_light": true,
             "light_off": false,
@@ -26373,6 +26379,7 @@
             "on": {
                 "event": "zone",
                 "video": null,
+                "target": null,
                 "bbox": {
                     "min": [
                         -1372.2,
@@ -26400,7 +26407,16 @@
                 }
             ],
             "once": false,
-            "cooldown_ms": 0.0
+            "cooldown_ms": 0.0,
+            "when": [
+                {
+                    "cond": "attr",
+                    "target": "wall_female_frozen_01",
+                    "attr": "visible",
+                    "op": "==",
+                    "value": true
+                }
+            ]
         },
         {
             "uid": "zone2",
@@ -26409,6 +26425,7 @@
             "on": {
                 "event": "zone",
                 "video": null,
+                "target": null,
                 "bbox": {
                     "min": [
                         -1045.05,
@@ -26445,6 +26462,7 @@
             "on": {
                 "event": "overlay.started",
                 "video": "001.mp4",
+                "target": null,
                 "bbox": null,
                 "facing": null,
                 "dwell_ms": 0.0,
@@ -26456,6 +26474,30 @@
                     "target": "wall_female_frozen_01",
                     "attr": "visible",
                     "value": false
+                }
+            ],
+            "once": false,
+            "cooldown_ms": 0.0
+        },
+        {
+            "uid": "rule3-copy",
+            "name": "IntroDoorOpen01",
+            "enabled": true,
+            "on": {
+                "event": "overlay.started",
+                "video": "002.mp4",
+                "target": null,
+                "bbox": null,
+                "facing": null,
+                "dwell_ms": 0.0,
+                "exit": false
+            },
+            "do": [
+                {
+                    "action": "set_attr",
+                    "target": "wall_female_frozen_01",
+                    "attr": "visible",
+                    "value": true
                 }
             ],
             "once": false,

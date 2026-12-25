@@ -109,6 +109,12 @@ SPEC_BINDINGS: tuple[Binding, ...] = (
                  "video's frame 0; when the clip ends the F12 replay "
                  "fullscreen STAYS (F12/Esc exit manually, §6.18); "
                  "suppressed while a popup is open"),
+    Binding("F6", "toggle_game_mode",
+            note="app addition (2026-12-26): switch between EDITOR and GAME "
+                 "MODE at runtime (same as File ▸ Game Mode) — the scene "
+                 "trigger layer (§6.20) only plays in game mode, and zone "
+                 "boxes become clickable invisible buttons; refused on a "
+                 "--game viewer boot (app/gamemode.py, §6.22)"),
     Binding("F7", "toggle_trigger_preview",
             note="app addition (2026-12-23): wireframe zone-preview boxes "
                  "for the scene trigger rules (§6.20) — colour = live rule "

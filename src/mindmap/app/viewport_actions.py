@@ -17,7 +17,8 @@ import uuid
 import numpy as np
 
 from mindmap.app.history import record_edit
-from mindmap.entities import AssetEntity, TopicEntity
+from mindmap.entities import (AssetEntity, TopicEntity, read_locked,
+                              write_locked)
 from mindmap.render.gizmo import TransformAdapter
 from mindmap.render.sceneops import (ground_plane_hit, place_at_marker,
                                      tour_step)
@@ -400,6 +401,48 @@ class ActionsMixin:
             self.asset_manifest = self.nodes_to_manifest()
         self.update()
         return "h: " + " · ".join(bits)
+
+    @record_edit
+    def toggle_locked(self) -> str:
+        """Edit ▸ Lock Selected (`Ctrl+K`, 2026-12-25): flip the selection
+        ``locked`` flag (SceneEntity, §6.23) on every topic/asset in the
+        shift-buffer PLUS the active selection; a selected trigger ZONE
+        (outliner / Triggers dialog route) rides along — the plain dict key is
+        shared through the read/write_locked helpers. Locked entities stay
+        painted, lit and exported but are skipped by viewport ray-picking; the
+        outliner row remains the selection route (and re-unlocks with Ctrl+K)."""
+        targets, seen = [], set()
+
+        def add(kind, obj):
+            if obj is not None and id(obj) not in seen:
+                seen.add(id(obj))
+                targets.append((kind, obj))
+
+        for sel in list(getattr(self, "nodes_selected", ()) or ()):
+            if not isinstance(sel, tuple) or len(sel) != 2:
+                continue
+            if sel[0] == "topic":
+                add("topic", self._topic(sel[1]))
+            elif sel[0] == "asset":
+                add("asset", sel[1])
+        s = self._sel or {}
+        kind = s.get("kind")
+        if kind == "topic":
+            add("topic", self._topic(s.get("uid")) or s.get("obj"))
+        elif kind in ("asset", "zone"):
+            add(kind, s.get("obj"))
+        if not targets:
+            return "Ctrl+K: select a topic, GLB, splat or zone first"
+        bits = []
+        for kind, obj in targets:
+            on = not read_locked(obj)
+            write_locked(obj, on)
+            name = str(obj.get("name") or obj.get("message") or "").strip()
+            bits.append(f"{(name or kind)[:24]} -> {'locked' if on else 'unlocked'}")
+        if any(k == "asset" for k, _ in targets):
+            self.asset_manifest = self.nodes_to_manifest()
+        self.update()
+        return "Ctrl+K: " + " · ".join(bits)
 
     def focus_selection(self):
         """DEPRECATED (2026-12-23) — superseded by FrameMixin.frame_selection,

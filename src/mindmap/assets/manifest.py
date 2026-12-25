@@ -82,6 +82,8 @@ def _annotation(e: dict) -> dict:
         "message": str(e.get("message") or ""),
         "has_light": bool(e.get("has_light", False)),
         "light_off": bool(e.get("light_off", False)),
+        # Ctrl+K selection lock (§6.23): shared with topics via SceneEntity.locked
+        "locked": bool(e.get("locked", False)),
         "brightness": float(e.get("brightness", 1.0)),
         "gamma": float(e.get("gamma", 1.0)),
         "contrast": float(e.get("contrast", 1.0)),

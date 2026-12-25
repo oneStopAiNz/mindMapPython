@@ -35,10 +35,12 @@ HISTORY_LIMIT = 64
 # derived at runtime (asset center/half/sha/state, childViewIndex, ...) is
 # deliberately absent — undo must not see pump traffic as an edit.
 _TOPIC_FP = ("uid", "pos", "rot", "scale", "message", "color", "overrides",
-             "light_off", "glitch", "visible", "text_size", "text_offset",
+             "light_off", "glitch", "visible", "locked", "text_size",
+             "text_offset",
              "text_rotation", "_box_y", "spawn", "light_intensity", "subscene",
              "notes", "tags", "documents")
-_ASSET_FP = ("uid", "file", "name", "transform", "visible", "cullable",
+_ASSET_FP = ("uid", "file", "name", "transform", "visible", "locked",
+             "cullable",
              "message", "has_light", "light_off", "brightness", "gamma",
              "contrast", "saturation", "text_size",
              "text_offset", "text_rotation", "color", "overrides", "subscene",
@@ -262,7 +264,8 @@ class HistoryMixin:
             z = next((r for r in (getattr(self, "triggers", None) or [])
                       if isinstance(r, dict)
                       and r.get("uid") == desc["zone_uid"]
-                      and (r.get("on") or {}).get("event") == "zone"), None)
+                      and (r.get("on") or {}).get("event")
+                      in ("zone", "click.zone")), None)
             if z is not None:
                 self._zone_sel = desc["zone_uid"]
                 self._set_selection("zone", z, desc["zone_uid"], None,

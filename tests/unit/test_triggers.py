@@ -1,9 +1,10 @@
 """Scene trigger engine (mindmap/game/triggers.py §6.20) — Qt-free rules.
 
 Covers the schema sanitiser, event matching (natural overlay ends, once /
-cooldown), zone visit semantics (dwell, facing cone wrap, re-arm on exit) and
-the scene.json additive round-trip. The window-side action glue is exercised
-through a real offscreen MainWindow at the bottom.
+cooldown), zone visit semantics (dwell, facing cone wrap, re-arm on exit),
+the click events + 'when' gate conditions (§6.20b) and the scene.json
+additive round-trip. The window-side action glue is exercised through a real
+offscreen MainWindow at the bottom.
 """
 
 import os
@@ -193,6 +194,137 @@ def test_zone_vis_phases_for_preview():
     assert eng.state_for("nope") is None
 
 
+# ------------------------------------------------------------------- clicks
+def test_norm_click_events_and_subject_filters():
+    out = norm_triggers([
+        {"uid": "a", "on": {"event": "click.object"},
+         "do": [{"action": "sfx", "file": "x"}]},
+        {"uid": "b", "on": {"event": "click.zone", "target": "Gate"},
+         "do": [{"action": "sfx", "file": "x"}]},
+        # a click.zone with NEITHER its own box nor a listener target is dead
+        {"uid": "c", "on": {"event": "click.zone"},
+         "do": [{"action": "sfx", "file": "x"}]},
+    ])
+    assert [r["uid"] for r in out] == ["a", "b"]
+    assert out[0]["on"]["target"] is None
+    assert out[1]["on"]["target"] == "gate"            # casefolded, like video
+    assert out[1]["on"]["bbox"] is None                # listener, not a button
+
+
+def test_click_events_match_own_box_and_targets():
+    calls = []
+    eng = TriggerEngine(actions={"sfx": lambda a, r, p: calls.append(r["uid"])})
+    eng.set_rules(norm_triggers([
+        {"uid": "btn", "on": {"event": "click.zone", "bbox": BBOX},
+         "do": [{"action": "sfx", "file": "x"}]},
+        {"uid": "pair", "on": {"event": "click.zone", "target": "btn"},
+         "do": [{"action": "sfx", "file": "x"}]},
+        {"uid": "anyobj", "on": {"event": "click.object"},
+         "do": [{"action": "sfx", "file": "x"}]},
+        {"uid": "drgn", "on": {"event": "click.object", "target": "drgn"},
+         "do": [{"action": "sfx", "file": "x"}]},
+    ]))
+    assert eng.feed_event("click.zone", {"zone": "btn", "name": "Gate"}) \
+        == ["btn", "pair"]
+    assert eng.feed_event("click.zone", {"zone": "other", "name": "x"}) == []
+    assert eng.feed_event("click.object", {"target": "t9", "name": "a hero"}) \
+        == ["anyobj"]
+    assert eng.feed_event("click.object", {"target": "drgn", "name": ""}) \
+        == ["anyobj", "drgn"]
+
+
+# -------------------------------------------------------------- conditions
+def test_norm_conditions_are_total():
+    out = norm_triggers([
+        {"on": {"event": "scene.loaded"}, "do": [{"action": "sfx",
+                                                  "file": "x"}],
+         "when": [{"cond": "rule_fired", "rule": "intro"},
+                  {"cond": "rule_fired"},                      # no rule: drop
+                  {"cond": "bogus"},                           # drop
+                  {"cond": "attr", "target": "g", "attr": "visible",
+                   "op": "~~", "value": True},                 # bad op: drop
+                  "junk"]}])
+    assert out[0]["when"] == [{"cond": "rule_fired", "rule": "intro",
+                               "want": True}]
+    # rules WITHOUT conditions carry no 'when' key at all (byte-stable saves)
+    plain = norm_triggers([{"on": {"event": "scene.loaded"},
+                            "do": [{"action": "sfx", "file": "x"}]}])[0]
+    assert "when" not in plain
+
+
+def test_condition_rule_fired_gates_the_fire():
+    calls = []
+    eng = TriggerEngine(actions={"sfx": lambda a, r, p: calls.append(r["uid"])})
+    eng.set_rules(norm_triggers([
+        {"uid": "intro", "on": {"event": "scene.loaded"},
+         "do": [{"action": "sfx", "file": "i"}]},
+        {"uid": "gated", "on": {"event": "overlay.closed"},
+         "when": [{"cond": "rule_fired", "rule": "intro"}],
+         "do": [{"action": "sfx", "file": "g"}]},
+        {"uid": "notyet", "on": {"event": "overlay.closed"},
+         "when": [{"cond": "rule_fired", "rule": "intro", "want": False}],
+         "do": [{"action": "sfx", "file": "n"}]},
+    ]))
+    assert eng.feed_event("overlay.closed", {}) == ["notyet"]   # intro pending
+    assert eng.feed_event("scene.loaded", {}) == ["intro"]
+    assert eng.feed_event("overlay.closed", {}) == ["gated"]    # intro fired now
+
+
+def test_condition_attr_blocks_consume_nothing():
+    seen = {"visible": False}
+    calls = []
+    eng = TriggerEngine(actions={"sfx": lambda a, r, p: calls.append(1)},
+                        observe=lambda t, a: seen.get(a))
+    eng.set_rules(norm_triggers([
+        {"uid": "r", "once": True, "on": {"event": "scene.loaded"},
+         "when": [{"cond": "attr", "target": "gate", "attr": "visible",
+                   "op": "==", "value": True}],
+         "do": [{"action": "sfx", "file": "x"}]}]))
+    assert eng.feed_event("scene.loaded", {}) == []         # blocked, once kept
+    seen["visible"] = True
+    assert eng.feed_event("scene.loaded", {}) == ["r"]      # fires when it holds
+    assert eng.feed_event("scene.loaded", {}) == []         # once now consumed
+    # no observer at all = gate can never hold (engine stays Qt-free & safe)
+    eng2 = TriggerEngine(actions={})
+    eng2.set_rules(norm_triggers([
+        {"uid": "r", "on": {"event": "scene.loaded"},
+         "when": [{"cond": "attr", "target": "g", "attr": "visible",
+                   "op": "==", "value": True}],
+         "do": [{"action": "sfx", "file": "x"}]}]))
+    assert eng2.feed_event("scene.loaded", {}) == []
+
+
+def test_condition_colours_compare_across_spellings():
+    eng = TriggerEngine(actions={"sfx": lambda a, r, p: None},
+                        observe=lambda t, a: [1.0, 0.0, 0.0])
+    rules = norm_triggers([
+        {"uid": "hex", "on": {"event": "scene.loaded"},
+         "when": [{"cond": "attr", "target": "t", "attr": "color",
+                   "op": "==", "value": "#ff0000"}],
+         "do": [{"action": "sfx", "file": "x"}]}])
+    eng.set_rules(rules)
+    assert eng.feed_event("scene.loaded", {}) == ["hex"]
+
+
+def test_zone_condition_block_keeps_armed_and_previews_wait():
+    flag = {"on": False}
+    calls = []
+    eng = TriggerEngine(actions={"sfx": lambda a, r, p: calls.append(r["uid"])},
+                        observe=lambda t, a: flag["on"])
+    eng.set_rules(norm_triggers([
+        {"uid": "z", "on": {"event": "zone", "bbox": BBOX, "dwell_ms": 100},
+         "when": [{"cond": "attr", "target": "gate", "attr": "visible",
+                   "op": "==", "value": True}],
+         "do": [{"action": "sfx", "file": "x"}]}]))
+    assert eng.poll_camera(0.0, [0, 0, 0], [0, 0, -1]) == []
+    assert eng.poll_camera(150.0, [0, 0, 0], [0, 0, -1]) == []   # visit blocked
+    assert eng.zone_vis(150.0)["z"] == "wait"                    # violet box
+    flag["on"] = True
+    assert eng.poll_camera(200.0, [0, 0, 0], [0, 0, -1]) == ["z"]  # retried
+    assert eng.zone_vis(210.0)["z"] == "visit"
+    assert eng.poll_camera(250.0, [0, 0, 0], [0, 0, -1]) == []   # one per visit
+
+
 # ------------------------------------------------------------- scene.json glue
 def test_scene_json_triggers_roundtrip_and_legacy_inert():
     base = {"camera": {"position": [0, 0, -400], "rotation": [0, 0, 0]},
@@ -258,3 +390,61 @@ def test_window_aborted_overlay_never_feeds_engine(win):
     assert fired == []                                   # locked decision
     win._on_overlay_event("overlay.closed", {"reason": "finished", "video": "v.mp4"})
     assert fired == ["overlay.closed"]
+
+
+def test_window_scene_click_runs_rule_and_observer(win):
+    """click.object glue: the viewport reports (kind+uid+name), the armed
+    engine matches the target filter, set_attr fires — and the 'when' gate
+    reads LIVE scene state through _game_observe (colours as '#rrggbb')."""
+    import numpy as np
+    t = win.viewport.topics[0]
+    rules = norm_triggers([
+        {"uid": "c", "once": True, "on": {"event": "click.object",
+                                          "target": t["uid"]},
+         "when": [{"cond": "attr", "target": t["uid"], "attr": "visible",
+                   "op": "==", "value": True}],
+         "do": [{"action": "set_attr", "target": t["uid"], "attr": "glitch",
+                 "value": True}]}])
+    win.engine.set_rules(rules)
+    win._on_scene_click("click.object", {"kind": "topic", "target": t["uid"],
+                                         "name": t["message"]})
+    assert t.get("glitch") is True
+    assert win._game_observe(t["uid"], "color").startswith("#")
+    from mindmap.game.conditions import MISSING
+    assert win._game_observe("nope-9", "color") is MISSING
+    assert win._game_observe(t["uid"], "nonsense_attr") is MISSING
+
+
+def test_window_pick_zone_box_and_report(win):
+    """The 'invisible button' pick path: a GAME-MODE candidate only while
+    game_zones is on, only boxes the camera stands OUTSIDE of; the click
+    report feeds the engine with the box uid."""
+    import numpy as np
+    vp = win.viewport
+    rule = norm_triggers([{"uid": "btn", "on": {"event": "click.zone",
+                                                "bbox": BBOX},
+                           "do": [{"action": "sfx", "file": "x"}]}])[0]
+    vp.triggers = [rule]
+    o, d = np.array([0.0, 0.0, -100.0]), np.array([0.0, 0.0, 1.0])
+    assert vp._pick_zone_box(o, d, 1e18) is None       # editor: no candidates
+    vp.game_zones = True
+    try:
+        got = vp._pick_zone_box(o, d, 1e18)
+        assert got is not None and got[1] is rule
+        orig = vp.camera.position
+        vp.camera.position = lambda: (0.0, 0.0, 0.0)   # eye INSIDE: no button
+        try:
+            assert vp._pick_zone_box(o, d, 1e18) is None
+        finally:
+            vp.camera.position = orig
+        fired = []
+        vp.on_scene_click = lambda n, p: fired.append((n, p))
+        vp.report_scene_click(("zone", rule))
+        assert fired == [("click.zone", {"zone": "btn", "name": ""})]
+        t = vp.topics[0]
+        vp.report_scene_click(("topic", t["uid"]))
+        assert fired[1] == ("click.object",
+                            {"kind": "topic", "target": t["uid"],
+                             "name": t["message"]})
+    finally:
+        vp.game_zones = False

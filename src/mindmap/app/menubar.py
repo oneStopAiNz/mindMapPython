@@ -84,6 +84,9 @@ def _action_labels() -> dict:
                          "after playback)",
         "toggle_trigger_preview": "wireframe trigger-zone preview boxes "
                                   "(colour = live rule state)",
+        "toggle_game_mode": "switch EDITOR <-> GAME MODE (F6): the scene "
+                            "trigger layer only plays in game mode; zone/box "
+                            "clicks and every rule arm there (§6.20/§6.22)",
         "toggle_walk": "WALK mode on/off: WASD move · right-drag look · Shift sprint · "
                        "Q/E rise/sink · Ctrl+click a splat = marker there + orbit pivot "
                        "(any mode), Ctrl+double faces it and walks there · wheel or +/- speed · "
@@ -160,6 +163,12 @@ def install_menus(window) -> dict:
     add(m, "Export &HTML Viewer…", window.act_export_html,
         shortcut="Ctrl+Shift+H")
     m.addSeparator()
+    # Runtime player switch (2026-12-26, §6.22): absent on a --game/deploy
+    # viewer boot, where the shell is a permanent viewer; survives the
+    # game-mode menu pruning (KEEP_FILE) so F6/menu can switch back out.
+    if not getattr(window, "game_boot", False):
+        toggles["game_mode"] = add(m, "&Game Mode\t F6", window.act_game_mode,
+                                   checkable=True)
     add(m, "E&xit", window.close, shortcut="Ctrl+Q")
 
     # ---- Edit ------------------------------------------------------------------
@@ -172,6 +181,13 @@ def install_menus(window) -> dict:
     add(m, "&Add Topic…", window.act_add_topic, shortcut="Ctrl+T")
     add(m, "&Duplicate\t d", window.act_duplicate, shortcut="Ctrl+D")
     add(m, "&Delete\t Del", window.act_delete)
+    # Ctrl+K rides the QAction shortcut (bare keys stay with app/keymap.py):
+    # locked topics/GLB/splats/zones skip viewport ray-picking but stay
+    # selectable + re-unlockable from the outliner row (Functions.md §6.23).
+    # Lambda (not a window method): window.py sits at its 500-line debt cap,
+    # and the visibility keymap handler already uses this exact glue shape.
+    add(m, "&Lock Selected\t Ctrl+K", lambda: window.set_status(
+        window.viewport.toggle_locked()), shortcut="Ctrl+K")
     add(m, "&Frame Selection\t f", window.act_frame, shortcut="Ctrl+F")
     # deprecated 2026-12-23: the old size-blind settle fly stays reachable from
     # the menu as a legacy route (no bare key — 'f' frames now, viewport_frame.py)

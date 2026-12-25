@@ -19,9 +19,11 @@ need to remember to wire it up twice.
 Concrete entities describe only *where they are and how big they are* (the four
 abstract primitives: ``position`` / ``rotation`` / ``size`` / ``text_depth``);
 everything else — text on/off, light on/off, colour overrides, the shared
-hide/show ``visible`` flag (the `h` key), the label and light transforms — is
-computed by the base from those primitives. Splats are AssetEntities whose
-manifest ``kind`` is ``"splat"``, so they inherit the whole cluster too.
+hide/show ``visible`` flag (the `h` key), the selection ``locked`` flag
+(Ctrl+K, also read off plain trigger-zone rule dicts), the label and light
+transforms — is computed by the base from those primitives. Splats are
+AssetEntities whose manifest ``kind`` is ``"splat"``, so they inherit the whole
+cluster too.
 """
 
 from __future__ import annotations
@@ -61,6 +63,21 @@ def read_visible(data) -> bool:
 
 def write_visible(data, on: bool) -> None:
     data["visible"] = bool(on)
+
+
+# ------------------------------------------------------------------- lock
+# The selection-lock flag. A locked entity is skipped by the viewport ray-pick
+# (Edit > Lock Selected / Ctrl+K) but stays fully selectable from the outliner
+# row — the escape hatch for cluttered captures. A missing key means UNLOCKED,
+# so pre-feature scenes load (and re-save) byte-unchanged. The helpers read any
+# mapping, so trigger-zone rule dicts — not SceneEntity subclasses — share the
+# exact same key + semantics.
+def read_locked(data) -> bool:
+    return bool(data.get("locked", False))
+
+
+def write_locked(data, on: bool) -> None:
+    data["locked"] = bool(on)
 
 
 
@@ -208,6 +225,23 @@ class SceneEntity(dict, ABC):
         """Flip visibility, returning the NEW state (True = visible)."""
         write_visible(self, not read_visible(self))
         return read_visible(self)
+
+    # ------------------------------------------------------------------ lock
+    def locked(self) -> bool:
+        """Selection lock (Edit > Lock Selected / Ctrl+K): a locked entity is
+        skipped by the viewport ray-pick, so clicks fall through it, but it
+        stays selectable from the outliner row and keeps painting, casting its
+        light and exporting normally. Backs the shared Ctrl+K action; the codec
+        persists the key additively (missing key = unlocked)."""
+        return read_locked(self)
+
+    def set_locked(self, on: bool) -> None:
+        write_locked(self, on)
+
+    def toggle_locked(self) -> bool:
+        """Flip the lock, returning the NEW state (True = locked)."""
+        write_locked(self, not read_locked(self))
+        return read_locked(self)
 
     # ------------------------------------------------------------------ colour
     def colors(self) -> dict:

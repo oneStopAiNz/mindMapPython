@@ -28,7 +28,7 @@ Primary sources: `docs/parity-spec.md` (historical recovery record),
 .venv\Scripts\python -m mindmap.app.main heavySplatsLOD.json --export-html out.html --split --lod 4  # bake bundle LOD 4 (0=finest) into a split viewer
 .venv\Scripts\python -m mindmap.app.main heavySplatsLOD.json --lod 6   # GUI boot: pin View ▸ Max Splat LOD to L6 (coarsest only) before the scene loads
 .venv\Scripts\python -m mindmap.app.main heavySplatsLOD.json --play-lod lodRecordings\lodcap_20261223_225517_mindMapPython.json --warmup 10  # open the scene, let it settle 10 s, then replay that LOD capture (§7.1a)
-.venv\Scripts\python -m mindmap.app.main scene.json --game           # GAME MODE viewer boot — edits locked, banner hidden (§6.22)
+.venv\Scripts\python -m mindmap.app.main scene.json --game           # GAME MODE viewer boot — edits locked, banner hidden, permanent (§6.22; a normal boot switches at runtime with F6)
 ```
 (`src/mindmap/app/main.py`)
 
@@ -220,7 +220,10 @@ in GAME MODE (banner hidden, only File ▸ Load Scene… / Exit, edits locked). 
 is a plain compiled-in constant — deliberately not an env var or config key,
 since the compile/deploy environment is not controllable. `--game` still forces
 the mode on any build (including the editor one), and a flag-less editor build
-is unaffected when the constant stays `False`.
+is unaffected when the constant stays `False`. Since 2026-12-26 the mode is
+NOT confined to such boots: a normal (flag-less) editor launch can flip into
+GAME MODE and back at runtime via **F6** / File ▸ Game Mode (§6.22) — a
+switch the permanent `--game` build deliberately does not offer.
 
 **On-demand remote desktop — `scripts/verify_runpod.ps1` (2026-12-22)** — when
 you want to *click* the Linux build rather than trust a screenshot: flashes a
@@ -257,12 +260,14 @@ CI live in `docs/captures/2026-12-22_ci_linux_xvfb.png` and
   | OUTLINER | Toggles the Scene Outliner window (§2, "Scene Outliner") |
   | ATTRIBUTES | Toggles the Attribute Editor dock (§2, "Attribute Editor") |
 
-  In **GAME MODE** (`--game` / `DEPLOY_GAME_MODE`, §6.22) the whole banner is
-  hidden — and it never returns, not even through the F12 fullscreen
-  round-trip (fullscreen only restores chrome that was visible on entry).
+  In **GAME MODE** (`--game` / `DEPLOY_GAME_MODE`, or the runtime **F6**
+  switch, §6.22) the whole banner is hidden — a permanent `--game` boot never
+  shows it again, not even through the F12 fullscreen round-trip (fullscreen
+  only restores chrome that was visible on entry); a runtime flip back to the
+  editor restores it.
 - **Native menu bar** (replaces the web app's blue floating-button rail, D25):
-  - **File**: Save Scene… `Ctrl+S` · **Update Scene** `Ctrl+U` (overwrite the current file, archiving the old copy in `.versions/`, §10) · Load Scene… `Ctrl+O` · Go Back `Alt+Left` / Scene Home `Alt+Home` / Go Forward `Alt+Right` (§6.11) · Add 3D Assets… `Ctrl+I` (GLB + splats, §7) · **Import Video → Mind Map…** `Ctrl+Shift+V` (§6.14) · **Save Viewport Snapshot…** `F9` / **Load Snapshot + Play Video…** `F8` (§6.18) · **Load Image Plane…** (§6.19) · **Export HTML Viewer…** `Ctrl+Shift+H` (§6.13) · Exit `Ctrl+Q`
-  - **Edit**: Undo `Ctrl+Z` · Redo `Ctrl+Shift+Z` · Add Topic… `Ctrl+T` · Duplicate `Ctrl+D` · Delete · **Frame Selection** `Ctrl+F` (`f`, §8) · Focus Selection (legacy, no key — §13) · **Re-Arrange Map** `Ctrl+R` (by video time) / **scene order** `Ctrl+Shift+R` (§6.15) · **Re-Arrange Map Tuning…** (spring-knob popup, §6.15) · **Camera Clipping Planes…** (§6.16) · **Image Plane…** (plane manager — opacity / visibility / replace / remove, §6.19) · **Scene Triggers…** (rule authoring dialog + live zone preview, §6.20) · Edit Text · Topic Color · **Attach Images…** `Ctrl+Shift+I` (`i`) (§6.12) · **Sub-Scene (open/create)** `Ctrl+Shift+O` (§6.10) · **Jump to Video Point** `Ctrl+Shift+B` (`v`) (§6.14)
+  - **File**: Save Scene… `Ctrl+S` · **Update Scene** `Ctrl+U` (overwrite the current file, archiving the old copy in `.versions/`, §10) · Load Scene… `Ctrl+O` · Go Back `Alt+Left` / Scene Home `Alt+Home` / Go Forward `Alt+Right` (§6.11) · Add 3D Assets… `Ctrl+I` (GLB + splats, §7) · **Import Video → Mind Map…** `Ctrl+Shift+V` (§6.14) · **Save Viewport Snapshot…** `F9` / **Load Snapshot + Play Video…** `F8` (§6.18) · **Load Image Plane…** (§6.19) · **Export HTML Viewer…** `Ctrl+Shift+H` (§6.13) · **Game Mode** `F6` (checkable player/editor switch — only on a normal boot, §6.22) · Exit `Ctrl+Q`
+  - **Edit**: Undo `Ctrl+Z` · Redo `Ctrl+Shift+Z` · Add Topic… `Ctrl+T` · Duplicate `Ctrl+D` · Delete · **Lock Selected** `Ctrl+K` (selection lock — topics/GLB/splats/zones skip viewport clicks but stay outliner-selectable, §6.23) · **Frame Selection** `Ctrl+F` (`f`, §8) · Focus Selection (legacy, no key — §13) · **Re-Arrange Map** `Ctrl+R` (by video time) / **scene order** `Ctrl+Shift+R` (§6.15) · **Re-Arrange Map Tuning…** (spring-knob popup, §6.15) · **Camera Clipping Planes…** (§6.16) · **Image Plane…** (plane manager — opacity / visibility / replace / remove, §6.19) · **Scene Triggers…** (rule authoring dialog + live zone preview + condition rows + click rules, §6.20/§6.20b) · Edit Text · Topic Color · **Attach Images…** `Ctrl+Shift+I` (`i`) (§6.12) · **Sub-Scene (open/create)** `Ctrl+Shift+O` (§6.10) · **Jump to Video Point** `Ctrl+Shift+B` (`v`) (§6.14)
   - **Snapshots**: **Edit…** (added 2026-12-24) — popup that changes the **fade-in / fade-out** of a snapshot's video overlay: pick a snapshot PNG, set both durations, OK rewrites them into the PNG's metadata; a checkbox can also remember the pair as the values embedded by future `F9` captures (§6.18)
   - **Transform**: Translate/Rotate/Scale gizmo · **Pure Select (hide gizmo)** `q` (checkable, 2026-12-19) · Local/World space toggle `Ctrl+Shift+Q` · Gizmo Bigger `Ctrl++` · Gizmo Smaller `Ctrl+-` · Gizmo Size Reset `Ctrl+0`
 
@@ -369,12 +374,15 @@ CI live in `docs/captures/2026-12-22_ci_linux_xvfb.png` and
   - Groups: **TOPICS** — nested along the link direction (parent → children),
     so linked topics break down as child rows under their parent's root item,
     exactly like the mind map actually is; hidden topics ride the same
-    `· hidden` suffix + muted styling as assets (§6.21);
+    `· hidden` suffix + muted styling as assets (§6.21), and a Ctrl+K
+    `· locked` suffix marks the selection-locked rows §6.23 without muting
+    them (they stay selectable);
     **3D ASSETS** — one row per model (GLB or splat capture), with `· loading` / `· failed` /
-    `· hidden` state suffixes; **CAMERA** — the scene's single imagePlane (a
+    `· hidden` / `· locked` state suffixes; **CAMERA** — the scene's single imagePlane (a
     framed-picture row named by its PNG, muted while hidden; §6.19) rides under
     it as the camera's child; **TRIGGERS** — one `Zone` row per zone rule
-    (§6.20; italic while disabled, tooltip shows uid / bbox / dwell — selecting
+    (§6.20; italic while disabled, `· locked` when Ctrl+K-locked (§6.23 — the flag rides
+the plain rule dict), tooltip shows uid / bbox / dwell — selecting
     the row attaches the transform gizmo so `w`/`r` move and resize the box
     live), and a
     cluster lists its cubes lazily when expanded (a 1500-cube skyline costs
@@ -447,10 +455,10 @@ CI live in `docs/captures/2026-12-22_ci_linux_xvfb.png` and
 
 | Type | What it is | Pickable? | Movable? | Delete? |
 |---|---|---|---|---|
-| **Topic** | Colored box + extruded beveled 3D text label + optional point light; hide/show with `h` (§6.21) | yes (ray→AABB; **no while hidden**) | gizmo w/e/r | `Delete` (also removes its links); `d` duplicates |
+| **Topic** | Colored box + extruded beveled 3D text label + optional point light; hide/show with `h` (§6.21), selection lock with `Ctrl+K` (§6.23) | yes (ray→AABB; **no while hidden or locked**) | gizmo w/e/r | `Delete` (also removes its links); `d` duplicates |
 | **Link** | Directed yellow CatmullRom curve (20 segments, +10 y mid-raise) with an arrow cone **snapped on the line at its midpoint** | yes — sphere raycast around the arrow (`Ctrl+L` must show it) | gizmo (translates the arrow; the curve re-bends to keep passing through it) | arrow selected → `Delete`; or delete an end topic; or undo (§5) |
 | **Filler cube** | One of the 3×500 skyline towers (20×20 footprint, height 10–90, spec colors, unclamped) | yes | gizmo | `Delete`; `d` duplicates |
-| **GLB asset** | Imported 3D model (textures, mipmaps, auto ground-seating) with optional light + text label | yes (AABB) | gizmo via transform adapter | `Delete`; `d` duplicates |
+| **GLB asset** | Imported 3D model (textures, mipmaps, auto ground-seating) with optional light + text label; selection lock with `Ctrl+K` (§6.23) shares the same base flag as topics/splats/zones | yes (AABB; **no while locked**) | gizmo via transform adapter | `Delete`; `d` duplicates |
 | **Image plane** | Maya-style PNG backdrop parented to the render camera (rotoscope alignment against an edited snapshot; §6.19) | **no — outliner row only** | no (camera-locked; opacity + visibility only) | `Delete` while its row is selected; undo restores |
 | **Insertion marker** | XYZ axis helper, size 80, marks where the next topic/asset is placed; can float mid-air (`axis_marker_y` + `axis_marker_floats`) after a splat pivot — Add Topic then places AT the helper, height included | no | double-click ground to move (re-seats on the ground); Ctrl+click a splat (any mode) | — |
 | **Ground** | Infinite grid plane (grid.jpg, repeat 2048×8192) | yes (as "no object") | — | — |
@@ -520,6 +528,12 @@ Lighting: two directional lights (pure blue + 0x002288, intensity 3), ambient
   **Ctrl + double-click** additionally turns the walker to face the point *and*
   walks to it (any movement key or look-drag takes back control). Misses fall
   through to the normal selection above.
+- **Locked entities** (§6.23): a topic / GLB asset / splat asset with
+  `locked = true` is skipped by the whole ray-pick — single click, Shift
+  multi-select and double-click all fall through to whatever is behind it, and
+  a locked splat also leaves the splat-occlusion/click-cycle pool, so entities
+  embedded in it stay reachable. The outliner row remains selectable (and is
+  the re-unlock route: select the row, press `Ctrl+K` again).
 - **Outliner rows** (§2): click = select through the same pick-apply path,
   double-click / Enter = select + **frame** (§8; since 2026-12-23 the row uses
   the exact fit-to-viewport move, not the old fixed-offset fly). The highlighted row always mirrors
@@ -1515,7 +1529,7 @@ defaults, the headless half of the edit action).
 
 ---
 
-### 6.20 Scene triggers — events, zones & ambient sound (`mindmap/game/` + `app/game.py`, 2026-12-23)
+### 6.20 Scene triggers — events, zones & ambient sound (`mindmap/game/` + `app/game.py`, 2026-12-23; §6.20b clicks + condition gates, 2026-12-25)
 
 The game-mode layer: **rules stored in the scene file** watch the overlay
 lifecycle (§6.18) and the camera, and run actions — restyle nodes after a
@@ -1531,6 +1545,7 @@ actions are DROPPED, never fatal, same discipline as `norm_plane`):
 ```json
 {"uid": "intro", "name": "wake the dragon after the clip", "enabled": true,
  "on": {"event": "overlay.closed", "video": "intro.mp4"},
+ "when": [{"cond": "rule_fired", "rule": "t-unlock", "want": true}],
  "do": [
    {"action": "set_attr", "target": "drgn", "attr": "color", "value": "#ff2200"},
    {"action": "load_snapshot", "path": "shots/beast.png"},
@@ -1539,6 +1554,13 @@ actions are DROPPED, never fatal, same discipline as `norm_plane`):
  "once": false, "cooldown_ms": 3000}
 ```
 
+> **Armed only in GAME MODE (2026-12-26):** the engine plays its rules only
+> while the window is in GAME MODE (runtime **F6** / File ▸ Game Mode, §6.22);
+> in the editor `viewport.triggers` still edits live, but the engine stays
+> cold (the zone boxes preview shows neutral phases). Flipping INTO game mode
+> arms the rules and feeds `scene.loaded` too — the flip doubles as
+> press-start; flipping back disarms and fades the ambient out.
+
 - **Events** (`on.event`):
   * `overlay.closed` — a replay ended **naturally** (Esc/click aborts are
     filtered out by the window glue, per the locked decision; decode errors
@@ -1546,8 +1568,20 @@ actions are DROPPED, never fatal, same discipline as `norm_plane`):
   * `overlay.started` — the fade completed and the clip rolled.
   * `scene.loaded` — fires once per scene open (intro ambience, dress-up).
   * `zone` — camera-volume rule, evaluated per frame (§8 pump): see below.
-- **Subject filter** `on.video`: basename match (case-insensitive substring,
-  `"*"` = any clip) — so a scene can react to one specific playback.
+  * `click.object` — **2026-12-25 (§6.20b)**: a GAME-MODE left-click picked a
+    topic or GLB/splat asset (hidden/locked entities fall through the ray as
+    always). Payload: `{"kind", "target" (uid), "name"}`.
+  * `click.zone` — **2026-12-25 (§6.20b)**: a click landed on a trigger-zone
+    **box face with the camera OUTSIDE the box** — the box acts as an
+    invisible button (nearest-entry wins against objects; the click also
+    selects the zone as usual). Payload: `{"zone" (uid), "name"}`. A rule
+    matches its OWN box (it carries its own `bbox`) or any box via the
+    `on.target` filter (a pure listener has no bbox); norm_triggers drops a
+    click.zone rule with neither.
+- **Subject filter** `on.video` (overlay events): basename match
+  (case-insensitive substring, `"*"` = any clip) — so a scene can react to
+  one specific playback. `on.target` (click events, 2026-12-25): same
+  leniency against the picked uid / label / zone uid.
 - **Zone rules** (`"event": "zone"`): `on.bbox = {"min": [x,y,z], "max": …}`
   world AABB tested against the **camera position**; optional
   `on.facing = {"azimuth_deg": 90, "tolerance_deg": 25, "elevation_deg": 0}`
@@ -1559,6 +1593,21 @@ actions are DROPPED, never fatal, same discipline as `norm_plane`):
   the rule then fires once per visit and re-arms when the camera LEAVES the
   box. `on.exit: true` flips the fire edge: it triggers on leaving a
   completed visit — pair them for "ambience in / ambience out".
+- **Conditions** (`when: [...]`, 2026-12-25, §6.20b): every entry must hold at
+  the **fire moment** or the fire is suppressed **without consuming anything**
+  — `once` stays unused, no cooldown timestamp, and an enter-zone rule stays
+  **armed**, retrying each frame while the visit holds (its preview box turns
+  violet = `wait`). Two kinds (`mindmap/game/conditions.py`, sanitised TOTAL):
+  * `{"cond": "rule_fired", "rule": "<uid>", "want": true}` — sequencing
+    gates over the engine's per-rule firing state (`want: false` = "must not
+    have fired yet"); uids of removed rules simply read "not fired".
+  * `{"cond": "attr", "target": "<uid|label>", "attr": "visible", "op": "==",
+    "value": true}` — live entity state through the app-side observer:
+    targets resolve like `set_attr`'s (uid → label/name), ops `== != < <= >
+    >=`; colours compare canonically in any spelling (`#f00`, `#ff0000`,
+    `[1,0,0]` all match); un-stored keys answer their render defaults
+    (`visible: true`, `brightness: 1` …); unknown entity/attr, a raising
+    observer or a nonsensical comparison ⇒ just false — never fatal.
 - **Loop guards**: `once` (max one fire per scene session) and `cooldown_ms`
   (min gap) — a rule that loads a snapshot whose end feeds the next rule is
   safe by construction. Rules reset their state on every scene load.
@@ -1581,11 +1630,15 @@ actions are DROPPED, never fatal, same discipline as `norm_plane`):
     full). Missing files log + no-op.
 - **Wiring**: `app/game.py::TriggersMixin` (composed into MainWindow) owns the
   `TriggerEngine` + `app/audio.py::AudioBus`; the viewport stays engine-
-  agnostic behind two callbacks — `vp.on_overlay_event(name, payload)` fired
-  by the overlay pump (`app/video_overlay.py`) and `vp.on_camera_poll(now_ms)`
+  agnostic behind three callbacks — `vp.on_overlay_event(name, payload)` fired
+  by the overlay pump (`app/video_overlay.py`), `vp.on_camera_poll(now_ms)`
   from the 16 ms `_tick` (early-out via `poll_wanted()` when no zone rules
-  exist). Rules re-arm and ambient hard-stops on every scene load; nothing
-  runs while a scene stream is still building.
+  exist) and, since 2026-12-25, `vp.on_scene_click(name, payload)` fired by
+  the extracted left-click pipeline (`PickMixin.select_with_click`,
+  `viewport.py` being at its line cap); the engine's `when`-gates read scene
+  state through `TriggersMixin._game_observe`. Rules re-arm and ambient
+  hard-stops on every scene load; nothing runs while a scene stream is still
+  building — nor outside GAME MODE (§6.22 runtime switch).
 - **Audio kill switch**: `MINDMAP_NO_SOUND=1` (§1) constructs a silent bus —
   every call no-ops; the CI default.
 - **Copy-paste recipes** live in `docs/gameActionExamples.md` (whole-rule
@@ -1598,16 +1651,21 @@ actions are DROPPED, never fatal, same discipline as `norm_plane`):
 
 **Authoring & zone editing**
 
-- **Authoring dialog (Edit ▸ Scene Triggers…; `app/trigger_ui.py`):** a modeless manager — rule list (add zone / add event
-  / duplicate / delete), a form for the CONDITION (event + video filter,
-  enabled/once/cooldown, zone center+size, facing cone, dwell, exit) and a
-  **validated JSON editor for the actions** (the action set stays open-ended;
+- **Authoring dialog (Edit ▸ Scene Triggers…; `app/trigger_ui.py`):** a modeless manager — rule list (add zone / add event / **add button** (2026-12-25: a click.zone rule whose OWN box is the clickable region, parked on the camera) / duplicate / delete), a form for the CONDITION (event + video/subject filter,
+  enabled/once/cooldown, zone center+size, facing cone, dwell, exit) and,
+  since 2026-12-25, **condition form rows** for the `when` gates
+  (`trigger_ui_conds.py`: `rule fired` / `rule NOT fired` with a rule
+  dropdown, or `attribute` with target + attribute + op + value; Apply
+  refuses incomplete rows) and a **validated JSON editor for the actions** (the action set stays open-ended;
   unknown action names are listed and rejected with the valid set, broken JSON
   says why, and nothing half-applied reaches the engine). Two capture buttons
   read the LIVE camera: **From camera** parks the zone box on the current
   position, **From view** captures where you're looking (azimuth + pitch) into
   the facing cone — aim, click, done. Apply writes `viewport.triggers` +
-  re-arms the running engine immediately (fires while you edit, no reload);
+  re-arms the running engine immediately — **but since 2026-12-26 the engine
+  only plays in GAME MODE**: author in the editor, press **F6** to play the
+  rules live (the flip feeds `scene.loaded` — press-start), F6 back to keep
+  editing;
   persistence is the ordinary SAVE / `Ctrl+U`. Rule edits are NOT an undo
   step (§13).
 - **Zone preview boxes (`F7`; `ZonePreviewMixin` in `app/viewport_diag.py`):**
@@ -1617,11 +1675,15 @@ actions are DROPPED, never fatal, same discipline as `norm_plane`):
   applied as a constant-PIXEL NDC offset; `glLineWidth > 1` is a silent no-op
   on NVIDIA, hence the triangles) — colour is the live engine phase from
   `TriggerEngine.zone_vis()` (cyan armed · amber dwell-accumulating ·
-  green visit-complete · red cooldown · grey disabled · magenta for the rule
+  green visit-complete · **violet wait = visit done but a `when` gate blocks
+  it** · red cooldown · grey disabled · magenta for the rule
   currently selected), pushed from the per-frame camera poll so walking
   the zone in `/` mode animates the state in real time. Boxes show whenever
   the dialog is open (even with F7 off); the dialog's spinboxes repaint the
-  box live while dragging values.
+  box live while dragging values. Since 2026-12-25 the boxes list includes
+  click.zone rules that carry their own button box; in GAME MODE every such
+  box is also an invisible pick target (§6.20b), while engine phases stay
+  cold in the editor since 2026-12-26 (phase colours come alive in GAME MODE).
 - **Zones are scene objects you can grab (2026-12-23):** the **Outliner**
   gained a **Triggers** group — one dashed-cyan `Zone` row per zone rule
   (tooltip: uid, bbox extents, dwell; italic when disabled). Clicking the row
@@ -1639,12 +1701,17 @@ actions are DROPPED, never fatal, same discipline as `norm_plane`):
 
 Tests: `tests/unit/test_triggers.py` (schema total-sanitisation, event
 matching + video filter, once/cooldown, error isolation, zone dwell/re-arm/
-facing-wrap/exit edges, codec round-trip + legacy inertness, window glue incl.
+facing-wrap/exit edges, **click events + `on.target` subject filters, `when`
+condition sanitisation/gating/no-consumption, zone `wait`-phase retry, and
+the window-side click report + invisible-button pick** — codec round-trip +
+legacy inertness, window glue incl.
 undoable set_attr and aborted-overlay silence, `zone_vis` phases),
 `tests/unit/test_audio.py` (fake-player ramps, crossfade swap, pool
 recycling/steal, mute) and `tests/unit/test_trigger_ui.py` (dialog:
 capture-from-camera/apply/reject paths, duplicate/delete, selection→preview
-focus, F7 wiring, single-instance + scene-reload tracking; `ZoneAdapter`
+focus, F7 wiring, single-instance + scene-reload tracking; **Add-button,
+listener-target switch, condition-row round-trip + rejection, and the
+game-mode-only arming round-trip**; `ZoneAdapter`
 center/size mapping + in-place aliasing to the live engine, outliner Triggers
 rows + select bridge, Delete-key removal with engine re-arm, undo-restore of
 a zone selection, and a REAL-GL proof that the fat-line shader compiles and
@@ -1767,7 +1834,7 @@ gating, outliner suffix + slashed glyph + signature, export drop, the full
 
 ---
 
-### 6.22 Game mode — the read-only viewer boot (`--game` / `DEPLOY_GAME_MODE`, 2026-12-25)
+### 6.22 Game mode — the read-only viewer + runtime player switch (`--game` / `DEPLOY_GAME_MODE` / F6, 2026-12-25, toggle 2026-12-26)
 
 (`app/gamemode.py`, `src/mindmap/deploy.py`, `MainWindow(game_mode=True)`)
 
@@ -1788,7 +1855,8 @@ What changes (everything else behaves exactly as in the editor):
   F12 fullscreen only restores chrome that was visible on entry (§2).
 - **Menu bar pruned**: Edit / Snapshots / Transform / View / Help vanish with
   every one of their Ctrl/Alt shortcuts, and **File keeps only Load Scene…
-  (`Ctrl+O`) and Exit (`Ctrl+Q`)**; dropped actions' shortcuts are cleared
+  (`Ctrl+O`), Exit (`Ctrl+Q`)** — plus the **Game Mode** switch where it
+  exists; dropped actions' shortcuts are cleared
   explicitly so no orphaned chord can still fire.
 - **Edits locked** (`Viewport.edit_locked`, default False):
   - bare edit keys (`w e r q +/- d Delete s l c b t k m h o i` and the
@@ -1806,13 +1874,92 @@ What changes (everything else behaves exactly as in the editor):
   pivots** (§8/§12), fly-to + `f` frame, poses `[`/`]`, child tours, camera
   orbit/pan/dolly, **walk mode** (`/`), `F12` fullscreen, `F7` trigger preview,
   the diagnostics/LOD overlays (`` ` `` `*` `\` `.` `,`), `v` video jump, the
-  scene trigger engine + audio (§6.20), and **File ▸ Load Scene…**.
-- One-way per window: there is no key, menu or flag that turns game mode back
-  off — the build/flag decides.
+  scene trigger engine + audio (§6.20) — which since 2026-12-26 **only plays
+  in this mode** — and **File ▸ Load Scene…**.
+- **Runtime switch (2026-12-26, normal editor boots only):**
+  **File ▸ Game Mode** (checkable) or **`F6`** flips the SAME shell between
+  editor and player. `enter()` snapshots everything it is about to overwrite —
+  menu tree order + every QAction shortcut, the real keymap handlers, banner /
+  dock visibility, `edit_locked` / `pure_select` / gizmo state — then applies
+  the locks above; `leave()` restores the snapshot exactly (removed menus
+  return with their Ctrl-chords, docks re-show only if they were open) and
+  disarms the engine. `app/game.py::_game_mode_changed` is the seam: entering
+  arms `viewport.triggers` and feeds `scene.loaded` (intro ambience = the
+  mode flip), leaving disarms + fades the ambient out, and `vp.game_zones`
+  switches the trigger boxes into clickable invisible buttons (§6.20b) only
+  while playing. A `--game` / `DEPLOY_GAME_MODE` boot registers **no switch**
+  (`window.game_boot`) — shipped viewers stay permanent, and F6 answers with
+  the explanation instead.
+- One-way only for the flagged boot: an editor-launched window may switch
+  back and forth as often as it likes.
 
 Tests: `tests/unit/test_game_mode.py` (flag/deploy resolution, CLI wiring,
 banner + menu prune + dead shortcuts, locked edit keys vs. live navigation,
-drop refusal, dock-shortcut clearing).
+drop refusal, dock-shortcut clearing, **the F6/File toggle round-trip
+(menus + handlers restored), the permanent --game refusal, and the
+game-mode-only engine arming**).
+
+---
+
+### 6.23 Selection lock — Lock Selected (`Ctrl+K`, 2026-12-25)
+
+(`entities.py` `read_locked`/`write_locked` + `SceneEntity.locked()` /
+`set_locked()` / `toggle_locked()`, `app/viewport_actions.py::toggle_locked`,
+`app/menubar.py` (Edit ▸ Lock Selected, `Ctrl+K`), `app/viewport_pick.py`,
+`app/outline_data.py`, `io/scene_json.py`, `game/triggers.py`,
+`assets/manifest.py`, `htmlexport/build.py` + `static/mm-pick.js`)
+
+- **One shared base-entity attribute.** `locked` is a plain bool on
+  `SceneEntity`, so **topics, GLB assets and splat records** inherit it with no
+  per-kind wiring (duplicate `d` copies it, like `visible`). **Trigger zones**
+  are plain rule dicts, not SceneEntity subclasses — they share the exact same
+  key through the `read_locked`/`write_locked` mapping helpers, so the feature
+  behaves identically there too.
+- **Locked means one thing: the viewport ray-pick skips it.** Clicks,
+  Shift multi-select and double-click fly-throughs pass over a locked
+  topic/GLB/splat as if it weren't there. A locked **splat also leaves the
+  splat-occlusion and click-cycle pools**, so entities embedded inside the
+  capture stay clickable (the same mechanism that keeps an environment capture
+  from swallowing its contents). Everything else is untouched: painting,
+  labels, point lights, LOD overlays, culling and the HTML export keep the
+  entity.
+- **The outliner row stays fully selectable** — deliberately, that is the
+  re-unlock route: click the row (the pick-apply path bypasses the ray filter),
+  press `Ctrl+K` again, done. Locked rows carry a **`· locked` label suffix +
+  tooltip hint** (topics, assets and zones alike) but stay un-muted — unlike a
+  hidden row, a locked row's entity is right there in the viewport. The
+  300 ms scene-signature poll includes the flag, so the suffix flips without a
+  rebuild nudge.
+- **`Ctrl+K` / Edit ▸ Lock Selected** (added 2026-12-25). Per the D25 rule bare
+  keys belong to `app/keymap.py` — `k` is already the Notes/Tags/Documents
+  panel — so the chord rides the **menu QAction's shortcut** like every other
+  `Ctrl+` edit (`window.keyPressEvent` forwards Ctrl-chords to Qt). The toggle
+  takes the **shift-pick buffer plus the active selection** in one undoable
+  step; a selected trigger zone rides along. No selection → status
+  `Ctrl+K: select a topic, GLB, splat or zone first`. In GAME MODE the Edit
+  menu (and with it the chord) is pruned, as for all edits (§6.22).
+- **Persistence (additive, byte-stable):** the codec writes a topic
+  `"locked": true` key **only while locked** (§10); a missing key means
+  unlocked and the web ignores the flag. Asset manifest entries carry a plain
+  `"locked"` bool through `manifest.normalize` + `nodes_to_manifest` (like
+  `visible`), and `norm_triggers` keeps a locked **zone rule**'s flag — emitted
+  only while locked, so rule bytes stay stable otherwise.
+- **Undo/redo:** `locked` joined the topic + asset fingerprint fields
+  (`history.py`), so locking/unlocking is one undo step. Quirk: trigger rules
+  are outside the undo snapshot entirely (§6.20) — a zone lock is saved with
+  the scene but not undone by `Ctrl+Z`.
+- **HTML export parity:** locked topics/assets stay **in** the viewer (painted,
+  sub-scene links intact) but carry the `locked` flag, and `mm-pick.js` skips
+  them in both pick loops — click-through exactly like the app. Deliberate:
+  the walk-mode **Ctrl+click splat pivot** (§8/§12) is a camera gesture, not a
+  selection, so it still works on locked splats.
+
+Tests: `tests/unit/test_locked.py` (shared base-entity API on all three kinds +
+the plain-dict zone path, codec round-trip + byte stability + legacy-key
+inertness, manifest + norm_triggers persistence, the toggle action incl.
+buffer/active/zone/manifest sync, undo one-step, topic/GLB/splat pick skips +
+the splat cycle pool, outliner suffix + signature + the locked-row-selectable
+contract, export flag passthrough, and the window-level Ctrl+K QAction chain).
 
 ---
 
@@ -2858,13 +3005,22 @@ drop-in survives a re-import.
   (so untouched files keep their exact byte shape). `game/triggers.py::
   norm_triggers` sanitises on every decode — malformed entries drop, unknown
   actions drop, the engine only ever sees playable rules; the web ignores the
-  key entirely.
+  key entirely. The 2026-12-25 additions (§6.20b: `click.object` /
+  `click.zone` events, `on.target` filters, `when` gate lists) ride INSIDE
+  those rule dicts — norm_triggers re-emits them and the codec shape is
+  unchanged, so old scenes decode untouched and new rules stay web-inert.
 - **Visibility** (§6.21): a topic hidden with `h` saves an additive
   `"visible": false` after the frozen key run — emitted ONLY while hidden, so
   untouched scenes re-save byte-identically and the old web app never sees the
   key; a missing key means visible. Asset/splat manifest entries keep their
   existing `"visible"` field (Phase 12); both kinds share the same
   `SceneEntity.visible` accessor.
+- **Selection lock** (§6.23): a topic locked with `Ctrl+K` saves an additive
+  `"locked": true` — emitted ONLY while locked, same byte-stability rule as
+  `visible` above; a missing key means unlocked, the web ignores the flag.
+  Asset/splat manifest entries carry a plain `"locked"` bool (normalize's
+  annotation whitelist) and zone trigger rules keep theirs through
+  `norm_triggers` (emitted only while locked).
 - **Image attachments** (§6.12) do NOT live in `scene.json`: the pictures are
   files under `assets/images/` (the GLB folder's sibling; `MINDMAP_IMAGES_DIR`
   relocates) named by uid, and each uid has a matching `<uid>.json` sidecar
@@ -2956,13 +3112,15 @@ stay live.
 | `F12` | Toggle **fullscreen viewport mode** — whole display, chrome hidden (§2) |
 | `F9` | **Viewport snapshot** — fullscreen PNG with the render camera embedded (`MindMapCamera` tEXt incl. `fade_seconds` / `fade_out_seconds`); `F8` / File ▸ Load Snapshot + Play Video… replays from the exact same pose; Snapshots ▸ Edit… retunes the fades afterwards (§6.18) |
 | `F8` | **Load Snapshot + Play Video…** — file dialog picks the PNG; camera walks to the embedded pose, the viewport dissolves into the sibling video's frame 0, the clip plays once **and the fullscreen stays** when it ends (changed 2026-12-23; `F12`/`Esc` exit manually); natural ends feed the scene trigger rules (§6.20) |
-| `F7` | Toggle **trigger zone preview** — wireframe box per `zone` rule, coloured by live state (cyan armed · amber dwell · green visit · red cooldown · grey disabled · magenta selected in the dialog); boxes also show whenever Edit ▸ Scene Triggers… is open (§6.20) |
+| `F7` | Toggle **trigger zone preview** — wireframe box per `zone` rule (and per click.zone rule with its own box), coloured by live state (cyan armed · amber dwell · green visit · violet wait-`when`-blocked · red cooldown · grey disabled · magenta selected in the dialog); boxes also show whenever Edit ▸ Scene Triggers… is open (§6.20) |
+| `F6` | Switch **GAME MODE ⇄ editor** at runtime (File ▸ Game Mode; 2026-12-26, §6.22) — the scene trigger engine arms only in GAME MODE, and trigger-zone boxes become clickable invisible buttons (§6.20b); refused on a `--game` viewer boot |
 | `Esc` | (inside text popup) close + revert un-applied preview · exit fullscreen mode (§2) · exit walk mode first (§8) · fade back from a snapshot/video overlay (§6.18 — an ABORT, so scene triggers stay silent, §6.20) |
 | `Ctrl+S` / `Ctrl+O` | Save / Load scene |
 | `Ctrl+U` | **Update Scene** — save over the current scene file, first archiving the old copy to `.versions/<stem>_vNNN.json` (§10) |
 | `Ctrl+I` | Add 3D assets (GLB models + Gaussian splat captures) |
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / Redo |
 | `Ctrl+T` / `Ctrl+D` / `Ctrl+F` | Add Topic / Duplicate / Frame selection |
+| `Ctrl+K` | **Lock Selected** (Edit ▸) — toggle the scene-entity `locked` flag on the shift-buffer + active selection (topics · GLB · splats · trigger zones): locked entities are skipped by the viewport ray-pick but paint, light and export normally, and their outliner rows stay selectable (§6.23) |
 | `Ctrl+R` | Re-Arrange Map — spread the map, zero bounding-box overlaps, video-time order (§6.15) |
 | `Ctrl+Shift+R` | Re-Arrange Map — scene order: same de-overlap, timestamps ignored (§6.15) |
 | `Ctrl+Shift+O` | Sub-Scene (menu twin of `o`) |
@@ -2994,7 +3152,7 @@ viewport keys even when the gallery is open beside the 3D view.
 
 | Input | Action |
 |---|---|
-| Left-click | Select object (edit mode ON) — incl. **link arrows**; topics/GLB assets embedded in a splat cluster's box beat the splat, and the front-most of several overlapping splats wins (§4) |
+| Left-click | Select object (edit mode ON) — incl. **link arrows**; topics/GLB assets embedded in a splat cluster's box beat the splat, and the front-most of several overlapping splats wins (§4). Entities locked with `Ctrl+K` (§6.23) are skipped entirely — the click falls through to whatever is behind |
 | Shift+left-click | Multi-select last two picks **and** set the active one (outline/gizmo follow) → `l` links topics |
 | Double-click object | Fly to it (1500 ms, pose recorded); **video-distill topics also seek the source video to their timestamp** (§6.14) |
 | Double-click link arrow | Release its anchor to the auto midpoint (undoable); unpinned → normal fly |
@@ -3405,7 +3563,7 @@ viewport keys even when the gallery is open beside the 3D view.
 | App entry / CLI | `src/mindmap/app/main.py` |
 | Exe packaging: spec, launcher, icon, build scripts | `packaging/` (`mindmapapp.spec`, `launcher.py`, `version.txt`), `scripts/build_exe.ps1` / `build_linux.sh` / `build_mac.sh`, `scripts/make_icon.py`; CI: `.github/workflows/release.yml`, proof gate `scripts/verify_shot.py`, remote-desktop check `scripts/verify_runpod.ps1`, handbook `docs/CI.md` |
 | Window shell, popups, actions | `src/mindmap/app/window.py` (+ popup glue `color_popup.py`, `tone_popup.py` (Tone popup `b`, §6.4b), `text_popup.py`, fullscreen mode `fullscreen.py`, Transform-menu actions `window_transform.py`, popup undo-scoping `window_edit.py` (`WindowEditMixin`, split 2026-12-23), game wiring `game.py` (`TriggersMixin`, §6.20)) |
-| Scene Outliner dock (element tree, float/dock/maximize) | `src/mindmap/app/outliner.py` |
+| Scene Outliner dock (element tree, float/dock/maximize) | panel + rows `src/mindmap/app/outliner.py`, dock frame `src/mindmap/app/outliner_dock.py` (`OutlinerDock`, split 2026-12-25 under the 500-line gate; re-exported from `outliner.py`), presentation `src/mindmap/app/outline_data.py`, tree widgets `src/mindmap/app/outline_view.py` |
 | Outliner tree classes (branch-safe tree, Icon-column delegate) | `src/mindmap/app/outline_view.py` |
 | **Attribute Editor dock (§2)**: scroll-area transform inspector, live undo-scoped edits, deg⇄rad rotation, viewport-first focus (key forwarding + Enter-releases) | `src/mindmap/app/attr_editor.py` (`AttributePanel`, `AttributeDock`), tests `tests/unit/test_attr_editor.py` |
 | Dockable-panel creation + header/View toggle glue (outliner + attribute editor) | `src/mindmap/app/docks.py` |
@@ -3421,7 +3579,7 @@ viewport keys even when the gallery is open beside the 3D view.
 | **Camera Clipping Planes (§6.16)**: live near/far sliders | state + clamps `src/mindmap/render/camera.py` (`set_clipping`), viewport action `app/viewport_actions.py`, modeless dialog `src/mindmap/app/clipping.py`, consumers `viewport_paint.py`/`viewport_pick.py`/`viewport_postfx.py`, tests `tests/unit/test_clipping.py` |
 | **Free Zoom (View)**: dolly clamp 100–800 → 5–20000 | state + rails `src/mindmap/render/camera.py` (`free_zoom`, `set_free_zoom`, `FREE_MIN/MAX_DISTANCE`), viewport action `app/viewport_actions.py` (`toggle_free_zoom`), menu toggle `app/menubar.py`, action `app/window.py`, tests `tests/unit/test_free_zoom.py` |
 | **Walk mode (`/`, §8)**: first-person WASD + right-drag look, editing stays live | controller + movement/speed-key filter `src/mindmap/app/walk.py` (`WalkController`, `MOVE_KEYS` + `SPEED_KEYS`), binding `app/keymap.py` (`toggle_walk`; `+`/`-` gizmo rows note the walk shadow), viewport hooks `app/viewport.py` (RMB-look branch in move, selection/gizmo still live, dblclick arrow-release, wheel→speed), handler `app/window.py`, viewer port `htmlexport/static/mm-walk.js` (§6.13), tests `tests/unit/test_walk_mode.py` + `tests/unit/test_walk_rise.py` + `tests/unit/test_keymap_contract.py` |
-| **Game mode (§6.22)**: `--game` / `DEPLOY_GAME_MODE` read-only viewer boot — banner hidden, File ▸ Load/Exit only, edits locked | applier `src/mindmap/app/gamemode.py` (`resolve`, `apply`, `LOCKED_ACTIONS`, menu pruning), deploy-time constant `src/mindmap/deploy.py`, CLI flag + boot print `app/main.py`, window ctor kwarg `app/window.py` (`game_mode`, drop refusal), viewport mouse gate `app/viewport.py` (`edit_locked`, default in `app/viewport_gizmo.py` `GizmoMixin`) + `app/viewport_actions.py` (`release_link_arrow`), tests `tests/unit/test_game_mode.py` |
+| **Game mode (§6.22)**: `--game` / `DEPLOY_GAME_MODE` read-only viewer + runtime F6 player switch — banner hidden, edits locked, triggers play only here | applier `src/mindmap/app/gamemode.py` (`resolve`, `apply`, `enter`/`leave`/`toggle` with a full shell snapshot restore, `LOCKED_ACTIONS`, menu pruning), deploy-time constant `src/mindmap/deploy.py`, CLI flag + boot print `app/main.py`, window ctor kwarg `app/window.py` (`game_mode`, `game_boot`, drop refusal), F6 binding `app/keymap.py` + `_F_KEYS` map + `menu_actions["game_mode"]` `app/menubar.py`, switch handler `act_game_mode` + engine arm/disarm `app/game.py` (`_game_mode_changed`), viewport mouse gate `app/viewport.py` (`edit_locked`, default in `app/viewport_gizmo.py` `GizmoMixin`) + `app/viewport_actions.py` (`release_link_arrow`) + `vp.game_zones` invisible buttons (`app/viewport_pick.py`), tests `tests/unit/test_game_mode.py` |
 | **Splat pivot gesture (§7.1/§8/§12)**: Ctrl+click (any camera mode) picks one Gaussian face, floats the insertion helper, and re-anchors the orbit — immediately in orbit mode, at walk exit while walking; Ctrl+double also turns to face it AND auto-walks there (off-height pivots: rise/sink-and-square-up on the face normal) | pure scan `splat_ray_hit(s)` + surface normal `splat_face_normal` + `SplatPickMixin` (`pivot_splat_at`, `_anchor_orbit_on`) `src/mindmap/app/viewport_splat_pick.py`, hooks `app/viewport.py` (`mousePressEvent`/`mouseDoubleClickEvent`), exit anchor `app/walk.py` (`pivot`), gaze aim `walk.WalkController.face`, auto-walk steering `walk.WalkController.walk_to` + `step()` arrival (rise/sink mode: `pivot_normal` → `_wall` anchor, `WALK_TO_STANDOFF/_RISE`), marker height `app/viewport_paint.py` + `app/viewport_actions.py`, floated add-topic placement `render/sceneops.py` (`place_at_marker`), export `htmlexport/collect.py` + `static/mm-scene.js`; the viewer now ships the same gesture — walk port `htmlexport/static/mm-walk.js`, per-Gaussian scan `static/mm-splat.js` (§6.13)), tests `tests/unit/test_splat_pick.py` + `tests/unit/test_walk_rise.py` |
 | Sub-scenes (`o`): seed, folder naming, link persistence | `src/mindmap/app/subscene.py` |
 | HTML viewer export: scenes/assets/textures packing, payload, viewer | `src/mindmap/htmlexport/` (`collect.py`, `build.py`, `bake.py`, `bundle.py` — SOG LOD bake, `pack.py`, `style.py` + `static/*.js`), GUI glue `src/mindmap/app/export_html.py`, CLI `--export-html [--split] [--lod N]` / `MINDMAP_EXPORT` |
@@ -3430,8 +3588,9 @@ viewport keys even when the gallery is open beside the 3D view.
 | **Video → Mind Map (§6.14)**: full flow + models | `src/mindmap/ai/` (`ollama.py` client, `audio.py` ffmpeg+chunking, `asr.py` pluggable transcribers, `subtitles.py` .vtt/.srt cue ingestion + beside-video discovery, `distill.py` map→digest→outline→detail→links→notes passes (prompts in `prompts.py`, data shaping + validators in `plan_schema.py`, truncation-tolerant `salvage.py` JSON repair), `tree2scene.py` plan→scene (topic-craft via `topicbox.py` — the session-mindmap skill's wrapped/backdropped-text, contrast-override and light-budget rules — plus a build-time no-overlap pass using `render/relayout.py`'s collision engine), `timecode.py` transcript→topic timestamps, `stubglb.py` stub GLB+prompt sidecar, `videojump.py` player seek, `pipeline.py` orchestration), GUI glue `src/mindmap/app/videoimport.py` (dialog + QThread), viewport double-click/hover seek in `src/mindmap/app/viewport.py` (`seek_source_video`, `hover_hint`), outliner **`[tree] | Icon | Label | Type | Time`** columns — orange `▶ mm:ss` Time stamp, per-family glyphs (dot / portal ring / GLB cube / splat diamond / skyline / cube) painted by the Icon-column delegate — in `src/mindmap/app/outliner.py` + `src/mindmap/app/outline_view.py` (`_GlyphDelegate`) + pure helpers `src/mindmap/app/outline_data.py` (`row_visual`, `_icon`), CLI/env `MINDMAP_VIDEO_IMPORT` / `MINDMAP_SUBTITLES` |
 | **Entity knowledge fields (§6.17)**: shapes + caps | `src/mindmap/io/entity_meta.py` (normalisers + `resolve_doc`), methods on `SceneEntity` in `src/mindmap/entities.py`, additive codec keys in `src/mindmap/io/scene_json.py`, asset whitelist `src/mindmap/assets/manifest.py` (`_annotation`) + `src/mindmap/app/viewport_assets.py` (`nodes_to_manifest`), undoable edits + hover badge `src/mindmap/app/viewport_meta.py` (`MetaMixin`), panel + `k` action `src/mindmap/app/entity_panel.py` (`EntityMetaDialog`, `EntityPanelMixin`), binding `src/mindmap/app/keymap.py`, viewer badge `src/mindmap/htmlexport/static/mm-viewer.js` (`metaSuffix`) |
 | **Entity visibility (§6.21)**: shared hide/show + `h` key | flag + accessors `read_visible`/`write_visible` and `SceneEntity.visible/set_visible/toggle_visible` in `src/mindmap/entities.py`, toggle action `app/viewport_actions.py` (`toggle_visibility`), binding `app/keymap.py` (`h`) + handler `app/window.py`, paint/pick gates `app/viewport_paint.py` (boxes, `_light_entities`, `_paint_topic_lights`, `_text_entities`) + `app/viewport_pick.py`, undo field `app/history.py` (`_TOPIC_FP`), additive codec key `io/scene_json.py`, outliner slashed glyph + `· hidden` row `app/outline_data.py` (`_icon(..., hidden)`, `row_visual`, `scene_signature`) + `app/outliner.py`, export drop `htmlexport/build.py`, tests `tests/unit/test_visibility.py`; the T-popup transform helpers split out to `src/mindmap/entity_text.py` (re-exported by `entities.py`) |
+| **Selection lock (§6.23)**: shared `locked` flag + Edit ▸ Lock Selected `Ctrl+K` | flag + accessors `read_locked`/`write_locked` and `SceneEntity.locked/set_locked/toggle_locked` in `src/mindmap/entities.py` (plain-dict helpers so trigger-zone rules share the key), toggle action `app/viewport_actions.py` (`toggle_locked` — shift-buffer + active selection + zone), chord is a **menu QAction shortcut** `app/menubar.py` (Edit ▸ Lock Selected `Ctrl+K`; bare keys stay with `app/keymap.py`, D25), pick skip (topic/GLB/splat + splat-occlusion pool) `app/viewport_pick.py::PickMixin.pick`, undo fields `app/history.py` (`_TOPIC_FP`/`_ASSET_FP`), additive codec `io/scene_json.py` (topic `locked` only-while-locked) + manifest `assets/manifest.py` + trigger rules `game/triggers.py` (`norm_triggers`), outliner `· locked` row suffix + signature `app/outline_data.py` (`scene_signature`) + `app/outliner.py`, export flag passthrough + skip `htmlexport/build.py` + `static/mm-pick.js`, tests `tests/unit/test_locked.py` |
 | **Viewport snapshot + in-viewport video playback (§6.18)**: `MindMapCamera` tEXt round-trip, F12 capture dance, two-gate fade machine with independent fade-in/fade-out, QtMultimedia overlay, Snapshots ▸ Edit… fade popup | `src/mindmap/app/snapshot.py` (`build_meta`/`save_rgba_png`/`load_meta`/`apply_meta`/`find_sibling_video`/`embed_fades` + window `SnapshotMixin` incl. `act_snapshot_edit`/`apply_snapshot_fades`), fade dialog `src/mindmap/app/snapshot_edit.py` (`SnapshotFadeDialog`), viewport glue `src/mindmap/app/video_overlay.py` (`OverlayMixin`: walk/fullscreen orchestration, input guards, re-exports), session core `src/mindmap/app/overlay_session.py` (`OverlayState`, `VideoPlayer`, `SnapshotOverlay` + quad shaders), `grab_next(meta=…)` in `src/mindmap/app/viewport_paint.py`, overlay+grab block in `src/mindmap/app/viewport_postfx.py`, binding `F9` save + `F8` load `src/mindmap/app/keymap.py`, env `MINDMAP_SNAPSHOT_FADE`, tests `tests/unit/test_snapshot.py` + `tests/unit/test_video_overlay.py` + `tests/unit/test_overlay_hardening.py` + `tests/unit/test_snapshot_fades.py` |
-| **Scene triggers, zones & sound (§6.20)**: rules → events → actions | Qt-free rule engine `src/mindmap/game/triggers.py` (`norm_triggers` schema sanitiser + `TriggerEngine`: `feed_event`/`poll_camera`, facing cone `facing_angle_deg`), window glue + action registry + `apply_attr` `src/mindmap/app/game.py` (`TriggersMixin`), ambient/SFX `src/mindmap/app/audio.py` (`AudioBus`), codec key `src/mindmap/io/scene_json.py` (+ `save_state`/`iter_load_state` wiring in `app/viewport_scene.py`), event sources `app/video_overlay.py` (`on_overlay_event`, `OverlayState.natural_end`) + `app/loading.py` (`_game_scene_loaded`), authoring UI `src/mindmap/app/trigger_ui.py` (`TriggerDialog`/`TriggerUIMixin`/`look_angles`) + F7 zone boxes `app/viewport_diag.py` (`ZonePreviewMixin`, painted from `viewport_paint.py`, phases from `TriggerEngine.zone_vis`, fat-line `_ZONE_VERT` + `_zone_thick_data`) + gizmo/outliner zone editing (`ZoneAdapter` in `render/sceneops.py`, `zone` kind in `viewport_pick._select_at`/`sel_center`, Triggers rows in `app/outliner.py` + `outline_data.py`, `delete_trigger_zone`), recipes `docs/gameActionExamples.md`, tests `tests/unit/test_triggers.py` + `tests/unit/test_audio.py` + `tests/unit/test_trigger_ui.py`, env `MINDMAP_NO_SOUND` |
+| **Scene triggers, zones, clicks & sound (§6.20/§6.20b)**: rules → events → conditions → actions | Qt-free rule engine `src/mindmap/game/triggers.py` (`norm_triggers` schema sanitiser + `TriggerEngine`: `feed_event`/`poll_camera`, facing cone `facing_angle_deg`, click subject matching, `when`-gate retry) + gate conditions `src/mindmap/game/conditions.py` (`norm_conds`/`conds_ok`, colour-canonical `==`, MISSING sentinel), window glue + action registry + `apply_attr` + `when`-observer `_game_observe` + mode arming `_game_mode_changed` `src/mindmap/app/game.py` (`TriggersMixin`), ambient/SFX `src/mindmap/app/audio.py` (`AudioBus`), codec key `src/mindmap/io/scene_json.py` (+ `save_state`/`iter_load_state` wiring in `app/viewport_scene.py`), event sources `app/video_overlay.py` (`on_overlay_event`, `OverlayState.natural_end`) + `app/loading.py` (`_game_scene_loaded`) + `app/viewport_pick.py` (`select_with_click`/`report_scene_click`/`_pick_zone_box`, game-mode invisible-button pick candidates), authoring UI `src/mindmap/app/trigger_ui.py` (`TriggerDialog`/`TriggerUIMixin`/`look_angles`) + condition form rows `src/mindmap/app/trigger_ui_conds.py` (`ConditionRows`, `new_rule` presets) + F7 zone boxes `app/viewport_diag.py` (`ZonePreviewMixin`, painted from `viewport_paint.py`, phases from `TriggerEngine.zone_vis` incl. violet `wait`, fat-line `_ZONE_VERT` + `_zone_thick_data`) + gizmo/outliner zone editing (`ZoneAdapter` in `render/sceneops.py`, `zone` kind in `viewport_pick._select_at`/`sel_center`, Triggers rows in `app/outliner.py` + `outline_data.py`, `delete_trigger_zone`), recipes `docs/gameActionExamples.md`, tests `tests/unit/test_triggers.py` + `tests/unit/test_audio.py` + `tests/unit/test_trigger_ui.py`, env `MINDMAP_NO_SOUND` |
 | **Image plane (§6.19)**: Maya-style camera-parented PNG backdrop | entity + paint pass `src/mindmap/app/image_plane.py` (`ImagePlaneMixin`: record api, uid-keyed texture, `_paint_planes` hook), manager dialog + File/Edit actions `src/mindmap/app/image_plane_ui.py` (`ImagePlaneDialog`, `ImagePlaneUIMixin`), codec key `src/mindmap/io/scene_json.py` (`norm_plane`), load/save wiring `app/viewport_scene.py` (`save_state`/`iter_load_state`, split from `viewport_actions.py` 2026-12-23), selection `app/viewport_pick.py` (`_select_at` "plane"), undo `app/history.py` (`_plane_fp`), outliner CAMERA group + amber glyph `app/outliner.py`/`app/outline_data.py` (`_icon("plane")`), post-chain hook `app/viewport_postfx.py`, tests `tests/unit/test_image_plane.py` + outliner rows in `tests/unit/test_outliner.py` |
 | Gallery zoom/pan canvas, attach tag dialog | `src/mindmap/app/image_canvas.py`, `app/dialogs.py` (`AttachImagesDialog`) |
 | Scene back/home/forward history + header pills (§6.11) | `src/mindmap/app/scenenav.py` |

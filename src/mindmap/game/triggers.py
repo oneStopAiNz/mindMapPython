@@ -15,16 +15,24 @@ Schema (after ``norm_triggers`` — everything optional except the marked ones):
       "uid": "t1", "name": "roar after the intro clip", "enabled": true,
       "on": {
         "event": "overlay.closed",        # REQUIRED: overlay.closed |
-                                          # overlay.started | scene.loaded | zone
-        "video": "intro.mp4",             # subject filter: basename match,
-                                          # substring, "*" or absent = any
-        # zone rules ONLY (event == "zone"):
+                                          # overlay.started | scene.loaded |
+                                          # zone | click.object | click.zone
+        "video": "intro.mp4",             # overlay subject filter: basename
+                                          # match, substring, "*" or absent = any
+        "target": "drgn",                 # click subject filter (click.* only):
+                                          # uid/name match, "*" or absent = any
+        # zone rules (event == "zone"); click.zone may carry its own box:
         "bbox": {"min": [x, y, z], "max": [x, y, z]},   # world AABB, camera pos
         "facing": {"azimuth_deg": 90, "tolerance_deg": 25,
                    "elevation_deg": 0},   # forward-vector cone (wrap-safe)
         "dwell_ms": 400,                  # how long the test must hold
         "exit": false                     # true -> fires leaving the zone
       },
+      "when": [                           # optional gates (game/conditions.py):
+        {"cond": "rule_fired", "rule": "t-intro", "want": true},
+        {"cond": "attr", "target": "gate", "attr": "visible", "op": "==",
+         "value": true},
+      ],
       "do": [                             # REQUIRED (>= 1 valid action):
         {"action": "set_attr", "target": "<uid|message>", "attr": "color",
          "value": "#ff3030"},
@@ -35,15 +43,24 @@ Schema (after ``norm_triggers`` — everything optional except the marked ones):
       ],
       "once": false,          # fire at most once per scene session
       "cooldown_ms": 3000,    # minimum gap between fires (loop guard)
+      "locked": false,        # optional: Ctrl+K selection lock (§6.23) —
+                              # kept by norm_triggers only while locked
     }
 
 Firing semantics for zone rules: the condition (inside AABB + facing cone)
 must hold continuously for ``dwell_ms`` -> that is a "visit". Enter rules fire
 at the moment the visit completes and stay disarmed until the camera LEAVES the
 bbox; exit rules fire on the leaving edge of a completed visit. Events from
-``feed_event`` (overlay/scene) are instantaneous. ``overlay.closed`` payloads
-carry ``reason`` — the APP glue only forwards natural ends (user decision
-2026-12-23), so the engine itself does not filter on it.
+``feed_event`` (overlay/scene/click) are instantaneous. ``overlay.closed``
+payloads carry ``reason`` — the APP glue only forwards natural ends (user
+decision 2026-12-23), so the engine itself does not filter on it.
+
+``when`` gates (2026-12-25, §6.20b): evaluated at the fire moment via the
+injected ``observe(target, attr)``; a blocked fire consumes NOTHING and an
+enter-zone rule stays armed, retrying each frame while the visit holds (its
+box previews as phase "wait"). ``click.zone`` rules match the clicked box by
+own uid (invisible button with its own bbox) or through ``on.target``;
+``click.object`` payloads carry the picked topic/asset uid + label.
 
 The engine never raises: a malformed scene entry must not crash the render
 loop; unknown actions and failures are logged through ``self.log``.
@@ -53,7 +70,10 @@ from __future__ import annotations
 
 import math
 
-EVENTS = ("overlay.closed", "overlay.started", "scene.loaded", "zone")
+from mindmap.game.conditions import conds_ok, norm_conds
+
+EVENTS = ("overlay.closed", "overlay.started", "scene.loaded", "zone",
+          "click.object", "click.zone")
 ACTIONS = ("set_attr", "load_snapshot", "ambient", "sfx")
 ZONE_DEFAULT_DWELL_MS = 0.0
 ZONE_DEFAULT_TOLERANCE = 30.0
@@ -110,11 +130,20 @@ def _norm_on(raw):
     event = str(raw.get("event") or "")
     if event not in EVENTS:
         return None
-    on = {"event": event, "video": None, "bbox": None, "facing": None,
-          "dwell_ms": ZONE_DEFAULT_DWELL_MS, "exit": False}
+    on = {"event": event, "video": None, "target": None, "bbox": None,
+          "facing": None, "dwell_ms": ZONE_DEFAULT_DWELL_MS, "exit": False}
     video = raw.get("video")
     if isinstance(video, str) and video.strip():
         on["video"] = video.strip().casefold()
+    if event.startswith("click"):
+        tgt = raw.get("target")
+        if isinstance(tgt, str) and tgt.strip():
+            on["target"] = tgt.strip().casefold()
+        if event == "click.zone":
+            on["bbox"] = _norm_bbox(raw.get("bbox"))   # optional own button
+            if on["bbox"] is None and on["target"] is None:
+                return None        # neither listens to a box nor IS one: dead
+        return on
     if event == "zone":
         on["bbox"] = _norm_bbox(raw.get("bbox"))
         if on["bbox"] is None:
@@ -174,14 +203,23 @@ def norm_triggers(raw) -> list[dict]:
         if not do:
             continue
         cd = _num(r.get("cooldown_ms"), 0.0) or 0.0
-        out.append({
+        rule = {
             "uid": str(r.get("uid") or f"trig{i}"),
             "name": str(r.get("name") or "").strip(),
             "enabled": bool(r.get("enabled", True)),
             "on": on, "do": do,
             "once": bool(r.get("once")),
             "cooldown_ms": min(MAX_COOLDOWN_MS, max(0.0, cd)),
-        })
+        }
+        when = norm_conds(r.get("when"))
+        if when:
+            rule["when"] = when        # emitted only when present (stable bytes)
+        if r.get("locked"):
+            # Ctrl+K selection lock (§6.23): a locked zone is unselectable in
+            # the viewport / Triggers-dialog pick paths but editable from its
+            # outliner row. Emitted only while locked so rule bytes stay stable.
+            rule["locked"] = True
+        out.append(rule)
     return out
 
 
@@ -212,9 +250,10 @@ class TriggerEngine:
     matching, dwell tracking, once/cooldown — lives here so it is testable
     without Qt, GL or audio."""
 
-    def __init__(self, actions: dict | None = None, log=None):
+    def __init__(self, actions: dict | None = None, log=None, observe=None):
         self.actions: dict = actions or {}
         self.log = log or (lambda msg: None)
+        self.observe = observe          # when-gate attr reader (app supplies)
         self._rules: list[dict] = []
         self._zone_rules: list[dict] = []
         self._st: dict[str, dict] = {}
@@ -243,9 +282,18 @@ class TriggerEngine:
         st = self._st.get(uid)
         if st is None:
             st = {"fired": False, "last_ms": None, "inside": False,
-                  "since_ms": None, "visit": False, "armed": True}
+                  "since_ms": None, "visit": False, "armed": True,
+                  "blocked": False}
             self._st[uid] = st
         return st
+
+    def _conds_ok(self, rule: dict) -> bool:
+        """The rule's 'when' gates vs live state (True when none)."""
+        when = rule.get("when")
+        if not when:
+            return True
+        return conds_ok(when, lambda uid: bool(
+            self._st.get(uid, {}).get("fired")), self.observe)
 
     def state_for(self, uid: str) -> dict | None:
         """Read-only copy of a rule's firing state (authoring UI/debug)."""
@@ -267,6 +315,8 @@ class TriggerEngine:
                 and now - st["last_ms"] < r["cooldown_ms"]
             if cd:
                 out[r["uid"]] = "cool"
+            elif st["blocked"]:
+                out[r["uid"]] = "wait"       # visit done, 'when' gates block it
             elif st["visit"]:
                 out[r["uid"]] = "visit"
             elif st["inside"]:
@@ -286,8 +336,10 @@ class TriggerEngine:
 
     def fire(self, rule: dict, payload: dict | None, now_ms: float) -> bool:
         """Run one rule's actions (marks once/cooldown). False = suppressed
-        by once/cooldown. Every action is best-effort: errors are logged."""
-        if not rule.get("enabled", True) or not self._may_fire(rule, now_ms):
+        by once/cooldown OR an unmet 'when' gate (which consumes nothing).
+        Every action is best-effort: errors are logged."""
+        if not rule.get("enabled", True) or not self._conds_ok(rule) \
+                or not self._may_fire(rule, now_ms):
             return False
         st = self._state(rule["uid"])
         st["fired"] = True
@@ -319,17 +371,46 @@ class TriggerEngine:
 
     def feed_event(self, name: str, payload: dict | None = None,
                    now_ms: float | None = None) -> list[str]:
-        """Announce an instantaneous event (overlay.closed/started,
-        scene.loaded). Returns the uids that fired."""
+        """Announce an instantaneous event (overlay/scene/click.*). Returns
+        the uids that fired."""
         now = _time_ms(now_ms)
         fired = []
         for rule in self._rules:
             if rule["on"]["event"] != name or not self._video_matches(rule,
                                                                       payload):
                 continue
+            if name.startswith("click") and not self._click_matches(rule,
+                                                                    payload):
+                continue
             if self.fire(rule, payload, now):
                 fired.append(rule["uid"])
         return fired
+
+    @staticmethod
+    def _subject(want: str, cands) -> bool:
+        """Filter-vs-payload match: exact uid/name, or either-way substring
+        (the same leniency as the video basename filter)."""
+        for c in cands:
+            c = str(c or "").casefold()
+            if c and (want == c or want in c or c in want):
+                return True
+        return False
+
+    def _click_matches(self, rule: dict, payload: dict | None) -> bool:
+        """click.object: any pick, or one matching on.target. click.zone: the
+        clicked box — own bbox rules match by uid, plain listeners by target."""
+        on = rule["on"]
+        p = payload or {}
+        if on["event"] == "click.zone":
+            if on["bbox"] is not None and p.get("zone") == rule["uid"]:
+                return True
+            want = on.get("target")
+            return bool(want) and self._subject(want, (p.get("zone"),
+                                                       p.get("name")))
+        want = on.get("target")
+        if want is None or want == "*":
+            return True
+        return self._subject(want, (p.get("target"), p.get("name")))
 
     # ------------------------------------------------------------------ zones
     def poll_camera(self, now_ms: float | None = None, position=None,
@@ -354,7 +435,9 @@ class TriggerEngine:
         """One camera sample against one zone rule. The visit test (inside +
         facing) must hold CONTINUOUSLY for dwell_ms: losing facing before the
         dwell lands restarts the clock; once the visit completed, facing no
-        longer matters until the camera leaves the box (re-arm edge)."""
+        longer matters until the camera leaves the box (re-arm edge). While an
+        unmet 'when' gate blocks the enter fire the rule STAYS armed and
+        retries every frame until it fires or the visit ends."""
         cond = rule["on"]
         lo, hi = cond["bbox"]["min"], cond["bbox"]["max"]
         inside = all(l <= p <= h for l, p, h in zip(lo, pos, hi))
@@ -377,18 +460,22 @@ class TriggerEngine:
                     if now - (st["since_ms"] if st["since_ms"] is not None
                               else now) >= cond["dwell_ms"]:
                         st["visit"] = True
-                        if not cond["exit"] and st["armed"]:
-                            # one attempt per visit, cooldown may still suppress
-                            fired = self.fire(rule, {"zone": rule["uid"],
-                                                     "edge": "entered"}, now)
-                            st["armed"] = False
                 else:
                     st["since_ms"] = now        # dwell restarts, not facing
+            if st["visit"] and st["armed"] and not cond["exit"]:
+                if not self._conds_ok(rule):
+                    st["blocked"] = True        # retry while the visit holds
+                else:
+                    st["blocked"] = False
+                    fired = self.fire(rule, {"zone": rule["uid"],
+                                             "edge": "entered"}, now)
+                    st["armed"] = False         # one attempt per visit
         elif was:                               # leaving edge
             if cond["exit"] and st["visit"] and st["armed"]:
                 fired = self.fire(rule, {"zone": rule["uid"],
                                          "edge": "exited"}, now)
             st["since_ms"], st["visit"], st["armed"] = None, False, True
+            st["blocked"] = False
         st["inside"] = inside
         return fired
 

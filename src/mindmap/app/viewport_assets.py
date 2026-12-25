@@ -290,6 +290,9 @@ class AssetMixin:
                                       "rotation": [float(v) for v in tr["rotation"]],
                                       "scale": [float(v) for v in tr["scale"]]},
                         "visible": bool(x["visible"]), "cullable": bool(x["cullable"]),
+                        # Ctrl+K selection lock (§6.23) — rides the manifest like
+                        # visible, so locked survives save/load round-trips
+                        "locked": bool(x.get("locked", False)),
                         # Phase 13: text + light + colour ride along (web ignores
                         # the whole assets list, so this stays additive-only)
                         "message": x.get("message", ""),

@@ -88,6 +88,8 @@
     let best = null, bestT = 1e18;
 
     for (const t of scene.topics) {
+      if (t.locked) continue;   /* Edit > Lock Selected (Ctrl+K, §6.23):
+                                 * painted but the ray skips it */
       const ctr = [t.pos[0], t.pos[1] + t.boxY, t.pos[2]];
       const half = [t.scale[0] / 2, t.scale[1] / 2, t.scale[2] / 2];
       const tn = slab(o, d,
@@ -107,6 +109,10 @@
     }
     let splats = [];           /* hit splat boxes: {ref, t0, t1} */
     for (const a of scene.assets) {
+      if (a.locked) continue;  /* Edit > Lock Selected (Ctrl+K, §6.23): a locked
+                                * GLB/splat is painted but the ray skips it, and
+                                * a locked splat leaves the occlusion pool so
+                                * entities inside it stay reachable (app parity) */
       const c = a.center, hn = a.half;
       const span = slabSpan(o, d,
                             [c[0] - hn[0], c[1] - hn[1], c[2] - hn[2]],

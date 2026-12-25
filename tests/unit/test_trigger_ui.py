@@ -57,7 +57,7 @@ def test_add_zone_rule_captures_camera_pose(win):
     bb = rules[0]["on"]["bbox"]
     cx = (bb["min"][0] + bb["max"][0]) / 2.0
     assert cx == pytest.approx(c[0], abs=0.11)
-    assert len(win.engine.rules) == 1             # engine re-armed immediately
+    assert len(win.engine.rules) == 0             # editor: engine stays cold
     boxes = win.viewport._zone_boxes()
     assert boxes[0].shape == (1, 3)               # exactly one preview box
     assert tuple(round(v, 1) for v in boxes[0][0]) == tuple(
@@ -101,7 +101,7 @@ def test_duplicate_and_delete(win):
     assert dlg.enabled.isChecked() is False
     dlg._del()
     assert [r["uid"] for r in win.viewport.triggers] == ["zone1"]
-    assert len(win.engine.rules) == 1
+    assert win.engine.rules == []                 # cold until GAME MODE (§6.20b)
 
 
 def test_selection_sets_preview_focus_and_close_clears(win, qapp):
@@ -298,3 +298,70 @@ def test_zone_thick_shader_compiles_and_paints():
     vao.release()
     vbo.release()
     ctx.release()
+
+
+# ------------------------------------------------- §6.20b clicks + conditions
+def test_add_button_rule_carries_own_box(win):
+    dlg = TriggerDialog(win)
+    c = list(win.viewport.camera.position())
+    dlg._add_button()
+    r = win.viewport.triggers[0]
+    assert r["uid"] == "btn1" and r["on"]["event"] == "click.zone"
+    bb = r["on"]["bbox"]
+    assert bb["min"][0] == pytest.approx(c[0] - 60.0, abs=0.11)
+    assert dlg.own_box.isChecked() is True       # form reflects the own box
+    assert win.engine.rules == []                # cold until GAME MODE
+
+
+def test_listener_button_switches_to_target(win):
+    dlg = TriggerDialog(win)
+    dlg._add_button()
+    dlg._add_event()                             # overlay.closed preset
+    dlg.list.setCurrentRow(1)
+    dlg.event.setCurrentIndex(dlg.event.findData("click.zone"))
+    dlg.own_box.setChecked(False)
+    dlg.target.setText("btn1")
+    dlg.actions.setPlainText('[{"action": "sfx", "file": "x.wav"}]')
+    dlg._apply()
+    r = [x for x in win.viewport.triggers if x["uid"] == "rule2"][0]
+    assert r["on"]["target"] == "btn1" and r["on"]["bbox"] is None
+
+
+def test_condition_rows_roundtrip_and_rejection(win):
+    dlg = TriggerDialog(win)
+    dlg._add_button()
+    dlg._add_event()
+    dlg.list.setCurrentRow(1)                    # edit rule2, gated on btn1
+    t = win.viewport.topics[0]
+    dlg.conds.set_conds([{"cond": "attr", "target": t["uid"],
+                          "attr": "visible", "op": "==", "value": True},
+                         {"cond": "rule_fired", "rule": "btn1",
+                          "want": True}])
+    dlg._apply()
+    r = [x for x in win.viewport.triggers if x["uid"] == "rule2"][0]
+    assert [c["cond"] for c in r["when"]] == ["attr", "rule_fired"]
+    # reopening the rule restores BOTH rows (the combo offers btn1 by name)
+    dlg.reload()
+    dlg.list.setCurrentRow(1)
+    assert len(dlg.conds.conds()) == 2
+    # an incomplete row is refused, never half-stored
+    dlg.conds.set_conds([{"cond": "attr", "target": "", "attr": "visible",
+                          "op": "==", "value": True}])
+    dlg._apply()
+    assert "incomplete" in dlg.status.text()
+    r = [x for x in win.viewport.triggers if x["uid"] == "rule2"][0]
+    assert len(r["when"]) == 2
+
+
+def test_rules_only_arm_in_game_mode(win):
+    from mindmap.app import gamemode
+    dlg = TriggerDialog(win)
+    dlg._add_event()
+    assert win.engine.rules == []
+    gamemode.enter(win)
+    try:
+        assert len(win.engine.rules) == 1 and win.viewport.game_zones
+    finally:
+        gamemode.leave(win)
+    assert win.engine.rules == [] and not win.viewport.game_zones
+

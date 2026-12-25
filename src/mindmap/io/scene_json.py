@@ -46,6 +46,13 @@ Verified against the real corpus (tests/compat/corpus):
      ONLY when the topic is hidden, so untouched scenes keep their exact byte
      shape; a missing key means visible, and the web ignores the flag. Asset
      manifest entries have carried "visible" since Phase 12 (unchanged).
+   * Additive-only extension: "locked" (bool) carries the Ctrl+K selection
+     lock shared by every SceneEntity kind + trigger-zone rules
+     (entities.read_locked): a locked entity is skipped by the viewport
+     ray-pick but stays selectable from the outliner. Emitted ONLY when
+     locked (topic key, asset-manifest and zone-rule entries), so untouched
+     scenes keep their exact byte shape; a missing key means unlocked and
+     the web ignores the flag.
 """
 
 from __future__ import annotations
@@ -203,6 +210,9 @@ def decode_scene(d: dict) -> dict:
             # additive: the `h` hide/show flag (SceneEntity.visible); a scene
             # saved before the feature simply has no key -> visible.
             "visible": bool(t.get("visible", True)),
+            # additive: the Ctrl+K selection lock (SceneEntity.locked); a scene
+            # saved before the feature simply has no key -> unlocked.
+            "locked": bool(t.get("locked", False)),
             "overrides": {k: tb.get(k) for k in
                           ("boxHexColorOverride", "textHexColorOverride",
                            "lightHexColorOverride")},
@@ -346,6 +356,10 @@ def encode_scene(state: dict) -> dict:
             # additive-only (`h` hide/show, §6.21); emitted ONLY while hidden so
             # the frozen web topic shape stays byte-identical otherwise.
             entry["visible"] = False
+        if t.get("locked"):
+            # additive-only (Ctrl+K lock, §6.23); emitted ONLY while locked —
+            # same byte-stability rule as the hidden flag above.
+            entry["locked"] = True
         # additive-only knowledge fields (io/entity_meta); the frozen web key
         # order above holds while all three are absent / empty.
         notes = entity_meta.read_notes(t)
