@@ -422,8 +422,10 @@ class ActionsMixin:
     @record_edit
     def release_link_arrow(self, lk) -> bool:
         """Double-click on a dragged (anchored) arrow: drop its helper so it
-        re-centres on the live midpoint of its topics and follows them again."""
-        if lk is None or lk.get("helper") is None:
+        re-centres on the live midpoint of its topics and follows them again.
+        GAME MODE (edit_locked, app/gamemode.py): never releases."""
+        if lk is None or lk.get("helper") is None \
+                or getattr(self, "edit_locked", False):
             return False
         lk["helper"] = None
         self._links_dirty = True

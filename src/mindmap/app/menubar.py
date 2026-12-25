@@ -28,8 +28,9 @@ MOUSE_ROWS = (
     ("Double-click ground", "move insertion marker"),
     ("Shift+click", "multi-select (2 topics -> 'l' links them)"),
     ("Walk mode: right-drag", "look around — cursor re-centred while the button is held (no pointer lock)"),
-    ("Walk mode: Ctrl+click splat", "float the insertion helper onto that single splat (not the asset root) "
-                                    "and re-anchor the orbit pivot there for the walk exit"),
+    ("Ctrl+click splat", "any camera mode: float the insertion helper onto that single splat (not the asset "
+                         "root) — while walking it queues the orbit pivot for the walk exit; in orbit mode the "
+                         "rig re-anchors on it immediately (the view stays put, drags circle the splat)"),
     ("Walk mode: Ctrl+double-click splat", "same pivot gesture AND the walker turns to face the splat, "
                                            "then auto-walks to it (movement keys / look cancel)"),
     ("Walk mode: left-click / gizmo", "selection, gizmo drag and every edit key keep working while walking"),
@@ -84,8 +85,8 @@ def _action_labels() -> dict:
         "toggle_trigger_preview": "wireframe trigger-zone preview boxes "
                                   "(colour = live rule state)",
         "toggle_walk": "WALK mode on/off: WASD move · right-drag look · Shift sprint · "
-                       "Q/E rise/sink · Ctrl+click a splat = pivot + marker there "
-                       "on exit, Ctrl+double faces it and walks there · wheel or +/- speed · "
+                       "Q/E rise/sink · Ctrl+click a splat = marker there + orbit pivot "
+                       "(any mode), Ctrl+double faces it and walks there · wheel or +/- speed · "
                        "editing stays live · "
                        "Esc or / exits (camera stays put)",
     }

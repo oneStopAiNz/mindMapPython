@@ -26015,23 +26015,23 @@
     ],
     "camera": {
         "position": {
-            "x": -1382.7815245506958,
-            "y": 54.20860133164945,
-            "z": -56.805958616169605
+            "x": -1373.2783196764894,
+            "y": 53.04790304123375,
+            "z": -70.3077516314972
         },
         "rotation": {
             "isEuler": true,
-            "_x": 0.0,
-            "_y": -2.207664312004909,
+            "_x": 0.12299191423580892,
+            "_y": -2.3713889418126533,
             "_z": 0.0,
             "_order": "XYZ"
         }
     },
     "target": {
         "position": {
-            "x": -1378.7617133222031,
-            "y": 54.20860133164945,
-            "z": -53.832556913189585
+            "x": -1370.5142325660074,
+            "y": 53.53863130260897,
+            "z": -67.4583642904789
         }
     },
     "assets": [
@@ -26433,6 +26433,29 @@
                 {
                     "action": "load_snapshot",
                     "path": "heavySplatsLOD/002.png"
+                }
+            ],
+            "once": false,
+            "cooldown_ms": 0.0
+        },
+        {
+            "uid": "rule3",
+            "name": "Woman01OverlayVideo",
+            "enabled": true,
+            "on": {
+                "event": "overlay.started",
+                "video": "001.mp4",
+                "bbox": null,
+                "facing": null,
+                "dwell_ms": 0.0,
+                "exit": false
+            },
+            "do": [
+                {
+                    "action": "set_attr",
+                    "target": "wall_female_frozen_01",
+                    "attr": "visible",
+                    "value": false
                 }
             ],
             "once": false,

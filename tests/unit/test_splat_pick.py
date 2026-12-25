@@ -169,7 +169,8 @@ class _VP(PickMixin, SplatPickMixin):
         self.ctx = None
         self.axis_marker = [0.0, 0.0]
         self.axis_marker_y = 0.5
-        self.walk = type("W", (), {"pivot": None})()
+        self.walk = type("W", (), {"pivot": None, "pivot_normal": None,
+                                   "active": True})()
         self.status = []
         self.updates = 0
 
@@ -330,6 +331,27 @@ def test_pivot_splat_at_moves_helper_and_queues_walk_pivot():
     sx, sy = _project(vp, (900.0, 5.0, 900.0))
     assert vp.pivot_splat_at(sx, sy) is False
     assert vp.axis_marker == [8.0, 0.0]
+
+
+def test_pivot_splat_at_outside_walk_anchors_orbit_now():
+    """2026-12-25: the Ctrl+click pivot is live in EVERY mode. Outside walk
+    nothing is queued on the walker — the orbit rig is re-anchored on the
+    splat immediately with walk.exit's no-jump math: the eye stays put and
+    target becomes the splat, so later drags circle it."""
+    vp = _VP()
+    vp.walk.active = False
+    vp._add_splat("sha1", _payload([(0.0, 0.0, 0.0), (8.0, 0.0, 0.0)]),
+                  _model(ty=5.0))
+    x, y = _project(vp, (8.0, 5.0, 0.0))
+    eye0 = list(vp.camera.position())
+    assert vp.pivot_splat_at(x, y) is True
+    assert vp.walk.pivot is None                 # no queued walk pivot
+    assert vp.axis_marker == [8.0, 0.0]          # helper still floats
+    assert vp.axis_marker_floats is True
+    c = vp.camera
+    assert np.allclose(c.target, (8.0, 5.0, 0.0), atol=0.2)
+    assert math.dist(c.position(), eye0) < 1e-6  # the eye did not move
+    assert "orbit centred on the splat now" in vp.status[0]
 
 
 # ------------------------------------------------- surface normals (rise walk)

@@ -31,6 +31,7 @@ from mindmap.app.dialogs import (AddTopicDialog, AssetImportDialog, ColorPanel,
 from mindmap.app.export_html import ExportHtmlMixin
 from mindmap.app.fullscreen import FullscreenMixin
 from mindmap.app.game import TriggersMixin
+from mindmap.app import gamemode
 from mindmap.app.images_ui import ImageUIMixin
 from mindmap.app.image_plane_ui import ImagePlaneUIMixin
 from mindmap.app.scenefile import SceneFileMixin
@@ -76,11 +77,16 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
                  VideoImportMixin, RelayoutUIMixin, FullscreenMixin,
                  SnapshotMixin, TransformActionsMixin, WindowEditMixin,
                  TriggersMixin, TriggerUIMixin):
-    def __init__(self, boot_scene=True):
+    def __init__(self, boot_scene=True, game_mode=False):
         """boot_scene=False: start empty (CLI scene-file mode, main.py) — the
         default map is never built, and open_scene() streams into the
-        floating progress wheel instead."""
+        floating progress wheel instead.
+
+        game_mode=True: the read-only viewer boot (app/gamemode.py, CLI
+        --game or mindmap.deploy.DEPLOY_GAME_MODE) — header banner hidden,
+        menu bar reduced to File ▸ Load/Exit, every scene edit locked."""
         super().__init__()
+        self.game_mode = False          # real flag set by gamemode.apply()
         self.setWindowTitle("MindMap Example")
         self.resize(1280, 760)
         self.setStyleSheet(HEADER_QSS + NAV_QSS)
@@ -190,6 +196,11 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
 
         # ---- game layer: scene triggers + ambient/sfx (app/game.py §6.20) -----
         self._init_game()
+
+        # ---- GAME MODE (CLI --game / deploy.DEPLOY_GAME_MODE): last, so the
+        # menu bar, keymap and docks exist and can be pruned/locked in place --
+        if game_mode:
+            gamemode.apply(self)
 
     # --------------------------------------------------------------------- util
     def set_status(self, msg: str):
@@ -513,6 +524,8 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
 
     # ------------------------------------------------------------- drag & drop
     def dragEnterEvent(self, e):
+        if self.game_mode:
+            return                    # viewer build: imports are edits
         urls = e.mimeData().urls() if e.mimeData().hasUrls() else []
         pics, models, rest = images.split_supported(
             (u.toLocalFile() for u in urls))

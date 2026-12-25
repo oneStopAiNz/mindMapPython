@@ -1,4 +1,4 @@
-"""Single-splat click picking + the walk-mode splat-pivot gesture.
+"""Single-splat click picking + the splat-pivot gesture (all camera modes).
 
 `pick()` (app/viewport_pick.py) ray-tests AABBs only — a splat asset is one
 box, so a plain click can never reach an individual Gaussian. This module adds
@@ -17,16 +17,18 @@ floor, and a front-shell band in which the splat CENTRE most under the ray
 wins. `MINDMAP_SPLAT_PICK_DEBUG=1` prints the chosen splat plus its screen
 error in px for every pick.
 
-The gesture: while WALK mode is active, Ctrl+left-click finds that splat,
-floats the insertion helper (``axis_marker`` + ``axis_marker_y``) onto it, and
-queues the point on ``walk.pivot`` — the next walk exit re-anchors the orbit
-rig there (app/walk.py). The pick also resolves the splat's thin-axis surface
-normal: Ctrl+double-click on a point clearly ABOVE or BELOW the eye walks
-there the rise/sink-and-square-up way — climb or sink to the point's height
-and stand on that normal, arriving orthogonal to the face instead of tilting
-at it from off-height (see walk_to).
-The walk itself is untouched: the walker owns
-camera.target every tick, so the pivot only lands when walking ends.
+The gesture: Ctrl+left-click (in ANY camera mode — orbit or walking) finds
+that splat and floats the insertion helper (``axis_marker`` + ``axis_marker_y``)
+onto it. While WALKING the point is queued on ``walk.pivot``, so the next walk
+exit re-anchors the orbit rig there (app/walk.py); in orbit mode the rig is
+re-anchored on it immediately, with the no-jump math walk.exit uses — the eye
+stays put and right-drags circle the splat from then on. The pick also
+resolves the splat's thin-axis surface normal: Ctrl+double-click (walk mode)
+on a point clearly ABOVE or BELOW the eye walks there the rise/sink-and-
+square-up way — climb or sink to the point's height and stand on that normal,
+arriving orthogonal to the face instead of tilting at it from off-height (see
+walk_to). While walking, the walk itself is untouched: the walker owns
+camera.target every tick, so a queued pivot only lands when walking ends.
 
 Cost model: the scan runs on click only, in fixed-size numpy chunks over the
 hit-tested nodes (hard-bbox AABB reject first), so a 5M-splat capture costs a
@@ -47,7 +49,7 @@ from mindmap.app.splat_coverage import (COVER_MIN, coverage_shares,
                                         near_ray_rows as _near_ray_rows)
 from mindmap.app.viewport_splat_bundle import is_bundle_path
 from mindmap.app.viewport_splats import SPLAT_NEAR
-from mindmap.app.walk import WALK_TO_RISE
+from mindmap.app.walk import WALK_PIVOT, WALK_TO_RISE
 from mindmap.assets.splat_math import qrot_wxyz
 from mindmap.render.matrix import look_at, perspective
 from mindmap.spec_constants import CAMERA
@@ -302,11 +304,11 @@ class SplatPickMixin:
 
     # ------------------------------------------------------------------- pivot
     def splat_pivot_press(self, e) -> bool:
-        """mousePressEvent hook: walk-mode Ctrl+left-click. True when the
-        gesture consumed the press (pivot placed); a miss falls through to
-        normal selection."""
-        return bool(self.walk.active
-                    and e.button() == Qt.LeftButton
+        """mousePressEvent hook: Ctrl+left-click splat pivot — live in EVERY
+        camera mode, not just walking (2026-12-25). True when the gesture
+        consumed the press (pivot placed); a miss falls through to normal
+        selection."""
+        return bool(e.button() == Qt.LeftButton
                     and e.modifiers() & Qt.ControlModifier
                     and self.pivot_splat_at(e.position().x(),
                                             e.position().y()))
@@ -351,11 +353,27 @@ class SplatPickMixin:
         hl = math.hypot(hx, hz)
         return None if hl < 0.2 else (hx / hl, 0.0, hz / hl)
 
+    def _anchor_orbit_on(self, point) -> None:
+        """Re-anchor the orbit rig ON a world point without moving the eye —
+        the no-jump math walk.exit applies to a queued splat pivot: the dolly
+        arm becomes the real eye→point distance, so right-drags circle the
+        splat from now on. The spec 100-unit floor is bypassed the same way
+        (the first wheel dolly re-clamps, app/walk.py)."""
+        c = self.camera
+        ex, ey, ez = c.position()
+        dx, dy, dz = ex - point[0], ey - point[1], ez - point[2]
+        d = max(math.sqrt(dx * dx + dy * dy + dz * dz), WALK_PIVOT)
+        c.azimuth = math.atan2(dx, -dz)
+        c.elevation = math.asin(max(-1.0, min(1.0, dy / d)))
+        c.distance = d
+        c.target = [point[0], point[1], point[2]]
+
     def pivot_splat_at(self, x, y) -> bool:
-        """The Ctrl+click gesture (walk mode): float the insertion helper onto
-        the splat under the cursor and make it the orbit pivot for the walk
-        exit. Returns False (caller falls through to normal selection) when no
-        splat was hit."""
+        """The Ctrl+single-click gesture (any camera mode): float the
+        insertion helper onto the splat under the cursor, and make it the
+        orbit pivot — queued for the walk exit while walking, applied to the
+        live orbit rig immediately otherwise. Returns False (caller falls
+        through to normal selection) when no splat was hit."""
         hit = self.pick_splat(x, y)
         if hit is None:
             return False
@@ -363,12 +381,18 @@ class SplatPickMixin:
         self.axis_marker = [px, pz]
         self.axis_marker_y = py
         self.axis_marker_floats = True   # Add Topic honours the floated height
-        self.walk.pivot = [px, py, pz]
-        self.walk.pivot_normal = hit.get("normal")
+        if self.walk.active:
+            self.walk.pivot = [px, py, pz]
+            self.walk.pivot_normal = hit.get("normal")
+            where = "orbit centres here when walk ends"
+        else:
+            self._anchor_orbit_on((px, py, pz))
+            self.walk.pivot = self.walk.pivot_normal = None
+            where = "orbit centred on the splat now"
         sx, sy = self._splat_screen_px((px, py, pz))
         off = math.hypot(sx - x, sy - y)
         self.on_status(f"splat pivot ({px:.1f}, {py:.1f}, {pz:.1f}) · {off:.1f} px "
-                       "from cursor · orbit centres here when walk ends")
+                       f"from cursor · {where}")
         if os.environ.get("MINDMAP_SPLAT_PICK_DEBUG") == "1":
             print(f"[splat-pick] idx={hit['index']} t={hit['dist']:.2f} "
                   f"perp={hit['perp']:.3f} screen_off={off:.1f}px "

@@ -18,6 +18,8 @@ class GizmoMixin:
     """Viewport gizmo api; needs self.gizmo/_sel/topics/select_mode/update()."""
 
     pure_select = False   # class default; Viewport.__init__ owns the flag ('q')
+    edit_locked = False   # class default; GAME MODE sets it (app/gamemode.py):
+                          # mouse-driven edits (gizmo drag, arrow release) inert
 
     # ------------------------------------------------------------------ modes
     def toggle_pure_select(self) -> bool:

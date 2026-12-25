@@ -12,9 +12,9 @@ locks the editor — and only shadows the plain letters it consumes itself):
     W / A / S / D   walk forward / strafe / back along the YAW heading
     Q / E           rise / sink
     Shift           sprint (x3)
-    Ctrl+CLICK      pick the splat under the cursor: the helper floats there
-                    and that point becomes the orbit pivot the NEXT exit
-                    re-anchors on (see `pivot`; walk stays on)
+    Ctrl+CLICK      pick the splat under the cursor: the helper floats there,
+                    that point becomes the orbit pivot and the rig re-anchors
+                    on it (at walk exit; immediately outside walk mode)
     Ctrl+DBL-CLICK  same gesture AND the walker faces the splat and WALKS to
                     it (§8); movement keys / a look-drag cancel it. A pivot
                     clearly off the eye's height (wall above/below) squares

@@ -1,8 +1,8 @@
 {
   "pyproject.toml": {
-    "mtime": 1797677340.9579203,
-    "seen": 1797677565.1906164,
-    "ast_hash": "c26244aa929b7c171cfb079885f49e11",
+    "mtime": 1798129061.689373,
+    "seen": 1798131217.7999895,
+    "ast_hash": "235f30223a48bab828e830b6b57177f4",
     "semantic_hash": ""
   },
   "scripts/capture_text.py": {
@@ -60,10 +60,10 @@
     "semantic_hash": "ba7098a2c84a7a459bed565dc11623fe"
   },
   "src/mindmap/__init__.py": {
-    "mtime": 1796376911.8273504,
-    "seen": 1796377842.4686198,
-    "ast_hash": "03bc37339ef4a6fd377ba9f0cf2261ef",
-    "semantic_hash": "03bc37339ef4a6fd377ba9f0cf2261ef"
+    "mtime": 1798129062.1651392,
+    "seen": 1798131217.7999895,
+    "ast_hash": "67800f013848b724b03fc50601dcded3",
+    "semantic_hash": ""
   },
   "src/mindmap/app/__init__.py": {
     "mtime": 1796376911.8283513,
@@ -108,9 +108,9 @@
     "semantic_hash": ""
   },
   "src/mindmap/app/viewport.py": {
-    "mtime": 1798121444.500355,
-    "seen": 1798121746.0698595,
-    "ast_hash": "e202f728ce49103b972dd2f5cfe6f8c8",
+    "mtime": 1798123833.5246825,
+    "seen": 1798124043.8145025,
+    "ast_hash": "53583a16b71930b2dff8e67f05f6baf7",
     "semantic_hash": ""
   },
   "src/mindmap/app/viewport_actions.py": {
@@ -132,9 +132,9 @@
     "semantic_hash": ""
   },
   "src/mindmap/app/viewport_pick.py": {
-    "mtime": 1798121444.500355,
-    "seen": 1798121746.0698595,
-    "ast_hash": "8c48983228a71f923c720cac41693018",
+    "mtime": 1798123833.5236819,
+    "seen": 1798124043.8145025,
+    "ast_hash": "e051108a69e575a2daca63c943465202",
     "semantic_hash": ""
   },
   "src/mindmap/app/viewport_postfx.py": {
@@ -610,9 +610,9 @@
     "semantic_hash": ""
   },
   "Functions.md": {
-    "mtime": 1798121578.1177258,
-    "seen": 1798121746.0698595,
-    "ast_hash": "6765ec14950f6643e2be4e244d3131a2",
+    "mtime": 1798128624.4679224,
+    "seen": 1798128876.4822013,
+    "ast_hash": "649edcd1d90ac81e3425024b506a258d",
     "semantic_hash": ""
   },
   "src/mindmap/app/subscene.py": {
@@ -844,9 +844,9 @@
     "semantic_hash": ""
   },
   "packaging/version.txt": {
-    "mtime": 1796995007.0982347,
-    "seen": 1796995145.723638,
-    "ast_hash": "93aadca8f502c4df260728e3bf69ee18",
+    "mtime": 1798129072.9849386,
+    "seen": 1798131217.800988,
+    "ast_hash": "f09773b33bbfd649ff0165d769dfc408",
     "semantic_hash": ""
   },
   "tests/unit/test_splat_decode.py": {
@@ -1288,9 +1288,9 @@
     "semantic_hash": ""
   },
   "heavySplatsLOD.json": {
-    "mtime": 1798122779.9104095,
-    "seen": 1798122849.731973,
-    "ast_hash": "a7413e26773549f3c3bb4d3adf77e27a",
+    "mtime": 1798127679.6224697,
+    "seen": 1798128876.4812033,
+    "ast_hash": "1e8a2ff002e1f108cca789619b5806fd",
     "semantic_hash": ""
   },
   "src/mindmap/app/viewport_splat_bundle.py": {
@@ -2488,9 +2488,9 @@
     "semantic_hash": ""
   },
   "src/mindmap/app/viewport_splat_pick.py": {
-    "mtime": 1798121444.500355,
-    "seen": 1798121746.0698595,
-    "ast_hash": "5a04dd626d3dac876ecce8166b2b5f49",
+    "mtime": 1798123833.5206807,
+    "seen": 1798124043.8145025,
+    "ast_hash": "0b92b0a8b46df217c908dc67244366e9",
     "semantic_hash": ""
   },
   "tests/unit/test_splat_pick.py": {
@@ -2506,9 +2506,9 @@
     "semantic_hash": ""
   },
   "tests/unit/test_pick_splat_overlap.py": {
-    "mtime": 1798121578.283209,
-    "seen": 1798121746.0698595,
-    "ast_hash": "959855e96e5fad01ad0a1b43fed7be4b",
+    "mtime": 1798123882.1786118,
+    "seen": 1798124043.8145025,
+    "ast_hash": "02e46bfef69c0615489e13c7da5f8c6e",
     "semantic_hash": ""
   },
   ".versions/heavySplatsLOD_v001.json": {
@@ -2638,15 +2638,15 @@
     "semantic_hash": ""
   },
   ".github/workflows/release.yml": {
-    "mtime": 1797872394.4804194,
-    "seen": 1797885250.9898274,
-    "ast_hash": "4850529332e408a8fafa4c3be2980ba4",
+    "mtime": 1798128510.793377,
+    "seen": 1798128876.4812033,
+    "ast_hash": "93c37ab77b9a7d43e5eb12f5fb889973",
     "semantic_hash": ""
   },
   "scripts/build_linux.sh": {
-    "mtime": 1797872440.9553652,
-    "seen": 1797885250.9898274,
-    "ast_hash": "c81d7575d730a24df791ea8b93de0821",
+    "mtime": 1798128829.739342,
+    "seen": 1798128876.4812033,
+    "ast_hash": "eb2a976f10125308ee2f5cb44ca7f6a7",
     "semantic_hash": ""
   },
   "scripts/build_mac.sh": {
@@ -2722,9 +2722,9 @@
     "semantic_hash": ""
   },
   "docs/CI.md": {
-    "mtime": 1797873487.9830043,
-    "seen": 1797885250.9898274,
-    "ast_hash": "71f012184eafc878e6fa1184f637315a",
+    "mtime": 1798131196.8251054,
+    "seen": 1798131217.800988,
+    "ast_hash": "c7725afc0163e8c5f76da3de5f6247d6",
     "semantic_hash": ""
   },
   ".versions/heavySplatsLOD_v003.json": {
@@ -3205,6 +3205,54 @@
     "mtime": 1798115953.1146283,
     "seen": 1798121746.0698595,
     "ast_hash": "7062622ccc6ad34f2e63347ac20b7087",
+    "semantic_hash": ""
+  },
+  "src/mindmap/app/splat_coverage.py": {
+    "mtime": 1798123833.5216815,
+    "seen": 1798124043.8145025,
+    "ast_hash": "6755f4fbafdf16799136fb91e939d872",
+    "semantic_hash": ""
+  },
+  "docs/tutorial_videoGeneration/001.png": {
+    "mtime": 1798106800.7382646,
+    "seen": 1798124043.8155012,
+    "ast_hash": "d22589be281db8e6d8b0ab76402f4421",
+    "semantic_hash": ""
+  },
+  "docs/tutorial_videoGeneration/nano_banan_image_edit.png": {
+    "mtime": 1797910298.8533566,
+    "seen": 1798124043.8155012,
+    "ast_hash": "2042fc86bbba6c942771f1950467cfce",
+    "semantic_hash": ""
+  },
+  "docs/tutorial_videoGeneration/nano_banana_image_segment.png": {
+    "mtime": 1797928205.3596592,
+    "seen": 1798124043.8155012,
+    "ast_hash": "0387d86287a4d2cb18b17023546acc61",
+    "semantic_hash": ""
+  },
+  "docs/tutorial_videoGeneration/topaz_image_scaler.png": {
+    "mtime": 1797931834.9863124,
+    "seen": 1798124043.8155012,
+    "ast_hash": "4b02aee8be949f58e2dae96ba3b1f1ac",
+    "semantic_hash": ""
+  },
+  "docs/tutorial_videoGeneration/001.mp4": {
+    "mtime": 1797939689.059044,
+    "seen": 1798124043.8155012,
+    "ast_hash": "0ef11f67615f13687cba97c0a52bf0a3",
+    "semantic_hash": ""
+  },
+  "docs/tutorial_videoGeneration/womanHint.png": {
+    "mtime": 1798124486.5298078,
+    "seen": 1798128876.4822013,
+    "ast_hash": "982f68d263c391da3f09ff50d7410550",
+    "semantic_hash": ""
+  },
+  "ci_watch.txt": {
+    "mtime": 1798130876.6145115,
+    "seen": 1798131217.800988,
+    "ast_hash": "52d9629f12aa9cfe42b145921f5a29ba",
     "semantic_hash": ""
   }
 }

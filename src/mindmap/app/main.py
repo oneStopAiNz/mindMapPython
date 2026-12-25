@@ -25,6 +25,12 @@
 --warmup SEC   with --play-lod: after the scene load finishes, let the view
                sit this many seconds (LOD ramp settles, caches warm) before
                playback starts; 0 (default) plays as soon as the scene lands
+--game         GAME MODE viewer boot: the header banner is hidden, the menu
+               bar keeps only File ▸ Load Scene… / File ▸ Exit, and all scene
+               edits are locked (selection, camera navigation, walk mode and
+               the trigger layer stay live). Packaged builds can ship this
+               state without the flag by flipping DEPLOY_GAME_MODE in
+               mindmap/deploy.py before compiling the exe (app/gamemode.py)
 
 When scene.json is given, the default boot map (topics + skyline fillers) is
 never built; the file streams in through the floating progress wheel
@@ -164,7 +170,7 @@ def export_cli(scene: str | None, out: str, split: bool = False,
 def gui(scene: str | None = None, screenshot: str | None = None,
         assets: str | None = None, perf: int = 0,
         splat_lod: int | None = None, play_lod: str | None = None,
-        warmup: float = 0.0) -> int:
+        warmup: float = 0.0, game: bool = False) -> int:
     from PySide6.QtCore import QTimer
     from PySide6.QtGui import QSurfaceFormat
     from PySide6.QtWidgets import QApplication
@@ -177,6 +183,16 @@ def gui(scene: str | None = None, screenshot: str | None = None,
     app = QApplication(sys.argv[:1])
     from mindmap.app.refine_status import RefineStatus
     from mindmap.app.window import MainWindow
+    from mindmap.app import gamemode
+    from mindmap import deploy
+
+    # GAME MODE: the --game flag, or the compiled-in deploy global set before
+    # building the exe (mindmap/deploy.py) — no env var, nothing to control at
+    # the compile machine beyond editing that one line.
+    game = gamemode.resolve(game, deploy.DEPLOY_GAME_MODE)
+    if game:
+        print("[game] booting in GAME MODE: edits locked, only File > Load "
+              "Scene / Exit are available")
 
     # --play-lod REC: read the capture up front so a bad path fails before a
     # window ever opens (LodTrack is Qt-free). --warmup counts from scene-load
@@ -197,7 +213,7 @@ def gui(scene: str | None = None, screenshot: str | None = None,
     # A scene file on the CLI replaces the whole default map, so don't build
     # it at all: boot_scene=False skips the 4 topics + 1500 filler cubes and
     # open_scene() streams straight into the floating progress wheel.
-    win = MainWindow(boot_scene=scene is None)
+    win = MainWindow(boot_scene=scene is None, game_mode=game)
     win.show()
     win.refine_status = RefineStatus(win, win.viewport)     # splat LOD status-bar line
 
@@ -395,6 +411,12 @@ def main(argv: list[str] | None = None) -> int:
                     help="with --play-lod: seconds to let the loaded scene "
                          "settle (LOD ramp, caches) before playback starts "
                          "(0 = play as soon as the scene lands)")
+    ap.add_argument("--game", action="store_true",
+                    help="GAME MODE viewer boot: header banner hidden, the "
+                         "menu bar keeps only File Load Scene/Exit, all scene "
+                         "edits locked (selection + navigation stay live). "
+                         "A shipped exe can also turn this on at build time "
+                         "via DEPLOY_GAME_MODE in mindmap/deploy.py")
     args = ap.parse_args(argv)
 
     if args.lod is not None:
@@ -415,7 +437,7 @@ def main(argv: list[str] | None = None) -> int:
         return export_cli(args.scene, args.export_html, args.split,
                           args.assets, args.lod)
     return gui(args.scene, args.screenshot, args.assets, args.perf, args.lod,
-               args.play_lod, args.warmup)
+               args.play_lod, args.warmup, args.game)
 
 
 if __name__ == "__main__":

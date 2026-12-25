@@ -155,7 +155,7 @@ class Viewport(DiagMixin, LodRingsMixin, LodOsdMixin, SplatAtlasMixin, SplatBund
         self.pose_hist = PoseHistory()
         self.tour_last = None
         self.axis_marker = [0.0, 0.0]
-        # insertion-helper height: ground by default; a walk-mode splat pivot
+        # insertion-helper height: ground by default; a splat pivot click
         # floats it to the clicked splat's y (viewport_splat_pick)
         self.axis_marker_y = 0.5
         # True while the helper is FLOATED off the ground (splat pivot): Add
@@ -339,9 +339,9 @@ class Viewport(DiagMixin, LodRingsMixin, LodOsdMixin, SplatAtlasMixin, SplatBund
             self.walk.prime_look()      # seed look delta; no pan/orbit drag
             return
         x, y = e.position().x(), e.position().y()
-        if self.splat_pivot_press(e):   # walk-mode Ctrl+click splat pivot
+        if self.splat_pivot_press(e):   # Ctrl+click splat pivot (any mode)
             return
-        if e.button() == Qt.LeftButton and self.select_mode and self.gizmo.visible:
+        if e.button() == Qt.LeftButton and self.select_mode and self.gizmo.visible and not self.edit_locked:
             o, d = self._ray(x, y)
             h = self.gizmo.pick(o, d, np.array(self.camera.position()))
             if h is not None:

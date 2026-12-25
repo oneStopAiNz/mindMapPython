@@ -28,6 +28,7 @@ Primary sources: `docs/parity-spec.md` (historical recovery record),
 .venv\Scripts\python -m mindmap.app.main heavySplatsLOD.json --export-html out.html --split --lod 4  # bake bundle LOD 4 (0=finest) into a split viewer
 .venv\Scripts\python -m mindmap.app.main heavySplatsLOD.json --lod 6   # GUI boot: pin View ▸ Max Splat LOD to L6 (coarsest only) before the scene loads
 .venv\Scripts\python -m mindmap.app.main heavySplatsLOD.json --play-lod lodRecordings\lodcap_20261223_225517_mindMapPython.json --warmup 10  # open the scene, let it settle 10 s, then replay that LOD capture (§7.1a)
+.venv\Scripts\python -m mindmap.app.main scene.json --game           # GAME MODE viewer boot — edits locked, banner hidden (§6.22)
 ```
 (`src/mindmap/app/main.py`)
 
@@ -212,6 +213,15 @@ committed on that tag, so *Re-run failed jobs* cannot pick up a workflow fix
 made afterwards on `main`. Full setup/pending/troubleshooting handbook:
 **`docs/CI.md`**.
 
+**Game-mode shipping — `DEPLOY_GAME_MODE` (2026-12-25, §6.22)** — a packaged
+viewer build needs no launch flags: flip `DEPLOY_GAME_MODE = True` in
+`src/mindmap/deploy.py` **before running the build**, and every exe/app boots
+in GAME MODE (banner hidden, only File ▸ Load Scene… / Exit, edits locked). It
+is a plain compiled-in constant — deliberately not an env var or config key,
+since the compile/deploy environment is not controllable. `--game` still forces
+the mode on any build (including the editor one), and a flag-less editor build
+is unaffected when the constant stays `False`.
+
 **On-demand remote desktop — `scripts/verify_runpod.ps1` (2026-12-22)** — when
 you want to *click* the Linux build rather than trust a screenshot: flashes a
 cheap RunPod Secure GPU pod (default RTX A5000, ~$0.27/h, billed per second),
@@ -246,6 +256,10 @@ CI live in `docs/captures/2026-12-22_ci_linux_xvfb.png` and
   | LOAD | Load scene → file dialog (opens to the web corpus folder) |
   | OUTLINER | Toggles the Scene Outliner window (§2, "Scene Outliner") |
   | ATTRIBUTES | Toggles the Attribute Editor dock (§2, "Attribute Editor") |
+
+  In **GAME MODE** (`--game` / `DEPLOY_GAME_MODE`, §6.22) the whole banner is
+  hidden — and it never returns, not even through the F12 fullscreen
+  round-trip (fullscreen only restores chrome that was visible on entry).
 - **Native menu bar** (replaces the web app's blue floating-button rail, D25):
   - **File**: Save Scene… `Ctrl+S` · **Update Scene** `Ctrl+U` (overwrite the current file, archiving the old copy in `.versions/`, §10) · Load Scene… `Ctrl+O` · Go Back `Alt+Left` / Scene Home `Alt+Home` / Go Forward `Alt+Right` (§6.11) · Add 3D Assets… `Ctrl+I` (GLB + splats, §7) · **Import Video → Mind Map…** `Ctrl+Shift+V` (§6.14) · **Save Viewport Snapshot…** `F9` / **Load Snapshot + Play Video…** `F8` (§6.18) · **Load Image Plane…** (§6.19) · **Export HTML Viewer…** `Ctrl+Shift+H` (§6.13) · Exit `Ctrl+Q`
   - **Edit**: Undo `Ctrl+Z` · Redo `Ctrl+Shift+Z` · Add Topic… `Ctrl+T` · Duplicate `Ctrl+D` · Delete · **Frame Selection** `Ctrl+F` (`f`, §8) · Focus Selection (legacy, no key — §13) · **Re-Arrange Map** `Ctrl+R` (by video time) / **scene order** `Ctrl+Shift+R` (§6.15) · **Re-Arrange Map Tuning…** (spring-knob popup, §6.15) · **Camera Clipping Planes…** (§6.16) · **Image Plane…** (plane manager — opacity / visibility / replace / remove, §6.19) · **Scene Triggers…** (rule authoring dialog + live zone preview, §6.20) · Edit Text · Topic Color · **Attach Images…** `Ctrl+Shift+I` (`i`) (§6.12) · **Sub-Scene (open/create)** `Ctrl+Shift+O` (§6.10) · **Jump to Video Point** `Ctrl+Shift+B` (`v`) (§6.14)
@@ -438,7 +452,7 @@ CI live in `docs/captures/2026-12-22_ci_linux_xvfb.png` and
 | **Filler cube** | One of the 3×500 skyline towers (20×20 footprint, height 10–90, spec colors, unclamped) | yes | gizmo | `Delete`; `d` duplicates |
 | **GLB asset** | Imported 3D model (textures, mipmaps, auto ground-seating) with optional light + text label | yes (AABB) | gizmo via transform adapter | `Delete`; `d` duplicates |
 | **Image plane** | Maya-style PNG backdrop parented to the render camera (rotoscope alignment against an edited snapshot; §6.19) | **no — outliner row only** | no (camera-locked; opacity + visibility only) | `Delete` while its row is selected; undo restores |
-| **Insertion marker** | XYZ axis helper, size 80, marks where the next topic/asset is placed; can float mid-air (`axis_marker_y` + `axis_marker_floats`) after a walk-mode splat pivot — Add Topic then places AT the helper, height included | no | double-click ground to move (re-seats on the ground); Ctrl+click a splat while walking | — |
+| **Insertion marker** | XYZ axis helper, size 80, marks where the next topic/asset is placed; can float mid-air (`axis_marker_y` + `axis_marker_floats`) after a splat pivot — Add Topic then places AT the helper, height included | no | double-click ground to move (re-seats on the ground); Ctrl+click a splat (any mode) | — |
 | **Ground** | Infinite grid plane (grid.jpg, repeat 2048×8192) | yes (as "no object") | — | — |
 
 Lighting: two directional lights (pure blue + 0x002288, intensity 3), ambient
@@ -1753,6 +1767,55 @@ gating, outliner suffix + slashed glyph + signature, export drop, the full
 
 ---
 
+### 6.22 Game mode — the read-only viewer boot (`--game` / `DEPLOY_GAME_MODE`, 2026-12-25)
+
+(`app/gamemode.py`, `src/mindmap/deploy.py`, `MainWindow(game_mode=True)`)
+
+Two declaration paths, deliberately **not** env-based (the compile/deploy
+environment is not controllable):
+
+- **CLI**: `mindmapapp scene.json --game` (same on `MindMapApp.exe --game`);
+  a flagged GUI boot prints `[game] booting in GAME MODE …` first.
+- **Deploy global**: flip `DEPLOY_GAME_MODE = True` in
+  `src/mindmap/deploy.py` **before building the exe** — the constant compiles
+  into the binary, so every shipped copy boots as a viewer. The flag always
+  wins; with the flag absent and the constant `False` the app is the normal
+  editor.
+
+What changes (everything else behaves exactly as in the editor):
+
+- **The banner is gone**: the header quick-action strip is hidden for good —
+  F12 fullscreen only restores chrome that was visible on entry (§2).
+- **Menu bar pruned**: Edit / Snapshots / Transform / View / Help vanish with
+  every one of their Ctrl/Alt shortcuts, and **File keeps only Load Scene…
+  (`Ctrl+O`) and Exit (`Ctrl+Q`)**; dropped actions' shortcuts are cleared
+  explicitly so no orphaned chord can still fire.
+- **Edits locked** (`Viewport.edit_locked`, default False):
+  - bare edit keys (`w e r q +/- d Delete s l c b t k m h o i` and the
+    `F9`/`F8` snapshot save/load) answer with
+    `game mode: edits are locked (…)` in the status bar and touch nothing;
+  - the gizmo starts in pure-select and its **drag path is hard-gated** in
+    `mousePressEvent`, so no click can move/rotate/scale anything;
+  - double-click link-arrow release is inert (`release_link_arrow` refuses
+    while locked);
+  - file drag & drop onto the window is refused outright — no asset imports,
+    image attaches or video distills;
+  - the outliner / attribute-editor docks lose their last route in
+    (`Ctrl+G` / `Ctrl+M` shortcuts cleared, header buttons and View menu gone).
+- **What stays live**: click + Shift+click selection, **Ctrl+single-click splat
+  pivots** (§8/§12), fly-to + `f` frame, poses `[`/`]`, child tours, camera
+  orbit/pan/dolly, **walk mode** (`/`), `F12` fullscreen, `F7` trigger preview,
+  the diagnostics/LOD overlays (`` ` `` `*` `\` `.` `,`), `v` video jump, the
+  scene trigger engine + audio (§6.20), and **File ▸ Load Scene…**.
+- One-way per window: there is no key, menu or flag that turns game mode back
+  off — the build/flag decides.
+
+Tests: `tests/unit/test_game_mode.py` (flag/deploy resolution, CLI wiring,
+banner + menu prune + dead shortcuts, locked edit keys vs. live navigation,
+drop refusal, dock-shortcut clearing).
+
+---
+
 ## 7. GLB assets & Gaussian splats
 
 (`viewport_assets.py`, `viewport_asset_job.py`, `viewport_splats.py`, `assets/`, `AssetImportDialog`)
@@ -2642,16 +2705,20 @@ drop-in survives a re-import.
   `scene.json`. Since 2026-12-20 the mode itself travels to the HTML export
   viewer as a navigable feature (§6.13) — the viewer carries the port, not the
   app session state.
-- **Ctrl+click a splat while walking → splat pivot** — app addition
-  (2026-12-20, `app/viewport_splat_pick.py`): in walk mode, Ctrl+left-click
+- **Ctrl+click a splat → splat pivot (all camera modes since 2026-12-25;
+  walk-only when introduced 2026-12-20)** — app addition
+  (`app/viewport_splat_pick.py`): Ctrl+left-click
   ray-tests **individual Gaussians** (all visible splat captures *and* SOG LOD
   bundle chunks, using their CPU-side centre arrays) and resolves to the one
   splat face under the cursor — deliberately *not* the splat asset's root,
   which sits at the capture median. The RGB insertion helper floats to that
   exact world point (x, z on `axis_marker`, height on the new
-  `axis_marker_y`), and the point is queued as the walk-exit pivot: walking
+  `axis_marker_y`), and the orbit rig re-anchors on it: while walking the
+  point is queued as the walk-exit pivot — walking
   continues, and the *next* exit anchors the orbit rig on the splat instead of
-  the gaze ray — eye stays exactly where it stands, azimuth/elevation/distance
+  the gaze ray; outside walk mode the anchor happens **immediately**
+  (`_anchor_orbit_on`, the same no-jump math) — eye stays exactly where it
+  stands, azimuth/elevation/distance
   are solved from the splat→eye vector, so every orbit afterwards circles that
   splat. A click that hits no splat falls through to normal selection.
   **Ctrl+DOUBLE-click** does the same *and* turns the walker's head to face the
@@ -2853,6 +2920,10 @@ bar (D25). Global keys are suppressed while a popup panel is open — except
 trap (§2). They also
 keep working when the **Scene Outliner** tree holds focus — docked or floating
 the tree forwards every press to the keymap/menu chain first (§2).
+In **GAME MODE** (`--game`, §6.22) the edit rows above — `w e r q +/- d Delete
+s l c b t k m h o i`, `F9`/`F8` — answer with an "edits are locked" status and
+do nothing; navigation/selection keys (`f [ ] PageUp/Down / F12 F7 \` . , * v`)
+stay live.
 
 | Key | Action |
 |---|---|
@@ -2934,7 +3005,7 @@ viewport keys even when the gallery is open beside the 3D view.
 | Wheel | Dolly |
 | Walk mode: right-drag | Look around — cursor re-centred while the button is held (§8) |
 | Walk mode: left-click / drag | Select objects and drag the gizmo — editing stays live (§8) |
-| Walk mode: Ctrl+left-click splat | Float the insertion helper onto that **single splat face** (never the asset root) and queue it as the orbit pivot for the walk exit; while floated, **Add Topic** places the topic at the helper's height too (§7.1, §8, §6.1) |
+| Ctrl+left-click splat | **All camera modes** (2026-12-25): float the insertion helper onto that **single splat face** (never the asset root). While walking it queues the orbit pivot for the walk exit; in orbit mode the rig re-anchors on the splat immediately — eye stays put, drags circle it. While floated, **Add Topic** places the topic at the helper's height too (§7.1, §8, §6.1) |
 | Walk mode: Ctrl+double-click splat | Same pivot gesture **and** the walker turns to face the splat, then walks to it (any movement key or a look-drag takes over; arrival auto-stops). Off-height wall points: the rise/sink-and-square-up auto-walk climbs or sinks to the pivot's height and rests on its surface normal, ending orthogonal to the face (§8) |
 | Walk mode: wheel | Tune walk speed (10–1200 u/s) instead of dollying (§8) |
 | Walk mode: `+`/`=`/`-`/`_` | Step walk speed up / down (same 15% notch as the wheel) — shadows the gizmo grow/shrink keys while walking; `Ctrl+ +` / `Ctrl+ -` still resize the gizmo (§8) |
@@ -3350,7 +3421,8 @@ viewport keys even when the gallery is open beside the 3D view.
 | **Camera Clipping Planes (§6.16)**: live near/far sliders | state + clamps `src/mindmap/render/camera.py` (`set_clipping`), viewport action `app/viewport_actions.py`, modeless dialog `src/mindmap/app/clipping.py`, consumers `viewport_paint.py`/`viewport_pick.py`/`viewport_postfx.py`, tests `tests/unit/test_clipping.py` |
 | **Free Zoom (View)**: dolly clamp 100–800 → 5–20000 | state + rails `src/mindmap/render/camera.py` (`free_zoom`, `set_free_zoom`, `FREE_MIN/MAX_DISTANCE`), viewport action `app/viewport_actions.py` (`toggle_free_zoom`), menu toggle `app/menubar.py`, action `app/window.py`, tests `tests/unit/test_free_zoom.py` |
 | **Walk mode (`/`, §8)**: first-person WASD + right-drag look, editing stays live | controller + movement/speed-key filter `src/mindmap/app/walk.py` (`WalkController`, `MOVE_KEYS` + `SPEED_KEYS`), binding `app/keymap.py` (`toggle_walk`; `+`/`-` gizmo rows note the walk shadow), viewport hooks `app/viewport.py` (RMB-look branch in move, selection/gizmo still live, dblclick arrow-release, wheel→speed), handler `app/window.py`, viewer port `htmlexport/static/mm-walk.js` (§6.13), tests `tests/unit/test_walk_mode.py` + `tests/unit/test_walk_rise.py` + `tests/unit/test_keymap_contract.py` |
-| **Splat pivot gesture (§7.1/§8/§12)**: Ctrl+click picks one Gaussian face, floats the insertion helper, re-anchors the orbit on walk exit; Ctrl+double also turns to face it AND auto-walks there (off-height pivots: rise/sink-and-square-up on the face normal) | pure scan `splat_ray_hit(s)` + surface normal `splat_face_normal` + `SplatPickMixin` `src/mindmap/app/viewport_splat_pick.py`, hooks `app/viewport.py` (`mousePressEvent`/`mouseDoubleClickEvent`), exit anchor `app/walk.py` (`pivot`), gaze aim `walk.WalkController.face`, auto-walk steering `walk.WalkController.walk_to` + `step()` arrival (rise/sink mode: `pivot_normal` → `_wall` anchor, `WALK_TO_STANDOFF/_RISE`), marker height `app/viewport_paint.py` + `app/viewport_actions.py`, floated add-topic placement `render/sceneops.py` (`place_at_marker`), export `htmlexport/collect.py` + `static/mm-scene.js`; the viewer now ships the same gesture — walk port `htmlexport/static/mm-walk.js`, per-Gaussian scan `static/mm-splat.js` (§6.13)), tests `tests/unit/test_splat_pick.py` + `tests/unit/test_walk_rise.py` |
+| **Game mode (§6.22)**: `--game` / `DEPLOY_GAME_MODE` read-only viewer boot — banner hidden, File ▸ Load/Exit only, edits locked | applier `src/mindmap/app/gamemode.py` (`resolve`, `apply`, `LOCKED_ACTIONS`, menu pruning), deploy-time constant `src/mindmap/deploy.py`, CLI flag + boot print `app/main.py`, window ctor kwarg `app/window.py` (`game_mode`, drop refusal), viewport mouse gate `app/viewport.py` (`edit_locked`, default in `app/viewport_gizmo.py` `GizmoMixin`) + `app/viewport_actions.py` (`release_link_arrow`), tests `tests/unit/test_game_mode.py` |
+| **Splat pivot gesture (§7.1/§8/§12)**: Ctrl+click (any camera mode) picks one Gaussian face, floats the insertion helper, and re-anchors the orbit — immediately in orbit mode, at walk exit while walking; Ctrl+double also turns to face it AND auto-walks there (off-height pivots: rise/sink-and-square-up on the face normal) | pure scan `splat_ray_hit(s)` + surface normal `splat_face_normal` + `SplatPickMixin` (`pivot_splat_at`, `_anchor_orbit_on`) `src/mindmap/app/viewport_splat_pick.py`, hooks `app/viewport.py` (`mousePressEvent`/`mouseDoubleClickEvent`), exit anchor `app/walk.py` (`pivot`), gaze aim `walk.WalkController.face`, auto-walk steering `walk.WalkController.walk_to` + `step()` arrival (rise/sink mode: `pivot_normal` → `_wall` anchor, `WALK_TO_STANDOFF/_RISE`), marker height `app/viewport_paint.py` + `app/viewport_actions.py`, floated add-topic placement `render/sceneops.py` (`place_at_marker`), export `htmlexport/collect.py` + `static/mm-scene.js`; the viewer now ships the same gesture — walk port `htmlexport/static/mm-walk.js`, per-Gaussian scan `static/mm-splat.js` (§6.13)), tests `tests/unit/test_splat_pick.py` + `tests/unit/test_walk_rise.py` |
 | Sub-scenes (`o`): seed, folder naming, link persistence | `src/mindmap/app/subscene.py` |
 | HTML viewer export: scenes/assets/textures packing, payload, viewer | `src/mindmap/htmlexport/` (`collect.py`, `build.py`, `bake.py`, `bundle.py` — SOG LOD bake, `pack.py`, `style.py` + `static/*.js`), GUI glue `src/mindmap/app/export_html.py`, CLI `--export-html [--split] [--lod N]` / `MINDMAP_EXPORT` |
 | Image attachments: uid store, sidecar tags, search | `src/mindmap/images.py` (Qt-free), `src/mindmap/app/images_ui.py` |
