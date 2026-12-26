@@ -56,6 +56,13 @@ class WorldSpec:
     background: tuple = (0.0, 0.0, 0.0)
     fog_color: tuple = (0.0, 0.0, 0.0)
     fog_density_exp2: float = 0.002
+    # fog shape beyond the web's FogExp2 pair (Camera ▸ Fog Settings…, 2026-12-26):
+    # falloff 2.0 + opacity 1.0 + open distance window reproduce the original
+    # exp2 look EXACTLY, so scenes saved before the feature change nothing.
+    fog_falloff: float = 2.0            # exponent on (density * distance)
+    fog_opacity: float = 1.0            # strength cap of the blend factor
+    fog_min_distance: float = 0.0       # depth below which fog is fully clear
+    fog_max_distance: float = 0.0       # depth at which fog saturates (0 = open)
     height_offset_px: int = 62                  # header strip; canvas = innerH - 62
     # lights (exact table from spec §2)
     dir_light_blue_color: tuple = (0.0, 0.0, 1.0)

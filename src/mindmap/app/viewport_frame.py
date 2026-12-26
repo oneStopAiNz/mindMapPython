@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import math
 
-from mindmap.spec_constants import CAMERA, TOPIC, TWEEN
+from mindmap.spec_constants import TOPIC, TWEEN
 
 FRAME_MARGIN = 1.15       # breathing room: never park a box corner on an edge
 FRAME_MIN_DISTANCE = 2.0  # degenerate boxes still need a positive orbit radius
@@ -70,7 +70,7 @@ class FrameMixin:
         u = (math.cos(el) * math.sin(az), math.sin(el), -math.cos(el) * math.cos(az))
         x = (math.cos(az), 0.0, math.sin(az))
         y = (-math.sin(el) * math.sin(az), math.cos(el), math.sin(el) * math.cos(az))
-        tan_y = math.tan(math.radians(CAMERA.fov) / 2.0)
+        tan_y = math.tan(math.radians(cam.fov) / 2.0)
         aspect = max(self.width(), 1) / max(self.height(), 1)
         tan_x = max(tan_y * aspect, 1e-6)
         near_slack = cam.near * 1.5

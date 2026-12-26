@@ -18,7 +18,7 @@ from mindmap.app.bootscene import boot_fillers, boot_links, boot_topics
 from mindmap.entities import TopicEntity
 from mindmap.io.scene_json import decode_scene, encode_scene
 from mindmap.render.sceneops import PoseHistory
-from mindmap.spec_constants import TOPIC
+from mindmap.spec_constants import CAMERA, TOPIC
 
 
 class SceneMixin:
@@ -41,6 +41,10 @@ class SceneMixin:
             "video": getattr(self, "source_video", "") or "",
             "image_plane": getattr(self, "image_plane", None),
             "triggers": getattr(self, "triggers", None) or [],
+            # additive scene record: clip planes + focal length + fog shaping
+            # (Camera menu, 2026-12-26) — encode omits it while all-default
+            "camera_view": (self.camera_view_state()
+                            if hasattr(self, "camera_view_state") else None),
         }
         return encode_scene(state)
 
@@ -55,6 +59,15 @@ class SceneMixin:
         self.triggers = list(st.get("triggers") or [])   # §6.20 game rules
         self._hover_seek_hint = None
         self.camera.set_state(st["camera"]["position"], st["target"])
+        # Persisted camera view + fog (Camera menu, 2026-12-26): restore the
+        # clip planes / focal length / fog shaping saved with the scene. A
+        # pre-feature file decodes to the spec defaults, so this also RESETS
+        # them on every load — the viewport always matches the document.
+        cv = st.get("camera_view") or {}
+        self.camera.set_clipping(cv.get("near", CAMERA.near),
+                                 cv.get("far", CAMERA.far))
+        self.camera.set_fov(cv.get("fov", CAMERA.fov))
+        self.apply_fog_settings(cv.get("fog") or {})
         yield (0.15, "Decoding scene data")
 
         for t in st["topics"]:

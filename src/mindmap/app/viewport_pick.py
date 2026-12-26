@@ -20,7 +20,7 @@ from mindmap.render.gizmo import TransformAdapter
 from mindmap.render.matrix import look_at, perspective
 from mindmap.render.procedural import anchor_to_control, link_anchor
 from mindmap.render.sceneops import LinkHelperAdapter, ZoneAdapter
-from mindmap.spec_constants import CAMERA, TOPIC
+from mindmap.spec_constants import TOPIC
 
 
 class PickMixin:
@@ -84,8 +84,8 @@ class PickMixin:
     # ------------------------------------------------------------------ picking
     def _ray(self, x, y):
         w, h = max(self.width(), 1), max(self.height(), 1)
-        # same live clip planes as paintGL, so picks match what is rendered
-        proj = perspective(CAMERA.fov, w / h, self.camera.near, self.camera.far)
+        # same live clip planes + focal length as paintGL, so picks match what is rendered
+        proj = perspective(self.camera.fov, w / h, self.camera.near, self.camera.far)
         view = look_at(self.camera.position(), self.camera.target)
         inv = np.linalg.inv(proj @ view)
         nx, ny = x / w * 2 - 1, 1 - y / h * 2

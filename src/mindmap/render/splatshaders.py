@@ -11,7 +11,7 @@ slim attribute program) is app-side only — WebGL has no compute pre-pass to
 feed it — so it is deliberately outside that contract.
 """
 
-from mindmap.spec_constants import WORLD
+from mindmap.render.fog import FOG_GLSL
 
 
 # -----------------------------------------------------------------------------
@@ -202,11 +202,9 @@ in float v_fogd;
 in float v_fade;
 layout(location = 0) out vec4 frag;
 layout(location = 1) out vec4 fragCov;   // RT coverage channel: SAO skips these
-uniform float u_fog_off;        // View ▸ Black Fog: 1.0 defeats the exp2 fog
 uniform float u_fade;           // LOD level-switch cross-fade (1 = opaque)
 uniform vec4 u_tone;            // Tone popup: x=brightness y=gamma z=contrast w=saturation
-const vec3 FOG_COLOR = vec3({WORLD.fog_color[0]}, {WORLD.fog_color[1]}, {WORLD.fog_color[2]});
-const float FOG_DENSITY = {WORLD.fog_density_exp2};
+{FOG_GLSL}
 
 void main() {{
     // rasterizer CUDA: power = -0.5(conic.x dx^2 + conic.z dy^2) - conic.y dxdy
@@ -221,8 +219,8 @@ void main() {{
     outc = pow(max(outc, vec3(0.0)), vec3(1.0 / max(u_tone.y, 0.01)));   // gamma
     outc = mix(vec3(dot(outc, vec3(0.2126, 0.7152, 0.0722))), outc, u_tone.w);
     outc = max(outc, 0.0);
-    float fog = (1.0 - exp(-FOG_DENSITY * FOG_DENSITY * v_fogd * v_fogd)) * (1.0 - u_fog_off);
-    outc = mix(outc, FOG_COLOR, fog);
+    float fog = mindmap_fog(v_fogd);
+    outc = mix(outc, u_fog_color, fog);
     frag = vec4(outc, al);
     // Coverage channel: written as vec4(1,0,0,1) — under SRC_ALPHA blend the
     // attachment accumulates al*1 + (1-al)*prev = 1 - Π(1-alpha) EXACTLY,

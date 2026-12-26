@@ -276,11 +276,12 @@ CI live in `docs/captures/2026-12-22_ci_linux_xvfb.png` and
   editor restores it.
 - **Native menu bar** (replaces the web app's blue floating-button rail, D25):
   - **File**: Save Scene… `Ctrl+S` · **Update Scene** `Ctrl+U` (overwrite the current file, archiving the old copy in `.versions/`, §10) · Load Scene… `Ctrl+O` · Go Back `Alt+Left` / Scene Home `Alt+Home` / Go Forward `Alt+Right` (§6.11) · Add 3D Assets… `Ctrl+I` (GLB + splats, §7) · **Import Video → Mind Map…** `Ctrl+Shift+V` (§6.14) · **Save Viewport Snapshot…** `F9` / **Load Snapshot + Play Video…** `F8` (§6.18) · **Load Image Plane…** (§6.19) · **Export HTML Viewer…** `Ctrl+Shift+H` (§6.13) · **Game Mode** `F6` (checkable player/editor switch — only on a normal boot, §6.22) · Exit `Ctrl+Q`
-  - **Edit**: Undo `Ctrl+Z` · Redo `Ctrl+Shift+Z` · Add Topic… `Ctrl+T` · Duplicate `Ctrl+D` · Delete · **Lock Selected** `Ctrl+K` (selection lock — topics/GLB/splats/zones skip viewport clicks but stay outliner-selectable, §6.23) · **Frame Selection** `Ctrl+F` (`f`, §8) · Focus Selection (legacy, no key — §13) · **Re-Arrange Map** `Ctrl+R` (by video time) / **scene order** `Ctrl+Shift+R` (§6.15) · **Re-Arrange Map Tuning…** (spring-knob popup, §6.15) · **Camera Clipping Planes…** (§6.16) · **Image Plane…** (plane manager — opacity / visibility / replace / remove, §6.19) · **Scene Triggers…** (rule authoring dialog + live zone preview + condition rows + click rules, §6.20/§6.20b) · Edit Text · Topic Color · **Attach Images…** `Ctrl+Shift+I` (`i`) (§6.12) · **Sub-Scene (open/create)** `Ctrl+Shift+O` (§6.10) · **Jump to Video Point** `Ctrl+Shift+B` (`v`) (§6.14)
+  - **Edit**: Undo `Ctrl+Z` · Redo `Ctrl+Shift+Z` · Add Topic… `Ctrl+T` · Duplicate `Ctrl+D` · Delete · **Lock Selected** `Ctrl+K` (selection lock — topics/GLB/splats/zones skip viewport clicks but stay outliner-selectable, §6.23) · **Frame Selection** `Ctrl+F` (`f`, §8) · Focus Selection (legacy, no key — §13) · **Re-Arrange Map** `Ctrl+R` (by video time) / **scene order** `Ctrl+Shift+R` (§6.15) · **Re-Arrange Map Tuning…** (spring-knob popup, §6.15) · **Image Plane…** (plane manager — opacity / visibility / replace / remove, §6.19) · **Scene Triggers…** (rule authoring dialog + live zone preview + condition rows + click rules, §6.20/§6.20b) · Edit Text · Topic Color · **Attach Images…** `Ctrl+Shift+I` (`i`) (§6.12) · **Sub-Scene (open/create)** `Ctrl+Shift+O` (§6.10) · **Jump to Video Point** `Ctrl+Shift+B` (`v`) (§6.14)
+  - **Camera** (added 2026-12-26 — the clipping dialog moved here from Edit and Black Fog from View; everything on this menu **persists with the scene**, §6.16/§9): **Camera Clipping Planes…** (modeless near/far + focal-length sliders, §6.16) · **Black Fog** `Ctrl+B` (checkable depth-fog gate, §9) · **Fog Settings…** (modeless fog colour / density / falloff / opacity / min-max distance shaping, §9)
   - **Snapshots**: **Edit…** (added 2026-12-24) — popup that changes the **fade-in / fade-out** of a snapshot's video overlay: pick a snapshot PNG, set both durations, OK rewrites them into the PNG's metadata; a checkbox can also remember the pair as the values embedded by future `F9` captures (§6.18)
   - **Transform**: Translate/Rotate/Scale gizmo · **Pure Select (hide gizmo)** `q` (checkable, 2026-12-19) · Local/World space toggle `Ctrl+Shift+Q` · Gizmo Bigger `Ctrl++` · Gizmo Smaller `Ctrl+-` · Gizmo Size Reset `Ctrl+0`
 
-  - **View** (checkable, kept in sync with keyboard state): Camera Home `Ctrl+H` · **Fullscreen Viewport** `F12` (§2) · Show Link Helpers `Ctrl+L` · Select/Edit Mode `Ctrl+E` · Screen-Space Panning `Ctrl+Shift+S` · **Free Zoom** (§8) · Shadow Toggle (SAO) `Ctrl+A` · **Black Fog** `Ctrl+B` (§9) · **Splat Detail ▸ Full / Balanced / Fast / Adaptive 60 / Adaptive 120** radio (§7.1) · **Max Splat LOD ▸ No cap / L1…L6** radio — finest level loaded (§7.1a; the boot CLI `--lod N` preselects it, §1) · **Image Gallery…** `Ctrl+Shift+G` (§6.12) · **Scene Outliner** `Ctrl+G` (the checkmark mirrors the window state — closing it from its own title bar unticks it too) · **Attribute Editor** `Ctrl+M` (§2 — same checkmark-mirroring toggle-view action)
+  - **View** (checkable, kept in sync with keyboard state): Camera Home `Ctrl+H` · **Fullscreen Viewport** `F12` (§2) · Show Link Helpers `Ctrl+L` · Select/Edit Mode `Ctrl+E` · Screen-Space Panning `Ctrl+Shift+S` · **Free Zoom** (§8) · Shadow Toggle (SAO) `Ctrl+A` · **Splat Detail ▸ Full / Balanced / Fast / Adaptive 60 / Adaptive 120** radio (§7.1) · **Max Splat LOD ▸ No cap / L1…L6** radio — finest level loaded (§7.1a; the boot CLI `--lod N` preselects it, §1) · **Image Gallery…** `Ctrl+Shift+G` (§6.12) · **Scene Outliner** `Ctrl+G` (the checkmark mirrors the window state — closing it from its own title bar unticks it too) · **Attribute Editor** `Ctrl+M` (§2 — same checkmark-mirroring toggle-view action)
   - **Help**: Mouse && Shortcuts… — a controls sheet **generated live from the keymap**, so it can never drift from actual bindings; it is a scrollable dialog (screenshots: it stays fully on-screen even at the 48px font ceiling, §2 screen-fit). · **Theme Editor…** — the live theme dialog (see "Electron-style theming"): mode/accent/font controls that restyle the whole running app as you touch them, with explicit **Save to config** / **Revert** (added 2026-12-26). · **Reload Theme (config)** — re-reads `config/mindmap.json` (`ui.*`) and restyles every open window in place (added 2026-12-26, see "Electron-style theming").
 - **Electron-style theming — one stylesheet, every surface (2026-12-26)**
   (`app/theme.py` + `app/theme_qss.py` + `app/ui_surfaces.py`):
@@ -341,10 +342,10 @@ CI live in `docs/captures/2026-12-22_ci_linux_xvfb.png` and
     name labels use an ignorable horizontal policy so long text clips rather
     than shoving the dock (and window) minimum wide too.
   - **Manifest** (`app/ui_surfaces.py`): the authoritative table of all
-    pop-ups, dialogs, dockable widgets, overlay panels and chrome (33 entries:
+    pop-ups, dialogs, dockable widgets, overlay panels and chrome (34 entries:
     ColorPanel/TextPanel/TonePanel sliding cards, AddTopic/AssetImport/
     AttachImages/EntityMeta/Trigger/VideoImport/SnapshotFade dialogs,
-    modeless Clipping/Re-Arrange-Tuning/ImagePlane dialogs, Outliner +
+    modeless Clipping/Fog-Settings/Re-Arrange-Tuning/ImagePlane dialogs, Outliner +
     Attribute Editor docks, the Gallery window, the progress wheel, menus,
     header pills, status bar, and the documented exemptions — native
     QFileDialog, the GL OSD, QColorDialog internals). Every entry names the
@@ -1387,38 +1388,51 @@ Works on any scene, not just video maps.
   step (an "auto-arrange on release" checkbox skips the re-run for very
   large maps; Ctrl+R/Ctrl+Shift+R then apply the values instead). A *by
   video time / scene order* combo picks the tour mode for in-dialog runs.
-  Tuning is a render-side setting like the clipping planes (§6.16): never
-  an undo step by itself, never stored in `scene.json`; each launch starts
-  from the code defaults, and `Reset` returns to them. The zero-overlap and
+  Tuning is a render-side setting that is never an undo step; unlike the
+  camera_view record (§6.16/§9, saved with the scene since 2026-12-26) it
+  stays out of `scene.json` — each launch starts from the code defaults, and
+  `Reset` returns to them. The zero-overlap and
   narration guarantees hold at every knob position.
 
-### 6.16 Camera clipping planes (Edit ▸ Camera Clipping Planes…)
+### 6.16 Camera clipping planes + focal length (Camera ▸ Camera Clipping Planes…)
 
 The render camera's frustum near/far planes — which control how close geometry
-can get before it is sliced away and how far the depth range reaches — are
-adjustable **live** through a small modeless dialog (`app/clipping.py`).
+can get before it is sliced away and how far the depth range reaches — and the
+projection's **focal length** are adjustable **live** through a small modeless
+dialog (`app/clipping.py`, under the Camera menu since 2026-12-26).
 
-* **Sliders, not spinboxes:** *Near plane* 0.1–100.0 (0.1 steps) and *Far
-  plane* 100–10000 world units. Every slider tick rewrites `OrbitCamera.near`
-  / `.far`, so the viewport re-clips **while you drag** — and because the
-  dialog is modeless, you can orbit, dolly and double-click-fly between moves
-  to inspect the new frustum from any pose. Value labels sit beside each
-  slider; the status bar reports the effective pair.
-* **Reset button** restores the spec defaults (near 1.0 · far 1000.0,
-  `spec_constants.CAMERA`). **Close** merely hides the dialog; reopening
-  (same instance) re-syncs the sliders to the camera's current planes — a
-  programmatic `viewport.set_clipping()` is reflected too.
-* **What follows the planes:** the projection in `paintGL`
-  (`viewport_paint.py`), the pick ray (`viewport_pick.py` — so selection
-  always matches what is rendered), and the SAO post chain's `uNear`/`uFar`
-  depth-reconstruction uniforms plus its depth-cut-off (`viewport_postfx.py`).
+* **Sliders, not spinboxes:** *Near plane* 0.1–100.0 (0.1 steps), *Far plane*
+  100–10000 world units, and *Focal length* 8–140 mm on a 24 mm-tall virtual
+  sensor (`render/camera.py` converts to the vertical FOV the projection
+  uses; the label shows both, e.g. `20.8 mm · 60°`). Every slider tick
+  rewrites `OrbitCamera.near` / `.far` / `.fov`, so the viewport re-clips
+  **while you drag** — and because the dialog is modeless, you can orbit,
+  dolly and double-click-fly between moves to inspect the new frustum from
+  any pose. Value labels sit beside each slider; the status bar reports the
+  effective values.
+* **Reset button** restores the spec defaults (near 1.0 · far 1000.0 ·
+  focal 60° ≈ 20.8 mm, `spec_constants.CAMERA`). **Close** merely hides the
+  dialog; reopening (same instance) re-syncs the sliders to the camera's
+  current state — a programmatic `viewport.set_clipping()` or a scene load
+  is reflected too.
+* **What follows the planes and the focal length:** the projection in
+  `paintGL` (`viewport_paint.py`), the pick ray (`viewport_pick.py` — so
+  selection always matches what is rendered), the splat focal-pixel maths
+  (`viewport_splats.py`/`viewport_splat_pick.py`/`viewport_splat_refine.py`),
+  frame-to-fit (`viewport_frame.py`) and the SAO post chain's
+  `uNear`/`uFar` depth-reconstruction uniforms plus its depth cut-off
+  (`viewport_postfx.py`).
 * **Sanity clamps:** `OrbitCamera.set_clipping` keeps near inside
   0.01–100 and far inside 100–20000, and a pair with near ≥ far pulls the
-  near plane down to half the far plane; the dialog's ranges make that
-  unreachable through the UI.
-* **Render setting, like Black Fog (§9):** never an undo step and not stored
-  in `scene.json` — each launch starts from the spec defaults. The
-  exported HTML viewer (§6.13) also always ships the spec values.
+  near plane down to half the far plane; `set_fov` clamps to 5°–150°. The
+  dialog's ranges make the guards unreachable through the UI.
+* **Persistent since 2026-12-26:** the three values save into `scene.json`'s
+  additive `camera_view` record (§10) and LOAD restores them — a scene
+  without the key resets the camera to the spec defaults, so pre-feature
+  files behave exactly as before. They are still **never an undo step**
+  (render settings, like fog below), and `F9` snapshots embed/restore them
+  individually (§6.18). The exported HTML viewer (§6.13) still ships the
+  spec values (§13).
 
 ### 6.17 Notes · Tags · Documents (key `k` · Edit ▸ *Notes · Tags · Documents…*)
 
@@ -1490,7 +1504,8 @@ before. The PNG is an ordinary picture for every tool — what makes it a
 round-trip token is a `tEXt` chunk under the keyword **`MindMapCamera`**:
 JSON with the complete render state at capture time — `position` + `target`
 (the same shape scene.json's camera uses), `distance` / `elevation_deg` /
-`azimuth_deg`, `fov`, the `near`/`far` clip planes (§6.16), the `free_zoom` +
+`azimuth_deg`, `fov` (the live focal length since 2026-12-26, §6.16), the
+`near`/`far` clip planes (§6.16), the `free_zoom` +
 `screen_space_panning` flags, `fog` / `shadow`, `width` / `height` /
 `device_pixel_ratio`, `scene` + `video` references, an ISO `saved` stamp and
 the **`fade_seconds`** + **`fade_out_seconds`** the later replay should use
@@ -1510,7 +1525,8 @@ reads the pixels and ignores the chunk.
 projection aspect, which is why a plain restore never looked like the saved
 view). Precisely:
 
-1. clip planes, screen-pan, fog and SAO return as captured, and the mode
+1. clip planes, focal length (fov, restored since 2026-12-26), screen-pan,
+   fog and SAO return as captured, and the mode
    enters F12 (the replay waits until the viewport really covers the monitor,
    the same settle rule as capture);
    **band-yank guard**: the free-zoom band is assigned *directly* (never via
@@ -2889,10 +2905,12 @@ drop-in survives a re-import.
 - **Child tour** (`PageDown` / `PageUp`): walk the selected topic's linked
   neighbours in order, flying to each; wraps. The PageDown→PageUp double-advance
   off-by-one (spec §7.2) is faithfully reproduced.
-- **Clipping planes** (Edit ▸ *Camera Clipping Planes…*, §6.16): the near/far
-  planes live ON the camera (`OrbitCamera.near`/`.far`, spec defaults
-  1.0/1000.0) and drive paint, picking and SAO depth together; the modeless
-  slider dialog retunes them interactively. Session-only — not in `scene.json`.
+- **Clipping planes + focal length** (Camera ▸ *Camera Clipping Planes…*,
+  §6.16): the near/far planes and the vertical FOV live ON the camera
+  (`OrbitCamera.near`/`.far`/`.fov`, spec defaults 1.0/1000.0/60°) and drive
+  paint, picking, the splat focal maths and SAO depth together; the modeless
+  slider dialog retunes them interactively. Persisted with the scene in
+  `scene.json`'s `camera_view` record since 2026-12-26 (§10).
 - **Free Zoom** (View menu, checkable): swaps the spec dolly clamp
   (100–800 — web OrbitControls values kept as app defaults) for wide safety
   rails **5–20000**, so the wheel can push right up into a topic or orbit far
@@ -2993,15 +3011,24 @@ drop-in survives a re-import.
   spiral + depth-limited gaussian blur, params verbatim: intensity 0.009,
   bias −0.122, scale 3.78, kernel radius 12.87). This is what SHADOW TOGGLE
   flips; true shadow maps never rendered in the original either (spec §7.11).
-- **Black Fog (View ▸ `Ctrl+B`)** — the scene's black `FogExp2` depth fade
-  (density 0.002, `spec_constants.WORLD.fog_density_exp2`) can be switched off
-  and back on through a single `u_fog_off` uniform gate carried by every
-  fog-applying fragment program (topic boxes, 3D text, links/arrows, ground
-  grid, GLB textures, splats) — no shader rebuild, applied from `paintGL`
-  (`viewport_paint.py`). Off = distant objects keep full brightness, handy
-  when surveying a wide re-arranged map (§6.15); on = the original look.
-  It is a **render setting**: never an undo step and not stored in
-  `scene.json` (resets to on each launch).
+- **Black Fog (Camera ▸ `Ctrl+B` + Fog Settings…)** — the scene's depth fog
+  can be switched off/on through the checkable toggle, and since 2026-12-26
+  fully **shaped** from Camera ▸ *Fog Settings…* (`app/fog_dialog.py`):
+  **colour** (QColourDialog; the old bake was black-only), **density**
+  (exp2 core, 0 = none; spec 0.002), **falloff** exponent on
+  `density·distance` (2.0 = the classic `FogExp2` curve exactly; softer/harder
+  ramp), **opacity** cap of the blend factor, and a **min/max distance**
+  window (fog starts at min, saturates at max; max 0 = open-ended). Every fog
+  fragment program (topic boxes, 3D text, links/arrows, ground grid, GLB
+  textures, splats sorted + stochastic) now mixes toward the live
+  `u_fog_color` through the one shared chunk `render/fog.py::FOG_GLSL` —
+  paint fans the whole uniform set out (`_apply_fog_uniform`, skipped while
+  unchanged), so edits are live with **no shader rebuild**. The spec defaults
+  (black · 0.002 · falloff 2 · opacity 1 · window 0/open) reproduce the
+  original look to the float, and the whole record persists with the scene in
+  `camera_view` (§10): still **never an undo step**, but no longer
+  session-only — an old `scene.json` loads fog exactly as it rendered before
+  the feature.
 - Animated glitch shader (§6.8); per-topic colored point lights in the
   Lambert pass.
 - **Gaussian splat pass** (§7.1): instanced quad + texelFetch shader pair,
@@ -3102,6 +3129,20 @@ drop-in survives a re-import.
   Asset/splat manifest entries carry a plain `"locked"` bool (normalize's
   annotation whitelist) and zone trigger rules keep theirs through
   `norm_triggers` (emitted only while locked).
+- **Camera view + fog** (§6.16/§9, added 2026-12-26): the render camera's
+  clip planes, focal length and the whole fog shape save as an additive
+  top-level `"camera_view"` object — `{near, far, fov, fog:{enabled, color,
+  density, falloff, opacity, min_distance, max_distance}}` — emitted ONLY when
+  something differs from the spec defaults, so untouched files stay
+  byte-identical to pre-feature saves. `io/scene_json.norm_camera_view` /
+  `norm_fog` are TOTAL sanitiser+default-fillers on every decode (clamped
+  bands, near<far guard, colour accepted as rgb01 triple or `#rrggbb`), so a
+  missing, partial or hostile record never breaks an old scene — it simply
+  yields the spec defaults the app already rendered with. `Viewport.save_state`
+  feeds it from `camera_view_state()`; `iter_load_state` restores planes, FOV
+  and fog on every load (the document always wins), and the Camera menu tick
+  plus open dialogs follow through the `viewport.on_view_settings` hook. The
+  web app ignores the key entirely.
 - **Image attachments** (§6.12) do NOT live in `scene.json`: the pictures are
   files under `assets/images/` (the GLB folder's sibling; `MINDMAP_IMAGES_DIR`
   relocates) named by uid, and each uid has a matching `<uid>.json` sidecar
@@ -3217,7 +3258,7 @@ stay live.
 | `Ctrl+E` | Toggle select/edit mode |
 | `Ctrl+Shift+S` | Toggle screen-space panning |
 | `Ctrl+A` | Toggle SAO "shadow" |
-| `Ctrl+B` | Toggle black depth fog on/off (render setting, §9) |
+| `Ctrl+B` | Toggle black depth fog on/off (Camera menu, §9) |
 | `Ctrl+G` | Toggle the Scene Outliner window (§2) |
 | `Ctrl+M` | Toggle the Attribute Editor dock — transform fields for the selection (§2) |
 | `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Gizmo bigger / smaller / reset |
@@ -3259,6 +3300,25 @@ viewport keys even when the gallery is open beside the 3D view.
 ---
 
 ## 13. Deliberate quirks, retired features & known gaps
+
+- **Retired (2026-12-26): menu homes of the camera items.** Camera Clipping
+  Planes left **Edit** and Black Fog left **View** — both (plus the new Fog
+  Settings…) now live on the dedicated **Camera** menu (§2, §6.16, §9). The
+  `Ctrl+B` chord is unchanged; `menu_actions["fog"]` kept its key so every
+  sync route still works. Also since that day clip planes / focal length /
+  fog are **stored in `scene.json`** (`camera_view`, §10) — the old
+  "render setting, session-only, like Black Fog" rule is lifted (the
+  never-an-undo-step half still holds).
+
+- **Known gap (2026-12-26): the exported HTML viewer ignores `camera_view`.**
+  The WebGL viewer (§6.13) still builds its camera + `FogExp2` from the
+  spec-value `style_dict` (`htmlexport/style.py`), so a scene saved with
+  custom clip planes / focal length / coloured fog opens in the export with
+  the original black-fog defaults. The scene record survives for the app;
+  wiring the viewer JS is future work. Related: standalone diag scripts that
+  compile `app/shaders.py` programs without the viewport's uniform fan-out
+  now render with `u_fog_density = 0` — fog silently off (it used to bake the
+  spec constants); only affects the dev scripts, not the app.
 
 - **Retired (2026-12-26): per-widget theme stylesheets.** `HEADER_QSS`,
   `NAV_QSS`, `PANEL_BG`, `BTN_QSS`, `SWATCH_QSS`, and the dock/gallery widget
@@ -3690,7 +3750,7 @@ viewport keys even when the gallery is open beside the 3D view.
 | Edits: add/delete/duplicate, **links**, tours, camera api | `src/mindmap/app/viewport_actions.py`; selection framing (`f`, §8) `src/mindmap/app/viewport_frame.py` (`FrameMixin`: `sel_bounds`, `_frame_fit_distance`, `frame_selection`; legacy `focus_selection` stays in `viewport_actions.py`, §13); scene save/load split to `src/mindmap/app/viewport_scene.py` (`SceneMixin`, 2026-12-23, §10) |
 | **Transform gizmo api + pure selection (`q`, §6.5)** | viewport mixin `src/mindmap/app/viewport_gizmo.py` (`GizmoMixin`: `toggle_pure_select`, `gizmo_set_mode`, space + size), handle geometry/drag `src/mindmap/render/gizmo.py` (rotate rings thicken as screen-space ribbons — `LINE_WIDTH_ROTATE` px via `render/thickline.py`, 2026-12-24), bare-key rows `app/keymap.py`, menu/status actions `app/menubar.py`/`app/window_transform.py`, visibility gates in `viewport.py`/`viewport_actions.py`/`viewport_pick.py`, tests `tests/unit/test_pure_select.py` |
 | **Re-Arrange Map (§6.15)**: timestamp order + no-overlap layout | pure algorithm `src/mindmap/render/relayout.py` (networkx forest + `spring_layout` seed → AABB relax → compact → scale-out; deps `networkx`+`numpy`), tuning knobs + clamp `src/mindmap/render/spring_tuning.py`, sliders popup `src/mindmap/app/relayout_tuning.py`, viewport action + window helper `src/mindmap/app/viewport_relayout.py`, tests `tests/unit/test_relayout.py` + `tests/unit/test_relayout_tuning.py` |
-| **Camera Clipping Planes (§6.16)**: live near/far sliders | state + clamps `src/mindmap/render/camera.py` (`set_clipping`), viewport action `app/viewport_actions.py`, modeless dialog `src/mindmap/app/clipping.py`, consumers `viewport_paint.py`/`viewport_pick.py`/`viewport_postfx.py`, tests `tests/unit/test_clipping.py` |
+| **Camera Clipping Planes + focal length (§6.16, Camera menu)**: live near/far/focal sliders, persisted | state + clamps + mm↔fov conversion `src/mindmap/render/camera.py` (`set_clipping`/`set_fov`/`set_focal_length`), viewport actions `app/viewport_actions.py` (`set_clipping`) + `app/viewport_view.py` (`set_focal_length`/`set_fov`/`camera_view_state`), modeless dialog `src/mindmap/app/clipping.py`, window handlers `app/window_camera.py`, consumers `viewport_paint.py`/`viewport_pick.py`/`viewport_postfx.py`/`viewport_splat*.py`/`viewport_frame.py`, persistence `camera_view` in `io/scene_json.py`, tests `tests/unit/test_clipping.py` + `tests/compat/test_camera_view.py` |
 | **Free Zoom (View)**: dolly clamp 100–800 → 5–20000 | state + rails `src/mindmap/render/camera.py` (`free_zoom`, `set_free_zoom`, `FREE_MIN/MAX_DISTANCE`), viewport action `app/viewport_actions.py` (`toggle_free_zoom`), menu toggle `app/menubar.py`, action `app/window.py`, tests `tests/unit/test_free_zoom.py` |
 | **Walk mode (`/`, §8)**: first-person WASD + right-drag look, editing stays live | controller + movement/speed-key filter `src/mindmap/app/walk.py` (`WalkController`, `MOVE_KEYS` + `SPEED_KEYS`), binding `app/keymap.py` (`toggle_walk`; `+`/`-` gizmo rows note the walk shadow), viewport hooks `app/viewport.py` (RMB-look branch in move, selection/gizmo still live, dblclick arrow-release, wheel→speed), handler `app/window.py`, viewer port `htmlexport/static/mm-walk.js` (§6.13), tests `tests/unit/test_walk_mode.py` + `tests/unit/test_walk_rise.py` + `tests/unit/test_keymap_contract.py` |
 | **Game mode (§6.22)**: `--game` / `DEPLOY_GAME_MODE` read-only viewer + runtime F6 player switch — banner hidden, edits locked, triggers play only here | applier `src/mindmap/app/gamemode.py` (`resolve`, `apply`, `enter`/`leave`/`toggle` with a full shell snapshot restore, `LOCKED_ACTIONS`, menu pruning), deploy-time constant `src/mindmap/deploy.py`, CLI flag + boot print `app/main.py`, window ctor kwarg `app/window.py` (`game_mode`, `game_boot`, drop refusal), F6 binding `app/keymap.py` + `_F_KEYS` map + `menu_actions["game_mode"]` `app/menubar.py`, switch handler `act_game_mode` + engine arm/disarm `app/game.py` (`_game_mode_changed`), viewport mouse gate `app/viewport.py` (`edit_locked`, default in `app/viewport_gizmo.py` `GizmoMixin`) + `app/viewport_actions.py` (`release_link_arrow`) + `vp.game_zones` invisible buttons (`app/viewport_pick.py`), tests `tests/unit/test_game_mode.py` |
@@ -3717,6 +3777,6 @@ viewport keys even when the gallery is open beside the 3D view.
 | **Update Scene (`Ctrl+U`)**: overwrite + `.versions/<stem>_vNNN.json` archive + progress narration; SAVE/LOAD actions live here too (split from `window.py`) | `src/mindmap/app/scenefile.py`, tests `tests/unit/test_scene_update.py` |
 | SOG LOD bundles (`lod-meta.json`): tree index, chunk decode, viewport chunk nodes, ramp LOD | `src/mindmap/assets/sog_lod_tree.py`, `src/mindmap/assets/sog_lod.py` (chunk decode + `sample_positions` level-0 placement sample), `src/mindmap/app/viewport_splat_bundle.py`, `src/mindmap/app/viewport_splat_refine.py` (`_bundle_refine` + `block_cull_boxes` padded culling + staleness-gated `_bundle_prune_gpu` + superseded-decode `_cancel_superseded`; pure geometry split to `app/splat_lod_geom.py` under the 500-line rule, re-exported), `src/mindmap/app/viewport_splat_upload.py` (`SplatUploadMixin`: `_bundle_warm_drawn` first-exposure warm uploads + `_splat_priority_uploads`) + `src/mindmap/assets/sog_lod_rings.py` (level ramp + blend + the View ▸ Max Splat LOD window, `window_finest`, and `fit_ramp_budget` — the budget fit with searched near-pin slack), `src/mindmap/app/viewport_lod_rings.py` (overlay), `src/mindmap/app/viewport_lod_osd.py` (`\` LOD budget OSD: text panel of budget consumption + disappearance flags, `st.budget`/`st.over_budget` recorded by `_bundle_refine`, font size from config `splat.osd_font_px`, **camera+telemetry recording** while shown + `.` **playback** engine, and the programmatic `start_lod_playback` used by the boot CLI `--play-lod REC --warmup SEC` (main.py `gui()`: plays that capture after scene-load + warm-up, no live recording armed); field guide `docs/lodDiagnostics.md`), `src/mindmap/app/lod_osd_text.py` (Qt-free snapshot + panel formatter shared by live panel and replay), `src/mindmap/app/lod_recorder.py` (`LodTrack` capture file, `lodRecordings/`, `load_capture` resolver for `--play-lod`), `src/mindmap/app/lod_path.py` (world-space replay path painter) (Qt-free decoders; draw path in `viewport_splats.py`) |
 | Camera, tweens, gizmo, SAO, text geometry | `src/mindmap/render/` |
-| **Black Fog toggle (§9, View ▸ `Ctrl+B`)** | state `fog_enabled` in `app/viewport.py`, `set_fog`/`_apply_fog_uniform` in `app/viewport_paint.py`, `u_fog_off` gate in the six fog programs of `app/shaders.py`, menu + action `app/menubar.py`/`app/window.py` |
+| **Black Fog + fog shaping (§9, Camera ▸ `Ctrl+B` / Fog Settings…)** | state `fog_enabled` + `fog_color`/`fog_density`/`fog_falloff`/`fog_opacity`/`fog_*_distance` in `app/viewport.py`, `set_fog`/`set_fog_attr`/`apply_fog_settings`/`_apply_fog_uniform`/`camera_view_state` in `app/viewport_view.py`, shared chunk + uniform writer `src/mindmap/render/fog.py` (used by the six programs of `app/shaders.py`, `render/splatshaders.py` and `render/splatstoch_shaders.py`), modeless dialog `app/fog_dialog.py`, menu + actions `app/menubar.py`/`app/window_camera.py`, persistence `camera_view` in `io/scene_json.py`, tests `tests/unit/test_fog_toggle.py` + `tests/compat/test_camera_view.py` |
 | Tuning constants | `src/mindmap/spec_constants.py` |
 | Historical web spec | `docs/parity-spec.md` |

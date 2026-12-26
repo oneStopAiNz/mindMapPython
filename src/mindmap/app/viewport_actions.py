@@ -174,9 +174,11 @@ class ActionsMixin:
         return self.camera.screen_space_panning
 
     def set_clipping(self, near: float, far: float) -> tuple[float, float]:
-        """Edit ▸ Camera Clipping Planes…: retune the render camera's frustum.
-        A render setting like fog (§9) — not an undo step, not stored in
-        scene.json; paint + picking + SAO follow the new planes next frame."""
+        """Camera ▸ Camera Clipping Planes…: retune the render camera's frustum.
+        Still never an undo step (a render setting), but since 2026-12-26 it is
+        PERSISTED: save_state embeds the planes in scene.json's additive
+        `camera_view` key, and a load restores them (defaults = spec). Paint +
+        picking + SAO follow the new planes next frame."""
         eff = self.camera.set_clipping(near, far)
         self.update()
         return eff

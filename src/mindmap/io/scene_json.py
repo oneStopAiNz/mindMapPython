@@ -53,6 +53,14 @@ Verified against the real corpus (tests/compat/corpus):
      locked (topic key, asset-manifest and zone-rule entries), so untouched
      scenes keep their exact byte shape; a missing key means unlocked and
      the web ignores the flag.
+   * Additive-only extension: "camera_view" ({near, far, fov, fog:{enabled,
+     color, density, falloff, opacity, min_distance, max_distance}}) persists
+     the render camera's clip planes + focal length and the full fog shaping
+     (Camera menu, 2026-12-26). App-only record — the web ignores it and
+     rebuilds its own FogExp2 from spec values. Emitted ONLY when something
+     differs from the defaults, so untouched scenes stay byte-identical;
+     a missing or malformed key decodes to the defaults, i.e. old scenes
+     render exactly as they did before the feature existed.
 """
 
 from __future__ import annotations
@@ -182,6 +190,9 @@ def decode_scene(d: dict) -> dict:
         "video": str(d.get("video") or ""),
         # additive-only: the Maya-style camera-parented PNG backdrop (§6.19)
         "image_plane": norm_plane(d.get("image_plane")),
+        # additive-only: persisted clip planes / focal length / fog (Camera
+        # menu, 2026-12-26) — always a full record; absent key = spec defaults
+        "camera_view": norm_camera_view(d.get("camera_view")),
         "topics": [], "links": [], "fillers": [], "assets": d.get("assets") or [],
         # additive-only game rules (mindmap.game.triggers); the web ignores it,
         # old scenes without the key decode to [] exactly as before
@@ -290,6 +301,87 @@ def norm_plane(rec):
     return out
 
 
+# ------------------------------------------------- camera view + fog record
+# Defaults mirror the app: spec_constants CAMERA (near/far/fov) and
+# render/fog.py FOG_DEFAULTS (built from WORLD). render/camera.py re-clips
+# on apply and app/viewport_view.FOG_CLAMPS guards the fog knobs; this
+# sanitiser only needs to hand on sane types — TOTAL by construction.
+
+
+def camera_view_defaults() -> dict:
+    from mindmap.render.fog import FOG_DEFAULTS
+    from mindmap.spec_constants import CAMERA
+    return {"near": float(CAMERA.near), "far": float(CAMERA.far),
+            "fov": float(CAMERA.fov),
+            "fog": {k: (list(v) if isinstance(v, tuple) else v)
+                    for k, v in FOG_DEFAULTS.items()}}
+
+
+def _float_in(v, default, lo, hi):
+    f = _num_or_none(v)
+    if f is None:
+        return float(default)
+    return max(lo, min(hi, f))
+
+
+def norm_fog(rec) -> dict:
+    """Sanitise the fog half of camera_view: any shape -> full record.
+    color accepts an rgb01 triple or a '#rrggbb' string (as_rgb01); garbage
+    falls back to the WORLD default, so a hand-edited file never crashes load."""
+    d = camera_view_defaults()["fog"]
+    if not isinstance(rec, dict):
+        return d
+    out = {"enabled": bool(rec.get("enabled", d["enabled"]))}
+    try:
+        out["color"] = list(as_rgb01(rec.get("color", d["color"])))
+    except (TypeError, ValueError):
+        out["color"] = list(d["color"])
+    out["density"] = _float_in(rec.get("density"), d["density"], 0.0, 1.0)
+    out["falloff"] = _float_in(rec.get("falloff"), d["falloff"], 0.05, 8.0)
+    out["opacity"] = _float_in(rec.get("opacity"), d["opacity"], 0.0, 1.0)
+    out["min_distance"] = _float_in(rec.get("min_distance"), d["min_distance"],
+                                    0.0, 20000.0)
+    out["max_distance"] = _float_in(rec.get("max_distance"), d["max_distance"],
+                                    0.0, 20000.0)
+    return out
+
+
+def norm_camera_view(rec) -> dict:
+    """Sanitise the additive 'camera_view' record (Camera menu, 2026-12-26):
+    clip planes, vertical FOV (the dialog's focal length) and the fog shaping.
+    Missing/malformed -> spec defaults, so pre-feature scenes decode to exactly
+    the state they rendered with. The near<far guard keeps the frustum sane:
+    near >= far pulls near to half the far plane (same rule as camera.py)."""
+    d = camera_view_defaults()
+    if not isinstance(rec, dict):
+        return d
+    near = _float_in(rec.get("near"), d["near"], 0.01, 100.0)
+    far = _float_in(rec.get("far"), d["far"], 100.0, 20000.0)
+    if near >= far:
+        near = far * 0.5
+    fov = _float_in(rec.get("fov"), d["fov"], 5.0, 150.0)
+    return {"near": near, "far": far, "fov": fov, "fog": norm_fog(rec.get("fog"))}
+
+
+def camera_view_is_default(cv) -> bool:
+    """True when the record matches the spec defaults (then encode_scene omits
+    the key entirely — the byte-stability rule for additive extensions)."""
+    d = camera_view_defaults()
+    for key in ("near", "far", "fov"):
+        if abs(float(cv.get(key, d[key])) - d[key]) > 1e-9:
+            return False
+    fog, fgd = cv.get("fog") or {}, d["fog"]
+    if bool(fog.get("enabled", fgd["enabled"])) != fgd["enabled"]:
+        return False
+    for key in ("density", "falloff", "opacity", "min_distance", "max_distance"):
+        if abs(float(fog.get(key, fgd[key])) - fgd[key]) > 1e-9:
+            return False
+    if [round(float(x), 6) for x in fog.get("color", fgd["color"])] != \
+            [round(float(x), 6) for x in fgd["color"]]:
+        return False
+    return True
+
+
 # --------------------------------------------------------------------- encode
 def link_helper(start_pos, end_pos, mid_raise=10.0) -> list:
     """Curve midpoint (+y raise) matching the web sl.createLine helper anchor."""
@@ -393,6 +485,13 @@ def encode_scene(state: dict) -> dict:
     if state.get("triggers"):
         # additive-only, web ignores it: scene trigger rules (§6.20)
         out["triggers"] = norm_triggers(state["triggers"])
+    cv = norm_camera_view(state.get("camera_view"))
+    if not camera_view_is_default(cv):
+        # additive-only, web ignores it: persisted clip planes, focal length
+        # (fov) and fog shaping — the Camera menu record (2026-12-26). Omitted
+        # while everything sits on the defaults, so untouched files stay byte-
+        # identical to pre-feature saves.
+        out["camera_view"] = cv
     return out
 
 

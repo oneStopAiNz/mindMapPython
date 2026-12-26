@@ -199,8 +199,6 @@ def install_menus(window) -> dict:
         lambda: window.act_rearrange(False), shortcut="Ctrl+Shift+R")
     # spring-layout knob popup for the two items above (app/relayout_tuning.py)
     add(m, "Re-Arrange Map &Tuning…", window.act_relayout_tuning)
-    # live frustum near/far sliders for the render camera (app/clipping.py)
-    add(m, "Camera &Clipping Planes…", window.act_clipping)
     # imagePlane manager: opacity / visibility / remove (app/image_plane_ui.py §6.19)
     add(m, "&Image Plane…", window.act_image_plane)
     # scene trigger rules manager + live zone preview (app/trigger_ui.py §6.20)
@@ -217,6 +215,19 @@ def install_menus(window) -> dict:
         shortcut="Ctrl+Shift+O")
     add(m, "&Jump to Video Point\t v", window.act_jump_video,
         shortcut="Ctrl+Shift+B")
+
+    # ---- Camera: render-camera state, persisted with the scene -----------------
+    # (2026-12-26: the clipping dialog moved here from Edit and Black Fog from
+    # View; near/far/focal + the whole fog shape save into scene.json's additive
+    # camera_view record — app/window_camera.py owns the handlers.)
+    m = bar.addMenu("&Camera")
+    # live frustum near/far/focal sliders for the render camera (app/clipping.py)
+    add(m, "Camera &Clipping Planes…", window.act_clipping)
+    m.addSeparator()
+    toggles["fog"] = add(m, "Black &Fog", window.act_fog, checkable=True,
+                         shortcut="Ctrl+B", checked=vp.fog_enabled)
+    # fog shaping: colour / density / falloff / opacity / distance window
+    add(m, "Fog &Settings…", window.act_fog_settings)
 
     # ---- Snapshots: post-capture fade editing (app/snapshot_edit.py) ----------
     m = bar.addMenu("&Snapshots")
@@ -268,8 +279,8 @@ def install_menus(window) -> dict:
     toggles["shadow"] = add(m, "Shadow Toggle (&SAO)", window.act_shadow_toggle,
                             checkable=True, shortcut="Ctrl+A",
                             checked=vp.sao_enabled)
-    toggles["fog"] = add(m, "Black &Fog", window.act_fog, checkable=True,
-                         shortcut="Ctrl+B", checked=vp.fog_enabled)
+    # Black Fog moved to the Camera menu (2026-12-26) together with the fog
+    # shaping controls; toggles["fog"] is registered there.
     # Splat raster cost dial (F2/F4): fixed sub-pixel gates + adaptive modes
     # that steer the gate toward a drawn-splat budget. An exclusive
     # QActionGroup keeps the ticks honest on click, so no window-side sync.

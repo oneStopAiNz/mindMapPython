@@ -80,6 +80,8 @@ SURFACES = (
      "mindmap.app.snapshot_edit", "SnapshotFadeDialog", "base"),
     ("clipping", "Camera Clipping Planes", "modeless",
      "mindmap.app.clipping", "ClippingDialog", "base"),
+    ("fog_dialog", "Fog Settings (Camera ▸ Fog Settings…)", "modeless",
+     "mindmap.app.fog_dialog", "FogDialog", "base"),
     ("relayout_tuning", "Re-Arrange Map Tuning", "modeless",
      "mindmap.app.relayout_tuning", "RelayoutTuningDialog", "base"),
     ("controls_help", "Help ▸ Mouse && Shortcuts sheet", "dialog",

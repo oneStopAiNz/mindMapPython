@@ -3,12 +3,15 @@
 Split out of app/viewport.py to keep modules small; these strings are the
 preview-fidelity shader set (GGX/SAO replacement lives in render/sao.py).
 The f-string interpolations bake the spec constants into the sources, so
-tests/scripts can assert on the compiled text.
+tests/scripts can assert on the compiled text. The depth fog is the one
+exception: render/fog.py's FOG_GLSL chunk drives it from live uniforms
+(Camera ▸ Fog Settings…), so fog edits never rebuild a program.
 """
 
 from __future__ import annotations
 
-from mindmap.spec_constants import TOPIC, WORLD
+from mindmap.render.fog import FOG_GLSL
+from mindmap.spec_constants import TOPIC
 
 # -----------------------------------------------------------------------------
 # shaders (preview fidelity; GGX/SAO replacement in Phase 4/9)
@@ -35,16 +38,12 @@ in vec3 v_world;
 in vec3 v_normal;
 uniform vec3 u_color;
 uniform vec3 u_camera_pos;
-uniform float u_fog_off;        // View ▸ Black Fog: 1.0 defeats the exp2 fog
 uniform float uEm;
 uniform int uPlCount;
 uniform vec3 uPlPos[24];
 uniform vec3 uPlCol[24];
 out vec4 frag;
-
-const vec3 FOG_COLOR = vec3({WORLD.fog_color[0]}, {WORLD.fog_color[1]}, {WORLD.fog_color[2]});
-const float FOG_DENSITY = {WORLD.fog_density_exp2};
-
+{FOG_GLSL}
 void main() {{
     vec3 N = normalize(v_normal);
     vec3 amb = vec3(0.3333, 0.3333, 0.3333);              // AmbientLight 0x555555
@@ -68,8 +67,8 @@ void main() {{
     vec3 base = u_color * (0.55 + 0.45 * max(dot(N, vec3(0.2, 1.0, 0.4)), 0.0));
     vec3 outc = base * col + u_color * uEm;
     float depth = length(v_world - u_camera_pos);
-    float fog = (1.0 - exp(-FOG_DENSITY * FOG_DENSITY * depth * depth)) * (1.0 - u_fog_off);
-    frag = vec4(mix(outc, FOG_COLOR, fog), 1.0);
+    float fog = mindmap_fog(depth);
+    frag = vec4(mix(outc, u_fog_color, fog), 1.0);
 }}
 """
 
@@ -84,7 +83,6 @@ in vec3 v_world;
 in vec3 v_normal;
 uniform vec3 u_color;
 uniform vec3 u_camera_pos;
-uniform float u_fog_off;        // View ▸ Black Fog: 1.0 defeats the exp2 fog
 uniform float uEm;
 uniform float uSpec;
 uniform float uShin;
@@ -92,10 +90,7 @@ uniform int uPlCount;
 uniform vec3 uPlPos[24];
 uniform vec3 uPlCol[24];
 out vec4 frag;
-
-const vec3 FOG_COLOR = vec3({WORLD.fog_color[0]}, {WORLD.fog_color[1]}, {WORLD.fog_color[2]});
-const float FOG_DENSITY = {WORLD.fog_density_exp2};
-
+{FOG_GLSL}
 vec3 glint(vec3 N, vec3 L, vec3 V, vec3 lightCol, float k) {{
     vec3 H = normalize(L + V);
     return lightCol * k * max(dot(N, L), 0.0) * pow(max(dot(N, H), 0.0), uShin);
@@ -137,8 +132,8 @@ void main() {{
     }}
     outc += spec * fres * uSpec;
     float depth = length(v_world - u_camera_pos);
-    float fog = (1.0 - exp(-FOG_DENSITY * FOG_DENSITY * depth * depth)) * (1.0 - u_fog_off);
-    frag = vec4(mix(outc, FOG_COLOR, fog), 1.0);
+    float fog = mindmap_fog(depth);
+    frag = vec4(mix(outc, u_fog_color, fog), 1.0);
 }}
 """
 
@@ -158,12 +153,12 @@ FRAG_BASIC = f"""
 in vec3 v_world;
 uniform vec3 u_color;
 uniform vec3 u_camera_pos;
-uniform float u_fog_off;        // View ▸ Black Fog: 1.0 defeats the exp2 fog
 out vec4 frag;
+{FOG_GLSL}
 void main() {{
     float depth = length(v_world - u_camera_pos);
-    float fog = (1.0 - exp(-{WORLD.fog_density_exp2} * {WORLD.fog_density_exp2} * depth * depth)) * (1.0 - u_fog_off);
-    frag = vec4(mix(u_color, vec3(0.0), fog), 1.0);
+    float fog = mindmap_fog(depth);
+    frag = vec4(mix(u_color, u_fog_color, fog), 1.0);
 }}
 """
 
@@ -182,8 +177,8 @@ FRAG_GROUND = f"""
 #version 330
 in vec3 v_world;
 uniform vec3 u_camera_pos;
-uniform float u_fog_off;        // View ▸ Black Fog: 1.0 defeats the exp2 fog
 out vec4 frag;
+{FOG_GLSL}
 void main() {{
     float cell = 48.0;
     vec2 g = abs(fract(v_world.xz / cell + 0.5) - 0.5) / max(fwidth(v_world.xz / cell), 1e-5);
@@ -191,8 +186,8 @@ void main() {{
     vec3 base = vec3(0.012, 0.010, 0.13);
     vec3 col = mix(base, vec3(0.08, 0.55, 0.95), line * 0.85);
     float depth = length(v_world - u_camera_pos);
-    float fog = (1.0 - exp(-{WORLD.fog_density_exp2} * {WORLD.fog_density_exp2} * depth * depth)) * (1.0 - u_fog_off);
-    frag = vec4(mix(col, vec3(0.0), fog), 1.0);
+    float fog = mindmap_fog(depth);
+    frag = vec4(mix(col, u_fog_color, fog), 1.0);
 }}
 """
 
@@ -295,7 +290,6 @@ in vec3 v_normal;
 in vec2 v_uv;
 uniform vec3 u_color;
 uniform vec3 u_camera_pos;
-uniform float u_fog_off;        // View ▸ Black Fog: 1.0 defeats the exp2 fog
 uniform sampler2D uTex;
 uniform int uUseTex;
 uniform vec4 u_tone;            // Tone popup: y=gamma z=contrast w=saturation (x rides u_color)
@@ -303,8 +297,7 @@ uniform int uPlCount;
 uniform vec3 uPlPos[24];
 uniform vec3 uPlCol[24];
 out vec4 frag;
-
-const float FOG_DENSITY = {WORLD.fog_density_exp2};
+{FOG_GLSL}
 void main() {{
     vec3 N = normalize(v_normal);
     vec3 albedo = u_color;
@@ -334,8 +327,8 @@ void main() {{
     outc = pow(max(outc, vec3(0.0)), vec3(1.0 / max(u_tone.y, 0.01)));
     outc = mix(vec3(dot(outc, vec3(0.2126, 0.7152, 0.0722))), outc, u_tone.w);
     float depth = length(v_world - u_camera_pos);
-    float fog = (1.0 - exp(-FOG_DENSITY * FOG_DENSITY * depth * depth)) * (1.0 - u_fog_off);
-    frag = vec4(mix(outc, vec3(0.0), fog), alpha);
+    float fog = mindmap_fog(depth);
+    frag = vec4(mix(outc, u_fog_color, fog), alpha);
 }}
 """
 

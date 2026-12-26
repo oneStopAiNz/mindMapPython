@@ -70,7 +70,7 @@ def build_meta(camera, *, scene="", video="", fade_seconds=None,
         "distance": float(camera.distance),
         "elevation_deg": math.degrees(float(camera.elevation)),
         "azimuth_deg": math.degrees(float(camera.azimuth)),
-        "fov": float(CAMERA.fov), "near": float(camera.near),
+        "fov": float(getattr(camera, "fov", CAMERA.fov)), "near": float(camera.near),
         "far": float(camera.far),
         "free_zoom": bool(camera.free_zoom),
         "screen_space_panning": bool(camera.screen_space_panning),
@@ -165,6 +165,8 @@ def apply_meta(viewport, meta: dict, animate: bool = False) -> list[str]:
     near, far = meta.get("near"), meta.get("far")
     if near is not None and far is not None:
         c.set_clipping(float(near), float(far))
+    if "fov" in meta and hasattr(c, "set_fov"):
+        c.set_fov(float(meta["fov"]))       # focal length rode the capture too
     if "screen_space_panning" in meta:
         c.screen_space_panning = bool(meta["screen_space_panning"])
     if "fog" in meta and hasattr(viewport, "set_fog"):

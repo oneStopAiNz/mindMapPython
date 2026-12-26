@@ -52,7 +52,6 @@ from mindmap.app.viewport_splats import SPLAT_NEAR
 from mindmap.app.walk import WALK_PIVOT, WALK_TO_RISE
 from mindmap.assets.splat_math import qrot_wxyz
 from mindmap.render.matrix import look_at, perspective
-from mindmap.spec_constants import CAMERA
 
 #: rows per numpy chunk (bounds the f8 scratch to ~24 MB)
 PICK_CHUNK = 1 << 20
@@ -202,7 +201,7 @@ class SplatPickMixin:
         """Same focal the paint/sort passes use (device-pixel heights)."""
         ctx = getattr(self, "ctx", None)
         vh = ctx.viewport[3] if ctx is not None else self.height()
-        return 0.5 * float(vh) / math.tan(math.radians(CAMERA.fov) / 2.0)
+        return 0.5 * float(vh) / math.tan(math.radians(self.camera.fov) / 2.0)
 
     def _splat_pick_sources(self):
         """Every splat the user can actually see right now, as
@@ -295,7 +294,7 @@ class SplatPickMixin:
     def _splat_screen_px(self, p):
         """World point -> viewport pixel through the exact matrices _ray
         inverts, so the error figure always describes the same pick math."""
-        proj = perspective(CAMERA.fov, max(self.width(), 1) / max(self.height(), 1),
+        proj = perspective(self.camera.fov, max(self.width(), 1) / max(self.height(), 1),
                            self.camera.near, self.camera.far)
         view = look_at(self.camera.position(), self.camera.target)
         clip = proj @ view @ np.array([p[0], p[1], p[2], 1.0], "f8")

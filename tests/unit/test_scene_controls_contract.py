@@ -49,6 +49,10 @@ def test_world_fog_background_and_offset():
     assert WORLD.background == (0.0, 0.0, 0.0)
     assert WORLD.fog_color == (0.0, 0.0, 0.0)
     assert WORLD.fog_density_exp2 == 0.002
+    # fog shaping defaults (Camera ▸ Fog Settings…, 2026-12-26) reproduce the
+    # classic exp2-black look: falloff 2, full opacity, open distance window
+    assert WORLD.fog_falloff == 2.0 and WORLD.fog_opacity == 1.0
+    assert WORLD.fog_min_distance == 0.0 and WORLD.fog_max_distance == 0.0
     assert WORLD.height_offset_px == 62  # canvas height = innerHeight - 62
 
 

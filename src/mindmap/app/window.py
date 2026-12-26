@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
 )
 
 from mindmap.app import header
-from mindmap.app.clipping import ClippingDialog
 from mindmap.app.relayout_tuning import RelayoutTuningDialog
 from mindmap.app.color_popup import ColorPopupMixin
 from mindmap.app.dialogs import (AddTopicDialog, AssetImportDialog, ColorPanel,
@@ -48,6 +47,7 @@ from mindmap.app.subscene import SubSceneMixin
 from mindmap.app.text_popup import TextPopupMixin
 from mindmap.app.tone_popup import TonePanel, TonePopupMixin
 from mindmap.app.trigger_ui import TriggerUIMixin
+from mindmap.app.window_camera import CameraMenuMixin
 from mindmap.app.window_edit import WindowEditMixin
 from mindmap.app.videoimport import VideoImportMixin, is_video_path
 from mindmap.app.viewport import Viewport
@@ -69,7 +69,7 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
                  ExportHtmlMixin,
                  VideoImportMixin, RelayoutUIMixin, FullscreenMixin,
                  SnapshotMixin, TransformActionsMixin, WindowEditMixin,
-                 TriggersMixin, TriggerUIMixin, PanelGeometryMixin):
+                 CameraMenuMixin, TriggersMixin, TriggerUIMixin, PanelGeometryMixin):
     def __init__(self, boot_scene=True, game_mode=False):
         """boot_scene=False: start empty (CLI scene-file mode, main.py) — the
         default map is never built, and open_scene() streams into the
@@ -116,7 +116,8 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
             _p.hide()
         self._popup_open = False
         self._edit_open = False              # viewport undo scope held by a popup
-        self._clip_dlg = None                # Edit ▸ Clipping Planes… dialog (modeless)
+        self._clip_dlg = None              # Camera ▸ Clipping Planes… dialog (modeless)
+        self._fog_dlg = None               # Camera ▸ Fog Settings… dialog (modeless)
         self._spring_dlg = None              # Edit ▸ Re-Arrange Map Tuning… (modeless)
         self._color_backup = None            # (base colour, overrides) for Cancel
         self._tone_backup = None             # (brightness, gamma, contrast, sat)
@@ -151,6 +152,9 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
         self.menu_actions = install_menus(self)
         self.viewport.on_history = self._sync_history_actions
         self._sync_history_actions()
+        # Camera menu follow-up (2026-12-26): scene loads / dialog edits move
+        # fog + camera_view state without a menu click — re-tick and resync.
+        self.viewport.on_view_settings = self._sync_camera_ui
 
         # ---- keymap ------------------------------------------------------------
         self.keymap = Keymap()
@@ -354,12 +358,6 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
         self._sync_menu("shadow", on)
         self.set_status(f"SAO ambient occlusion {'ON' if on else 'OFF'} (composer pass 1)")
 
-    def act_fog(self):
-        """View ▸ Black Fog (Ctrl+B): gate the exp2 depth fog everywhere."""
-        on = self.viewport.set_fog(not self.viewport.fog_enabled)
-        self._sync_menu("fog", on)
-        self.set_status(f"black fog {'ON' if on else 'OFF'}")
-
     def act_add_topic(self):
         dlg = AddTopicDialog(self)
         if dlg.exec() == AddTopicDialog.Accepted:
@@ -418,19 +416,6 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
         target = self.viewport.focus_selection()
         if target is not None:
             self.set_status(f"focus {target} (pose recorded)")
-
-    def act_clipping(self):
-        """Edit ▸ Camera Clipping Planes…: modeless near/far sliders that
-        retune the render camera live (app/clipping.py). One instance per
-        window — reopening re-syncs it to the planes the sliders last set."""
-        if self._clip_dlg is None:
-            self._clip_dlg = ClippingDialog(self.viewport, self)
-        self._clip_dlg.sync()
-        self._clip_dlg.show()
-        self._clip_dlg.raise_()
-        self._clip_dlg.activateWindow()
-        c = self.viewport.camera
-        self.set_status(f"clipping: near {c.near:g} · far {c.far:g}")
 
     def act_relayout_tuning(self):
         """Edit ▸ Re-Arrange Map Tuning…: modeless networkx spring-knob

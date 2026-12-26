@@ -23,6 +23,7 @@ import numpy as np
 
 import moderngl
 
+from mindmap.render.fog import set_fog_uniforms
 from mindmap.render.matrix import mb
 from mindmap.render.splatgpu import _depth_mask, _set
 from mindmap.render.splatshaders import VERT_SPLAT_ATTR
@@ -171,8 +172,7 @@ class StochRenderer:
             _set(p, "u_viewport", value=(float(vw), float(vh)))
             _set(p, "u_w_attr", value=atlas.w_attr)
             _set(p, "u_seed", value=float(self.seed))
-            _set(p, "u_fog_off",
-                 value=0.0 if getattr(vp, "fog_enabled", True) else 1.0)
+            set_fog_uniforms(p, vp)         # full fog set (render/fog.py)
             _set(p, "u_tone", value=tuple(float(t) for t in tone))
             draw.fade_uniform(p, sorted(fade_ranges, key=lambda r: r[0]))
             self.stoch_fbo.use()

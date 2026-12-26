@@ -34,7 +34,6 @@ from mindmap.render.splatsort import (kept_count, sort_depths, sort_order,
                                       view_resort_needed, visible_mask)
 from mindmap.render.splatgpu import SplatGpu
 from mindmap.entities import tone_vec
-from mindmap.spec_constants import CAMERA
 
 SPLAT_PUMP_BYTES = 6 << 20        # per-frame decode budget (~6 MB)
 SPLAT_PUMP_GRAIN = 1 << 20        # step() chunk within that budget (~3 ms each)
@@ -358,7 +357,7 @@ class SplatMixin:
         depth = -(centers @ view[2, :3] + view[2, 3])       # far first
         order_i = self._bundle_order(nodes, centers, halves, np.argsort(-depth), eye)
         vx, vy, vw, vh = self.ctx.viewport
-        focal = 0.5 * vh / np.tan(np.radians(CAMERA.fov) / 2.0)
+        focal = 0.5 * vh / np.tan(np.radians(self.camera.fov) / 2.0)
         drawn = 0
         if self._atlas_mirror(nodes, frame):
             self.update()               # atlas streaming keeps repainting

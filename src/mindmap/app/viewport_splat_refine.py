@@ -56,7 +56,6 @@ from mindmap.assets.sog_lod_rings import (boundary_radii, fit_ramp_budget,
                                           ramp_total)
 from mindmap.assets.splat_order import separating_order
 from mindmap.render.splatsort import view_resort_needed
-from mindmap.spec_constants import CAMERA
 
 REFINE_INFLIGHT = 16     # concurrent Stage B decodes per bundle (2 x the pool)
 REFINE_INFLIGHT_MOVING = 3   # ... while the camera moves: decode threads share the
@@ -117,9 +116,9 @@ class SplatRefineMixin:
             dist = block_distances(st, model, eye)         # ranking: nearest face of the true box
             st.visible = vis
             scale = float(np.linalg.norm(model[:3, :3][:, 0]))
-            focal = (float(vh) * 0.5) / math.tan(math.radians(CAMERA.fov) * 0.5)
+            focal = (float(vh) * 0.5) / math.tan(math.radians(self.camera.fov) * 0.5)
             st.prio = block_priority(centers, halves, eye, view_forward(view),
-                                     CAMERA.fov, vh)
+                                     self.camera.fov, vh)
             r_ref = st.r_ref if st.r_ref is not None else np.ones(st.blocks.n)
             cap = self.splat_lod_max_level      # View ▸ Max Splat LOD (None = open)
             # Behind-camera LOD penalty (supersplat-viewer lodBehindPenalty):

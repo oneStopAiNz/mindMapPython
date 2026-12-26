@@ -18,7 +18,7 @@ The vertex stage is the shared VERT_SPLAT_ATTR (the P2c baked attribute row), so
 the stochastic pass reuses the dense prep bake; only the order is dropped.
 """
 
-from mindmap.spec_constants import WORLD
+from mindmap.render.fog import FOG_GLSL
 
 # Stochastic coverage fragment. Varyings match VERT_SPLAT_ATTR exactly.
 FRAG_STOCH = f"""
@@ -31,10 +31,8 @@ in float v_fogd;
 in float v_fade;
 layout(location = 0) out vec4 frag;
 uniform float u_seed;             // per-frame hash seed (independent samples)
-uniform float u_fog_off;
 uniform vec4 u_tone;
-const vec3 FOG_COLOR = vec3({WORLD.fog_color[0]}, {WORLD.fog_color[1]}, {WORLD.fog_color[2]});
-const float FOG_DENSITY = {WORLD.fog_density_exp2};
+{FOG_GLSL}
 
 float hash12(vec2 p) {{
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -57,8 +55,8 @@ void main() {{
     outc = pow(max(outc, vec3(0.0)), vec3(1.0 / max(u_tone.y, 0.01)));
     outc = mix(vec3(dot(outc, vec3(0.2126, 0.7152, 0.0722))), outc, u_tone.w);
     outc = max(outc, 0.0);
-    float fog = (1.0 - exp(-FOG_DENSITY * FOG_DENSITY * v_fogd * v_fogd)) * (1.0 - u_fog_off);
-    outc = mix(outc, FOG_COLOR, fog);
+    float fog = mindmap_fog(v_fogd);
+    outc = mix(outc, u_fog_color, fog);
     frag = vec4(outc, 1.0);        // opaque kept sample (a=1 marks coverage)
 }}
 """

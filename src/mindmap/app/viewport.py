@@ -21,6 +21,7 @@ setup and the Qt event handlers. The rest arrives via mixins:
     viewport_actions.py camera tweens, map edits, per-frame pump
     viewport_frame.py  'f' fit-the-selection framing (replaces deprecated focus fly)
     viewport_scene.py  scene save/load (staged) + boot map rebuild (§6.20 rules)
+    viewport_view.py   fog state + camera_view record (Camera menu, §6.16/§9)
     image_plane.py      imagePlane entity — camera-locked PNG backdrop pass (§6.19)
     viewport_relayout.py Edit ▸ Re-Arrange Map (§6.15)
     walk.py              '/' first-person walk mode (WASD + mouse look)
@@ -73,6 +74,7 @@ from mindmap.app.viewport_splat_pick import SplatPickMixin
 from mindmap.app.viewport_splat_stoch import StochMixin
 from mindmap.app.viewport_splat_upload import SplatUploadMixin
 from mindmap.app.viewport_splats import SplatMixin
+from mindmap.app.viewport_view import ViewMixin
 from mindmap.app.walk import WalkController
 from mindmap.assets.gpu_cache import GpuCache
 from mindmap.config import (splat_atlas, splat_gpu_cache_bytes, splat_lod_bundles,
@@ -80,6 +82,7 @@ from mindmap.config import (splat_atlas, splat_gpu_cache_bytes, splat_lod_bundle
                             splat_lod_density, splat_sh_degree)
 from mindmap.entities import TopicEntity
 from mindmap.render.camera import OrbitCamera
+from mindmap.render.fog import set_fog_uniforms
 from mindmap.render.gizmo import Gizmo
 from mindmap.render.procedural import arrow as _arrow, box_edges as _box_edges
 from mindmap.render.procedural import catmull as _catmull, cube_geometry as _cube_geometry
@@ -88,6 +91,7 @@ from mindmap.render.sao import (FRAG_BLUR, FRAG_COMPOSITE, FRAG_SAO, VERT_QUAD,
 from mindmap.render.sceneops import PoseHistory
 from mindmap.render.tween import TweenSystem
 from mindmap.render.typeface import TypeFace
+from mindmap.spec_constants import WORLD
 __all__ = [
     "Viewport", "boot_topics", "boot_links", "boot_fillers",
     "VERT_LAMBERT", "FRAG_LAMBERT", "FRAG_TEXT", "VERT_BASIC", "FRAG_BASIC",
@@ -102,7 +106,7 @@ class Viewport(DiagMixin, LodRingsMixin, LodOsdMixin, SplatAtlasMixin, SplatBund
                SplatMixin, SplatPickMixin, AssetJobMixin, AssetMixin,
                 PostFxMixin, PaintMixin, OverlayMixin, ImagePlaneMixin,
                OutlineMixin, PickMixin, RelayoutMixin, ActionsMixin, SceneMixin,
-               FrameMixin, MetaMixin,
+               ViewMixin, FrameMixin, MetaMixin,
                GizmoMixin, HistoryMixin, ZonePreviewMixin, QOpenGLWidget):
     # Every selection flip (pick click, outliner row, undo restore) funnels
     # through _set_selection, which emits this — app/outliner.py syncs on it.
@@ -125,6 +129,7 @@ class Viewport(DiagMixin, LodRingsMixin, LodOsdMixin, SplatAtlasMixin, SplatBund
         fmt.setProfile(QSurfaceFormat.CoreProfile)
         QSurfaceFormat.setDefaultFormat(fmt)
         self.on_status = on_status or (lambda msg: None)
+        self.on_view_settings = None   # window syncs Camera menu/dialogs here
         self.ctx: moderngl.Context | None = None
         self.camera = OrbitCamera()
         self.tweens = TweenSystem()
@@ -162,7 +167,16 @@ class Viewport(DiagMixin, LodRingsMixin, LodOsdMixin, SplatAtlasMixin, SplatBund
         # Topic then places the topic AT the helper, height included.
         self.axis_marker_floats = False
         self.sao_enabled = True
-        self.fog_enabled = True       # View ▸ Black Fog (§9): exp2 depth fog
+        self.fog_enabled = True       # Camera ▸ Black Fog (§9): exp2 depth fog
+        # Fog shape (Camera ▸ Fog Settings…, 2026-12-26): live render settings
+        # mirrored by render/fog.py's uniforms; scene.json `camera_view` restores
+        # them per scene, absent key = these spec defaults (old scenes unchanged).
+        self.fog_color = list(WORLD.fog_color)
+        self.fog_density = WORLD.fog_density_exp2
+        self.fog_falloff = WORLD.fog_falloff
+        self.fog_opacity = WORLD.fog_opacity
+        self.fog_min_distance = WORLD.fog_min_distance
+        self.fog_max_distance = WORLD.fog_max_distance
         self._u_time = 0.0
         # ---- video-distill seek (§6.14): source path + scene folder (set on load)
         self.source_video = ""
@@ -294,8 +308,7 @@ class Viewport(DiagMixin, LodRingsMixin, LodOsdMixin, SplatAtlasMixin, SplatBund
                     vertex_shader=VERT_SPLAT_ATTR,
                     fragment_shader=FRAG_SPLAT)
                 self.p_splat_attr["u_tex_attr"].value = 0
-                self.p_splat_attr["u_fog_off"].value = \
-                    0.0 if self.fog_enabled else 1.0
+                set_fog_uniforms(self.p_splat_attr, self)
             except Exception:                      # noqa: BLE001 — optional
                 self.p_splat_attr = None
         v, n = _cube_geometry()
