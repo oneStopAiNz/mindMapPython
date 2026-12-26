@@ -27,6 +27,7 @@ EYE = (0.0, 0.0, 500.0)
 
 class _Cam:
     near, far = CAMERA.near, 2000.0
+    fov = CAMERA.fov          # _ray reads the live focal length (Camera menu, §6.16)
 
     def __init__(self):
         self.target = [0.0, 0.0, 0.0]
