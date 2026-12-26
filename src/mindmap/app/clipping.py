@@ -29,6 +29,7 @@ FAR_LO, FAR_HI = 100, 10000           # whole world units
 class ClippingDialog(QDialog):
     def __init__(self, viewport, parent=None):
         super().__init__(parent)
+        self.setObjectName("clippingDialog")   # themed by the app-wide sheet
         self.viewport = viewport
         self.setWindowTitle("Camera clipping planes")
         self.setModal(False)
@@ -55,7 +56,7 @@ class ClippingDialog(QDialog):
         lay.addWidget(self.far_label, 1, 2)
         hint = QLabel("The viewport re-clips live while you drag; orbit or dolly\n"
                       "in the meantime to inspect the frustum from any pose.")
-        hint.setStyleSheet("color:#8aa;")
+        hint.setObjectName("formHint")        # muted colour from the theme sheet
         lay.addWidget(hint, 2, 0, 1, 3)
         bb = QDialogButtonBox(QDialogButtonBox.Reset | QDialogButtonBox.Close)
         bb.button(QDialogButtonBox.Reset).clicked.connect(self.reset)

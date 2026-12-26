@@ -40,7 +40,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
-    QHBoxLayout, QTreeWidget,
+    QHBoxLayout, QSizePolicy, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget, QLabel,
 )
 
@@ -54,6 +54,7 @@ from mindmap.app.outline_data import (
     display_name, one_line, row_visual, scene_signature, shade_parent,
     style_tree_columns, topic_badge,
 )
+from mindmap.app import theme as _theme
 from mindmap.app.outline_view import _GlyphDelegate, _OutlineTree
 
 
@@ -89,6 +90,12 @@ class OutlinePanel(QWidget):
         self.count_label.setObjectName("outlineFoot")
         hint = QLabel("click = select · dbl-click = fly · ▶ seeks video", self)
         hint.setObjectName("outlineFoot")
+        # Big ui.font_px must not push the dock (and through it the whole
+        # window's minimum width) past the screen: the footer labels may
+        # clip instead of demanding their full text width.
+        for lab in (self.count_label, hint):
+            lab.setMinimumWidth(0)
+            lab.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         row.addWidget(self.count_label)
         row.addStretch(1)
         row.addWidget(hint)
@@ -130,7 +137,7 @@ class OutlinePanel(QWidget):
         f.setBold(True)
         f.setLetterSpacing(QFont.AbsoluteSpacing, 0.6)
         it.setFont(2, f)
-        it.setForeground(2, QColor("#7f8b99"))
+        it.setForeground(2, QColor(_theme.current().text_muted))
         it.setFlags(it.flags() & ~Qt.ItemIsSelectable)
         it.setData(0, R_DESC, ("group", kind))
         shade_parent(it)
@@ -157,11 +164,12 @@ class OutlinePanel(QWidget):
             if tip:
                 it.setToolTip(4, tip)
         if muted:
+            dim = QColor(_theme.current().text_dim)
             for col in (2, 3):
                 f = QFont(it.font(col))
                 f.setItalic(True)
                 it.setFont(col, f)
-                it.setForeground(col, QColor("#6b7480"))
+                it.setForeground(col, dim)
         self._index[desc] = it
         return it
 

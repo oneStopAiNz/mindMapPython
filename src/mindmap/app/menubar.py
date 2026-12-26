@@ -15,9 +15,8 @@ Conventions:
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt  # noqa: F401 — chords/menus documented through Qt semantics
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
-from PySide6.QtWidgets import QMessageBox
 
 MOUSE_ROWS = (
     ("Left-drag", "pan across the ground plane"),
@@ -332,6 +331,10 @@ def install_menus(window) -> dict:
     # ---- Help -------------------------------------------------------------------
     m = bar.addMenu("&Help")
     add(m, "Mouse && Shortcuts…", window.show_controls_help)
+    from mindmap.app.theme_editor import ThemeEditorDialog
+    add(m, "Theme Editor…",
+        lambda: ThemeEditorDialog(window).exec())
+    add(m, "Reload Theme (config)", window.act_reload_theme)
     return toggles
 
 
@@ -349,13 +352,26 @@ def sync_splat_lod_cap(window, cap) -> None:
 
 
 def show_controls_dialog(parent) -> None:
-    box = QMessageBox(parent)
+    """Help sheet — a scrollable QTextBrowser dialog, not a QMessageBox:
+    the keymap list is tall, and at big ui.font_px it must overflow INSIDE
+    the window (app/fit.py never re-hosts Qt self-layout boxes)."""
+    from PySide6.QtWidgets import QDialog, QTextBrowser, QVBoxLayout
+    from PySide6.QtGui import QGuiApplication
+    box = QDialog(parent)
+    box.setObjectName("controlsDialog")
     box.setWindowTitle("MindMap — mouse & keyboard")
-    box.setTextFormat(Qt.RichText)
-    box.setText("<h3>Mouse</h3><p>Left-drag pans, <b>middle-drag pans up/down</b>, "
-                "right-drag orbits, wheel zooms, double-click flies.</p>"
-                "<h3>Undo / Redo</h3><p><b>Ctrl+Z</b> / <b>Ctrl+Shift+Z</b> — every "
-                "scene edit (moves, rotations, scales, deletes, text, colours, "
-                "links, imports) is one step.</p>"
-                "<h3>Keyboard</h3>" + controls_html())
+    lay = QVBoxLayout(box)
+    view = QTextBrowser(box)
+    view.setOpenExternalLinks(False)
+    view.setText("<h3>Mouse</h3><p>Left-drag pans, <b>middle-drag pans up/down</b>, "
+                 "right-drag orbits, wheel zooms, double-click flies.</p>"
+                 "<h3>Undo / Redo</h3><p><b>Ctrl+Z</b> / <b>Ctrl+Shift+Z</b> — every "
+                 "scene edit (moves, rotations, scales, deletes, text, colours, "
+                 "links, imports) is one step.</p>"
+                 "<h3>Keyboard</h3>" + controls_html())
+    lay.addWidget(view)
+    screen = (parent.screen() if parent is not None else None) \
+        or QGuiApplication.primaryScreen()
+    avail = screen.availableGeometry()
+    box.resize(min(760, avail.width() - 80), min(640, avail.height() - 80))
     box.exec()

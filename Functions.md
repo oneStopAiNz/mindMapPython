@@ -72,7 +72,11 @@ repo sets it to `true`. `splat.atlas` (`"auto"|"off"|"draw"|"check"`, default
 bundles are on — one shared texture set, one dense survivor sort and one
 attribute-baked draw for all bundle chunks, no per-record copies — `"check"`
 mirrors + verifies while the classic path draws, `"off"` is the classic path.
-`MINDMAP_CONFIG=path.json` loads a different file. **Frozen (packaged) builds**
+`MINDMAP_CONFIG=path.json` loads a different file. The **`ui.*` keys**
+(`ui.theme` `dark|light`, `ui.accent` `#rrggbb`, `ui.font_family`, `ui.font_px`
+9–48) configure the whole application chrome — one stylesheet, every surface —
+full field guide in §2 "Electron-style theming"; they apply at boot and through
+**Help ▸ Reload Theme** without a restart. **Frozen (packaged) builds**
 read `config/mindmap.json` **beside the exe / beside `MindMapApp.app`** instead
 of any repo layout — the build scripts ship the repo's copy there (2026-12-22;
 before that a packaged exe silently ran on defaults, which kept `lod_bundles`
@@ -108,6 +112,10 @@ holding the survivor target so the frame rate stays up; §7.1),
 `MINDMAP_SPLAT_STOCH=1` (boot the EXPERIMENTAL stochastic splat renderer — P6,
 `render/splatstoch.py`; sort-free opaque depth-tested quads with probabilistic alpha
 coverage + temporal accumulation, opt-in, default OFF; §7.1b),
+`MINDMAP_THEME=dark|light`, `MINDMAP_ACCENT=#rrggbb`, `MINDMAP_FONT_PX=9..48`,
+`MINDMAP_FONT_FAMILY=<name>` (one-run overrides of the matching `ui.*` config
+keys — the chrome theme, see §2 "Electron-style theming"; invalid values stop
+startup with a clear error, same rule as every other config key),
 `MINDMAP_SPLAT_TIMER=1` (opts INTO the GL_TIME_ELAPSED stage-timer queries —
 the `splat_sort_gpu_ms`/`splat_draw_gpu_ms` stats — which are OFF by default
 because open query pairs turn a recoverable desktop GPU hiccup into a process
@@ -243,9 +251,10 @@ CI live in `docs/captures/2026-12-22_ci_linux_xvfb.png` and
 
 ## 2. Window & UI surfaces
 
-(`src/mindmap/app/window.py`, `menubar.py`, `dialogs.py`, `slides.py`, `loading.py`, `scenenav.py`, `scenefile.py`)
+(`src/mindmap/app/window.py`, `menubar.py`, `dialogs.py`, `slides.py`, `loading.py`, `scenenav.py`, `scenefile.py`, `header.py`, `fit.py`)
 
-- **Title bar**: "MindMap Example", default size 1280×760, dark theme (QSS).
+- **Title bar**: "MindMap Example", default size 1280×760; all window chrome is
+  painted by the config-driven theme (see "Electron-style theming" below).
 - **Header quick-action strip** (top of window):
   | Button | What it does |
   |---|---|
@@ -272,7 +281,79 @@ CI live in `docs/captures/2026-12-22_ci_linux_xvfb.png` and
   - **Transform**: Translate/Rotate/Scale gizmo · **Pure Select (hide gizmo)** `q` (checkable, 2026-12-19) · Local/World space toggle `Ctrl+Shift+Q` · Gizmo Bigger `Ctrl++` · Gizmo Smaller `Ctrl+-` · Gizmo Size Reset `Ctrl+0`
 
   - **View** (checkable, kept in sync with keyboard state): Camera Home `Ctrl+H` · **Fullscreen Viewport** `F12` (§2) · Show Link Helpers `Ctrl+L` · Select/Edit Mode `Ctrl+E` · Screen-Space Panning `Ctrl+Shift+S` · **Free Zoom** (§8) · Shadow Toggle (SAO) `Ctrl+A` · **Black Fog** `Ctrl+B` (§9) · **Splat Detail ▸ Full / Balanced / Fast / Adaptive 60 / Adaptive 120** radio (§7.1) · **Max Splat LOD ▸ No cap / L1…L6** radio — finest level loaded (§7.1a; the boot CLI `--lod N` preselects it, §1) · **Image Gallery…** `Ctrl+Shift+G` (§6.12) · **Scene Outliner** `Ctrl+G` (the checkmark mirrors the window state — closing it from its own title bar unticks it too) · **Attribute Editor** `Ctrl+M` (§2 — same checkmark-mirroring toggle-view action)
-  - **Help**: Mouse && Shortcuts… — a controls sheet **generated live from the keymap**, so it can never drift from actual bindings.
+  - **Help**: Mouse && Shortcuts… — a controls sheet **generated live from the keymap**, so it can never drift from actual bindings; it is a scrollable dialog (screenshots: it stays fully on-screen even at the 48px font ceiling, §2 screen-fit). · **Theme Editor…** — the live theme dialog (see "Electron-style theming"): mode/accent/font controls that restyle the whole running app as you touch them, with explicit **Save to config** / **Revert** (added 2026-12-26). · **Reload Theme (config)** — re-reads `config/mindmap.json` (`ui.*`) and restyles every open window in place (added 2026-12-26, see "Electron-style theming").
+- **Electron-style theming — one stylesheet, every surface (2026-12-26)**
+  (`app/theme.py` + `app/theme_qss.py` + `app/ui_surfaces.py`):
+  the old scattered QSS strings (HEADER_QSS, NAV_QSS, PANEL_BG, BTN_QSS,
+  OUTLINER_QSS, ATTR_EDITOR_QSS, GALLERY_QSS) are retired into **ONE
+  application-wide stylesheet** built from a single palette, so the shell,
+  every dialog, pop-up and dock share the same theme by construction:
+  - **Config** (`ui` section of `config/mindmap.json`): `ui.theme`
+    `"dark"|"light"` (default dark), `ui.accent` any `#rrggbb` (default
+    `#2f7bff`), `ui.font_family` (default Segoe UI; empty = platform default)
+    and `ui.font_px` **9–48** (default 13) — the font knob: every text size,
+    control height and padding in the sheet scales off it, and the app font is
+    set from it too, so raising `font_px` grows the whole UI proportionally.
+    The sliding overlay panels (colour/text/tone) re-scale their sizes and
+    slide endpoints with it too (`PANEL_DESIGN` in `app/slides.py`; live on
+    every theme reload), so even the 48px ceiling never clips a panel.
+    Invalid values abort startup with a clear message; env
+    `MINDMAP_THEME/MINDMAP_ACCENT/MINDMAP_FONT_PX/MINDMAP_FONT_FAMILY`
+    override for one run (§1). Apply edits live via
+    **Help ▸ Theme Editor…** (the no-file-edits-needed dialog: dark/light
+    radios, accent preset chips + custom `QColorDialog` swatch, font-family
+    combo and a 9–48 px size slider — every change restyles the ENTIRE running
+    app immediately, the dialog itself included; nothing reaches the config
+    file until **Save to config**, closing unsaved **reverts**, and a corrupt
+    config file is refused, never clobbered) or
+    **Help ▸ Reload Theme (config)** after a manual edit — no restart.
+  - **Look**: rounded 6px controls, hairline borders, soft accent washes on
+    hover with solid accent selection, overlay-style thin scrollbars, padded
+    rounded menus, flat toolbar buttons in the header, and accent-tinted
+    sliders/spins/checks — an Electron/VS-Code feel in both modes. The accent
+    drives selection, focus rings, hover ink, nav pills and the progress-ring
+    gradient; `on-accent` text auto-flips to dark ink on a bright accent.
+  - **Screen-fit (2026-12-26 overflow fix, `app/fit.py`)**: at large
+    `font_px` nothing may grow past the display. A qApp event filter
+    (installed by `theme.apply`) fits every QDialog on Show: too-tall/wide
+    dialogs re-host their layout once into an internal, invisibly-painted
+    `QScrollArea` (same palette colour as the dialog, never `transparent` —
+    see §13) and open capped to the screen (the Help sheet, Trigger and
+    Video-import editors…); `QMessageBox`/`QInputDialog` can't be re-hosted
+    (Qt's custom layouts drop the moved items), so their tall label is
+    height-capped and the box size/move-clamped instead — the Help controls
+    sheet became a proper scrollable `QTextBrowser` dialog for exactly this
+    reason. The sliding panels clamp to the viewport (`PANEL_DESIGN` scale +
+    clamp, `app/slides.py`), the progress-wheel card scales and clamps inside
+    it (`loading.py`), floated dock spawns clamp to the screen, and the
+    gallery opts into clamp-only via `_fitClamp` (it manages fullscreen
+    chrome itself). Menus, tooltips and the viewport are untouched.
+  - **Header toolbar overflow (`app/header.py`, 2026-12-26)**: the header's
+    twelve buttons (nav pills + quick actions) live in a horizontal-only
+    `QScrollArea` (`#headerScroll`). At a high `ui.font_px` the old
+    straight-in-a-box layout stacked the whole window's MINIMUM width past
+    the screen (Windows `QWindowsWindow::setGeometry: Unable to set geometry
+    … minimum size` on a 1920 display), and opening the outliner + attribute
+    editor made it worse. Now a wide window looks identical (stretch pins the
+    actions right; the app sheet themes them through the scroller), a
+    cramped one gets the slim themed horizontal scrollbar inside the strip,
+    and the shell's minimum stays screen-safe. The dock footer / selection-
+    name labels use an ignorable horizontal policy so long text clips rather
+    than shoving the dock (and window) minimum wide too.
+  - **Manifest** (`app/ui_surfaces.py`): the authoritative table of all
+    pop-ups, dialogs, dockable widgets, overlay panels and chrome (33 entries:
+    ColorPanel/TextPanel/TonePanel sliding cards, AddTopic/AssetImport/
+    AttachImages/EntityMeta/Trigger/VideoImport/SnapshotFade dialogs,
+    modeless Clipping/Re-Arrange-Tuning/ImagePlane dialogs, Outliner +
+    Attribute Editor docks, the Gallery window, the progress wheel, menus,
+    header pills, status bar, and the documented exemptions — native
+    QFileDialog, the GL OSD, QColorDialog internals). Every entry names the
+    stylesheet section that paints it;
+    `tests/unit/test_theme_manifest.py` fails if a new QDialog/QDockWidget
+    appears without a manifest row, and `tests/unit/test_theme.py` pins the
+    palette/scaling/validation. Only two paints stay per-widget on purpose:
+    the live colour swatches (fill = the chosen scene colour) and
+    scene/GL colours (fog, topics) which are data, not chrome.
 - **Status bar**: every action reports there (selections, edits, imports, undo state).
 - **Fullscreen viewport mode (`F12`)** (`app/fullscreen.py`, 2026-12-14): F12
   — or **View ▸ Fullscreen Viewport** — fills the whole display with the GL
@@ -3179,6 +3260,38 @@ viewport keys even when the gallery is open beside the 3D view.
 
 ## 13. Deliberate quirks, retired features & known gaps
 
+- **Retired (2026-12-26): per-widget theme stylesheets.** `HEADER_QSS`,
+  `NAV_QSS`, `PANEL_BG`, `BTN_QSS`, `SWATCH_QSS`, and the dock/gallery widget
+  sheets are gone — every Qt surface is styled by ONE application-wide sheet
+  built from `ui.*` config (§2 "Electron-style theming"). `OUTLINER_QSS` /
+  `ATTR_EDITOR_QSS` / `GALLERY_QSS` survive only as default-dark renderings of
+  their theme_qss sections (test references). Deliberate survivors: the live
+  colour-swatch fill (per-chosen-colour, `theme.swatch_qss`), scene/entity
+  colours (data, not chrome), native `QFileDialog` (OS chrome), the GL-space
+  LOD OSD, and the viewport's own palette-less `QOpenGLWidget` fill — the
+  stylesheet engine must stay off the GL surface.
+
+- **QSS gotcha (2026-12-26): parent `color` never cascades to child QLabels.**
+  Setting `color` on `QDialog`/`QMainWindow` styles only that widget's own
+  text; plain `QLabel`s inside keep the BASE style's ink — near-black, so
+  every dialog label vanished on the dark theme (user report). The base sheet
+  therefore pins `QLabel { color: … ; background: transparent }` explicitly,
+  and `tests/unit/test_theme.py::test_labels_get_explicit_ink` guards it for
+  both modes. Same rule of thumb for anything else that draws text without a
+  rule of its own.
+
+- **QSS gotcha #2 (2026-12-26): `background: transparent` = NO background.**
+  A QScrollArea viewport (and any anonymous content QWidget) styled
+  `transparent` does NOT show the parent through it — it falls back to the
+  BASE style's window fill, so the new header scroller rendered a light
+  banner in dark mode and the fit-wrap body painted the Scene-Triggers canvas
+  `#efefef` in BOTH modes (user reports). Rule of the house: scroll wrappers
+  carry an EXPLICIT palette colour on all three layers — area, viewport
+  (`#x > QWidget`) and body (`#headerBar`, `QWidget#dialogScrollBody`; the
+  attr editor's `#attrBody` was the same lesson). Pixel-level guard:
+  `tests/unit/test_fit.py::test_scroll_wrappers_paint_the_theme` fails if any
+  native `#efefef` sample appears in the header or a wrapped dialog.
+
 - **Deprecated (2026-12-23): the `f` Focus-Selection fly → Frame Selection.**
   The web-parity `focus_selection` (bbox centre + fixed `+100y / −200z` settle
   offset, size-blind) framed big captures cropped and small ones as empty air —
@@ -3562,13 +3675,14 @@ viewport keys even when the gallery is open beside the 3D view.
 |---|---|
 | App entry / CLI | `src/mindmap/app/main.py` |
 | Exe packaging: spec, launcher, icon, build scripts | `packaging/` (`mindmapapp.spec`, `launcher.py`, `version.txt`), `scripts/build_exe.ps1` / `build_linux.sh` / `build_mac.sh`, `scripts/make_icon.py`; CI: `.github/workflows/release.yml`, proof gate `scripts/verify_shot.py`, remote-desktop check `scripts/verify_runpod.ps1`, handbook `docs/CI.md` |
-| Window shell, popups, actions | `src/mindmap/app/window.py` (+ popup glue `color_popup.py`, `tone_popup.py` (Tone popup `b`, §6.4b), `text_popup.py`, fullscreen mode `fullscreen.py`, Transform-menu actions `window_transform.py`, popup undo-scoping `window_edit.py` (`WindowEditMixin`, split 2026-12-23), game wiring `game.py` (`TriggersMixin`, §6.20)) |
+| Window shell, popups, actions | `src/mindmap/app/window.py` (+ overflow header toolbar `header.py`, screen-fit guard `fit.py`, + popup glue `color_popup.py`, `tone_popup.py` (Tone popup `b`, §6.4b), `text_popup.py`, fullscreen mode `fullscreen.py`, Transform-menu actions `window_transform.py`, popup undo-scoping `window_edit.py` (`WindowEditMixin`, split 2026-12-23), game wiring `game.py` (`TriggersMixin`, §6.20)) |
 | Scene Outliner dock (element tree, float/dock/maximize) | panel + rows `src/mindmap/app/outliner.py`, dock frame `src/mindmap/app/outliner_dock.py` (`OutlinerDock`, split 2026-12-25 under the 500-line gate; re-exported from `outliner.py`), presentation `src/mindmap/app/outline_data.py`, tree widgets `src/mindmap/app/outline_view.py` |
 | Outliner tree classes (branch-safe tree, Icon-column delegate) | `src/mindmap/app/outline_view.py` |
 | **Attribute Editor dock (§2)**: scroll-area transform inspector, live undo-scoped edits, deg⇄rad rotation, viewport-first focus (key forwarding + Enter-releases) | `src/mindmap/app/attr_editor.py` (`AttributePanel`, `AttributeDock`), tests `tests/unit/test_attr_editor.py` |
 | Dockable-panel creation + header/View toggle glue (outliner + attribute editor) | `src/mindmap/app/docks.py` |
 | Screen-space thick lines (`LINE_WIDTH_ROTATE` rotate rings; constant-pixel ribbons) | `src/mindmap/render/thickline.py`, used by `_paint_gizmo` in `src/mindmap/app/viewport_paint.py`; zone-box twin `app/viewport_diag.py` (`_ZONE_VERT`) |
 | Menu bar + controls sheet | `src/mindmap/app/menubar.py` |
+| **Electron-style theming (§2, 2026-12-26)**: config `ui.*` → palette → ONE app-wide QSS; dark/light, accent, font scaling; live editor + reload; screen-fit overflow | spec+palette `src/mindmap/app/theme.py`, sheet builders `src/mindmap/app/theme_qss.py`, **live Theme Editor dialog** `src/mindmap/app/theme_editor.py`, **surface manifest** `src/mindmap/app/ui_surfaces.py`, **screen-fit guard** `src/mindmap/app/fit.py` (+ panel metrics `app/slides.py`, overlay clamp `app/loading.py`), boot `app/main.py` (`theme.apply`), `MainWindow` (`theme.ensure`), config keys `src/mindmap/config.py` (`ui` defaults), tests `tests/unit/test_theme.py` + `tests/unit/test_theme_editor.py` + `tests/unit/test_theme_manifest.py` + `tests/unit/test_fit.py` |
 | Keyboard registry | `src/mindmap/app/keymap.py` |
 | Mouse, picking, selection | `src/mindmap/app/viewport.py`, `viewport_pick.py` (splat-vs-topic overlap rule §4; splat-vs-splat `splat_coverage.py`, click-again `pick_click`, twin `htmlexport/static/mm-pick.js`, tests `tests/unit/test_pick_splat_overlap.py`) |
 | Selection stroke (silhouette mask + post edge) | `src/mindmap/app/viewport_outline.py`, `app/shaders.py` (`FRAG_SEL_OUTLINE`), `viewport_postfx.py` |

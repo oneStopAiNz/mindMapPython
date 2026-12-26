@@ -28,32 +28,10 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QPushButton
 
-# Appended after HEADER_QSS (window.py). The doubled #id selectors must
-# out-rank the generic `#header QPushButton` flat-text rule there, which
-# would otherwise strip the pills' border and background.
-NAV_QSS = """
-#header QPushButton#navBack, #header QPushButton#navFwd,
-#header QPushButton#navHome {
-    background: rgba(47, 123, 255, 31); color: #bcd6ff;
-    border: 1px solid #33507a; border-radius: 14px;
-    padding: 4px 14px; margin: 0 4px 0 18px;
-    font-size: 12px; font-weight: 600; letter-spacing: 0.6px;
-}
-#header QPushButton#navFwd, #header QPushButton#navHome { margin-left: 4px; }
-#header QPushButton#navHome { padding: 3px 13px; font-size: 15px; }
-#header QPushButton#navBack:hover, #header QPushButton#navFwd:hover,
-#header QPushButton#navHome:hover {
-    background: #2f7bff; color: #ffffff; border-color: #7fc4ff;
-}
-#header QPushButton#navBack:pressed, #header QPushButton#navFwd:pressed,
-#header QPushButton#navHome:pressed {
-    background: #1e5ccf;
-}
-#header QPushButton#navBack:disabled, #header QPushButton#navFwd:disabled,
-#header QPushButton#navHome:disabled {
-    background: transparent; color: #4c566b; border-color: #2a3140;
-}
-"""
+# Scene nav pill styling moved to app/theme_qss.py (nav_qss section) on
+# 2026-12-26 — the pills are themed by the ONE app-wide stylesheet through
+# their #navBack/#navFwd/#navHome object names. The doubled #id selectors
+# there still out-rank the generic `#header QPushButton` rule.
 
 _BACK_CAPTION = "\u2039  Back"       # ‹
 _FWD_CAPTION = "Forward  \u203a"     # ›

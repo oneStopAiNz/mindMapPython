@@ -14,7 +14,10 @@ from __future__ import annotations
 from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QDockWidget, QWidget
 
-from mindmap.app.outline_data import OUTLINER_QSS
+# OUTLINER_QSS styling moved into the app-wide theme sheet (app/theme_qss.py,
+# outliner_qss section) on 2026-12-26; the dock keeps its #outlinerDock object
+# name so those scoped rules apply — docked AND floated (one app sheet covers
+# floating dock windows too).
 
 
 class OutlinerDock(QDockWidget):
@@ -40,7 +43,6 @@ class OutlinerDock(QDockWidget):
         self.setMinimumSize(260, 240)
         self._panel = OutlinePanel(viewport, self)
         self.setWidget(self._panel)
-        self.setStyleSheet(OUTLINER_QSS)
 
     @property
     def panel(self):
@@ -87,6 +89,8 @@ class OutlinerDock(QDockWidget):
         avail = scr.availableGeometry()
         mg = anchor.frameGeometry()
         w, h = 340, max(320, min(640, avail.height() - 90))
+        w = min(w, avail.width() - 16)           # huge fonts: stay on screen
+        h = min(h, avail.height() - 16)
         x = (mg.right() - w - 16 if mg.width() >= w + 160
              else min(mg.right() + 10, avail.right() - w - 8))
         y = max(avail.top() + 8, min(mg.top() + 64, avail.bottom() - h - 8))

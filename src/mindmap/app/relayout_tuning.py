@@ -85,7 +85,7 @@ class RelayoutTuningDialog(QDialog):
         lay.addWidget(self.now, len(KNOBS) + 1, 2)
         hint = QLabel("Every release re-runs Re-Arrange Map with the shown "
                       "values (Ctrl+Z reverts one run at a time).")
-        hint.setStyleSheet("color:#8aa;")
+        hint.setObjectName("formHint")        # muted colour from the theme sheet
         lay.addWidget(hint, len(KNOBS) + 2, 0, 1, 3)
         bb = QDialogButtonBox(QDialogButtonBox.Reset | QDialogButtonBox.Close)
         bb.button(QDialogButtonBox.Reset).clicked.connect(self.reset)

@@ -16,13 +16,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QEvent
 from PySide6.QtGui import QColor, QKeyEvent
 from PySide6.QtWidgets import (
-    QFileDialog, QHBoxLayout, QMainWindow, QPushButton,
-    QVBoxLayout, QWidget,
+    QFileDialog, QMainWindow, QVBoxLayout, QWidget,
 )
 
+from mindmap.app import header
 from mindmap.app.clipping import ClippingDialog
 from mindmap.app.relayout_tuning import RelayoutTuningDialog
 from mindmap.app.color_popup import ColorPopupMixin
@@ -39,8 +39,9 @@ from mindmap.app.keymap import Keymap
 from mindmap.app.loading import ProgressOverlay, SceneOpenMixin
 from mindmap.app.menubar import install_menus, show_controls_dialog
 from mindmap.app import docks
-from mindmap.app.scenenav import NAV_QSS, SceneNavMixin
-from mindmap.app.slides import PanelSlider
+from mindmap.app.scenenav import SceneNavMixin
+from mindmap.app import theme
+from mindmap.app.slides import PanelGeometryMixin, PanelSlider
 from mindmap.app.snapshot import SnapshotMixin
 from mindmap.app.entity_panel import EntityPanelMixin
 from mindmap.app.subscene import SubSceneMixin
@@ -58,20 +59,8 @@ from mindmap.render import relayout
 # Bare F-key code map for the keymap: F6 game switch (§6.22), F7-F12 old ones.
 _F_KEYS = {Qt.Key_F6: "F6", Qt.Key_F7: "F7", Qt.Key_F8: "F8",
            Qt.Key_F9: "F9", Qt.Key_F12: "F12"}
-
-HEADER_QSS = """
-QMainWindow, #root { background: #121212; }
-QMenuBar { background: #1e1e1e; color: #f0f0f0; }
-QMenuBar::item { background: transparent; padding: 6px 12px; }
-QMenuBar::item:selected { background: #2f7bff; }
-QMenu { background: #1e1e1e; color: #f0f0f0; border: 1px solid #444; }
-QMenu::item:selected { background: #2f7bff; }
-#header { background: #1e1e1e; }
-#header QPushButton { background: transparent; color: #f0f0f0; border: none;
-                      padding: 10px 14px; font-weight: 600; letter-spacing: 1px; }
-#header QPushButton:hover { color: #7fc4ff; }
-QStatusBar { background: #1e1e1e; color: #9ab; }
-"""
+# Theming (2026-12-26): HEADER_QSS/NAV_QSS retired — chrome comes from the ONE
+# app-wide sheet (theme.ensure below); MainWindow boots headless with it too.
 
 
 class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
@@ -80,7 +69,7 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
                  ExportHtmlMixin,
                  VideoImportMixin, RelayoutUIMixin, FullscreenMixin,
                  SnapshotMixin, TransformActionsMixin, WindowEditMixin,
-                 TriggersMixin, TriggerUIMixin):
+                 TriggersMixin, TriggerUIMixin, PanelGeometryMixin):
     def __init__(self, boot_scene=True, game_mode=False):
         """boot_scene=False: start empty (CLI scene-file mode, main.py) — the
         default map is never built, and open_scene() streams into the
@@ -91,11 +80,11 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
         menu bar reduced to File ▸ Load/Exit, every scene edit locked. That
         boot is PERMANENT: the F6 runtime switch exists only on normal boots."""
         super().__init__()
+        theme.ensure()             # app-wide QSS + font from config ui.* keys
         self.game_mode = False          # real flag set by gamemode.apply()
         self.game_boot = bool(game_mode)   # --game boots are permanent (§6.22)
         self.setWindowTitle("MindMap Example")
         self.resize(1280, 760)
-        self.setStyleSheet(HEADER_QSS + NAV_QSS)
         self.setAcceptDrops(True)
 
         root = QWidget()
@@ -105,59 +94,26 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
         vbox.setContentsMargins(0, 0, 0, 0)
         vbox.setSpacing(0)
 
-        # ---- header ----------------------------------------------------------
-        header = QWidget()
-        header.setObjectName("header")
-        self.header = header           # kept for fullscreen hide/restore (F12)
-        hb = QHBoxLayout(header)
-        hb.setContentsMargins(0, 4, 8, 4)
-        self.install_nav_buttons(hb)   # "‹ Back / Forward ›" scene pills
-        hb.addStretch(1)
-        for label, slot in (
-            ("SHADOW TOGGLE", self.act_shadow_toggle),
-            ("ADD TOPIC", self.act_add_topic),
-            ("ADD 3D", self.act_add_glb),
-            ("IMPORT VIDEO", self.act_import_video),
-            ("IMAGES", self.act_gallery),
-            ("SAVE", self.act_save),
-            ("LOAD", self.act_load),
-            ("OUTLINER", self.act_outliner),
-            ("ATTRIBUTES", self.act_attributes),
-        ):
-            b = QPushButton(label)
-            b.clicked.connect(slot)
-            if label == "IMAGES":
-                b.setToolTip("Image gallery — tag search, slideshow, "
-                             "fullscreen; press i on a topic/asset to "
-                             "attach pictures")
-            if label == "IMPORT VIDEO":
-                b.setToolTip("Transcribe a video with a local Ollama model and "
-                             "crystallise its topics into a new mind map "
-                             "(with 3D-asset stubs + prompts)")
-            hb.addWidget(b)
-        vbox.addWidget(header)
+        # ---- header (overflow scroller — app/header.py, keeps the window's
+        # minimum width sane at big ui.font_px) ---------------------------------
+        self.header = header.build(self)   # hidden by F12 fullscreen / game mode
+        vbox.addWidget(self.header)
 
         # ---- viewport (menu bar carries what the web FAB rail used to) --------
         self.viewport = Viewport(on_status=self.set_status, boot_scene=boot_scene)
         vbox.addWidget(self.viewport, 1)
 
-        # ---- overlay panels (sliding, like web popups) ------------------------
+        # ---- overlay panels (sliding; scales with ui.font_px, app/slides.py) --
         self.color_panel = ColorPanel(self.on_color_apply, self.on_color_cancel,
                                       self.on_color_change, parent=self.viewport)
-        self.color_panel.resize(210, 330)
-        self.color_panel.move(-240, 66)
-        self.color_panel.hide()
         self.text_panel = TextPanel(self.on_text_commit, self.on_text_change,
                                      self.on_text_apply, parent=self.viewport)
-        self.text_panel.resize(320, 620)
-        self.text_panel.move(-360, 93)
-        self.text_panel.hide()
         self.tone_panel = TonePanel(self.on_tone_apply, self.on_tone_cancel,
                                     self.on_tone_change, self.on_tone_press,
                                     self.on_tone_release, parent=self.viewport)
-        self.tone_panel.resize(210, 330)
-        self.tone_panel.move(-240, 66)
-        self.tone_panel.hide()
+        self.apply_panel_metrics()
+        for _p in (self.color_panel, self.text_panel, self.tone_panel):
+            _p.hide()
         self._popup_open = False
         self._edit_open = False              # viewport undo scope held by a popup
         self._clip_dlg = None                # Edit ▸ Clipping Planes… dialog (modeless)
@@ -333,6 +289,17 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
 
     def show_controls_help(self):
         show_controls_dialog(self)
+
+    def act_reload_theme(self):
+        """Help ▸ Reload Theme: re-read config/mindmap.json (ui.* keys) and
+        restyle every live widget — no restart needed for the chrome."""
+        try:
+            pal = theme.reload()
+        except ValueError as ex:
+            self.set_status(f"theme reload failed: {ex}")
+            return
+        self.viewport.update()
+        self.set_status(f"theme: {pal.mode} · accent {pal.accent} · ui {pal.font_px}px")
 
     def act_duplicate(self):
         res = self.viewport.duplicate_selected()
@@ -554,7 +521,13 @@ class MainWindow(QMainWindow, SceneNavMixin, SceneOpenMixin, SceneFileMixin,
     def _close_popups(self):
         self._popup_open = False
         self.keymap.state["show_text_popup"] = False
-        self._slide(self.color_panel, -240, 66)
-        self._slide(self.tone_panel, -240, 66)
-        self._slide(self.text_panel, -360, 93)
+        self._slide(self.color_panel, *self.panel_parked("color"))
+        self._slide(self.tone_panel, *self.panel_parked("tone"))
+        self._slide(self.text_panel, *self.panel_parked("text"))
         self.viewport.update()
+
+    def changeEvent(self, e):
+        """Theme reload (StyleChange re-polish): rescale overlay panels (§2)."""
+        if e.type() == QEvent.Type.StyleChange and hasattr(self, "color_panel"):
+            self.apply_panel_metrics()
+        super().changeEvent(e)

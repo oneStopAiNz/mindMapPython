@@ -27,7 +27,6 @@ from PySide6.QtCore import Qt, QSignalBlocker
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPushButton, QSlider,
                                QVBoxLayout, QWidget)
 
-from mindmap.app.dialogs import BTN_QSS, PANEL_BG
 from mindmap.entities import AssetEntity, tone_vec
 
 # (label, key, lo, hi) — tick = value x100, neutral 100 everywhere
@@ -49,10 +48,10 @@ class TonePanel(QWidget):
     def __init__(self, on_apply, on_cancel, on_change=None,
                  on_press=None, on_release=None, parent=None):
         super().__init__(parent, Qt.Widget)
+        self.setObjectName("tonePanel")       # themed by the app-wide sheet
         self.on_apply, self.on_cancel, self.on_change = on_apply, on_cancel, on_change
         self.on_press, self.on_release = on_press, on_release
         self.sliders, self.vals = {}, {}
-        self.setStyleSheet(PANEL_BG)
         lay = QVBoxLayout(self)
         for title, key, lo, hi in TONE_SLIDERS:
             lay.addWidget(QLabel(title))
@@ -76,7 +75,6 @@ class TonePanel(QWidget):
                          ("cancel", on_cancel)):
             btn = QPushButton(name.capitalize())
             btn.setObjectName(name)
-            btn.setStyleSheet(BTN_QSS)
             btn.clicked.connect(fn)
             row.addWidget(btn)
         lay.addLayout(row)
@@ -120,7 +118,7 @@ class TonePopupMixin:
         self.tone_panel.set_tone(self._tone_backup)
         self._popup_open = True
         self.keymap.state["show_text_popup"] = True
-        self._slide(self.tone_panel, 33, 66)
+        self._slide(self.tone_panel, *self.panel_open("tone"))
 
     def _write_tone(self, t, tone):
         AssetEntity.of(t).set_tone(**tone)

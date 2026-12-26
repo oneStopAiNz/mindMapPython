@@ -27,6 +27,7 @@ class EntityMetaDialog(QDialog):
 
     def __init__(self, parent, kind: str, name: str, entity):
         super().__init__(parent)
+        self.setObjectName("entityMetaDialog")   # themed by the app-wide sheet
         self.setWindowTitle(f"Notes · Tags · Documents — {kind}: {name[:40]}")
         root = QVBoxLayout(self)
         head = QLabel(f"<b>{kind}</b> — {name[:80]}")

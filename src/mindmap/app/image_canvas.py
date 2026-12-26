@@ -8,9 +8,11 @@ transforms only — filtering, tags and the slideshow live in app/gallery.py.
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QPixmap
 from PySide6.QtWidgets import QGraphicsPixmapItem, QGraphicsScene, QGraphicsView
+
+from mindmap.app import theme as _theme
 
 ZOOM_STEP = 1.25           # wheel notch / +/- key factor
 ZOOM_MIN = 0.02            # 2 % — never let the scale math hit zero
@@ -32,13 +34,23 @@ class ImageCanvas(QGraphicsView):
         self._scene.addItem(self._item)
         self.setDragMode(QGraphicsView.ScrollHandDrag)
         self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
-        self.setBackgroundBrush(QBrush(QColor("#0b0d10")))
+        self._sync_canvas_bg()
         self.setFrameShape(QGraphicsView.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.setMouseTracking(True)
         self._fit_pending = True
         self.last_percent = 0.0
+
+    def _sync_canvas_bg(self) -> None:
+        """Canvas fill = the theme's canvas colour (dark slab under pictures
+        even in light mode stays neutral); re-read on theme reload."""
+        self.setBackgroundBrush(QBrush(QColor(_theme.current().canvas_bg)))
+
+    def changeEvent(self, e):
+        if e.type() == QEvent.Type.PaletteChange:
+            self._sync_canvas_bg()
+        super().changeEvent(e)
 
     # ------------------------------------------------------------------ image
     def set_pixmap(self, pm: QPixmap | None) -> None:

@@ -45,8 +45,8 @@ class TextPopupMixin:
         self._popup_open = True
         self.keymap.state["show_text_popup"] = True
         self._open_edit()              # undo baseline = state at popup open
-        self._slide(self.text_panel, 336, 93)   # show-then-focus: begin() on a
-        t = self._color_target()                 # edit current label + transform
+        self._slide(self.text_panel, *self.panel_open("text"))   # show-then-focus:
+        t = self._color_target()      # begin() on a visible panel edits its label
         base = self._read_text_state(t) if t is not None else {
             "text_size": 1.0, "text_offset": [0.0, 0.0, 0.0],
             "text_rotation": [0.0, 0.0, 0.0]}

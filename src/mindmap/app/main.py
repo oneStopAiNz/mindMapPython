@@ -181,6 +181,10 @@ def gui(scene: str | None = None, screenshot: str | None = None,
     QSurfaceFormat.setDefaultFormat(fmt)
 
     app = QApplication(sys.argv[:1])
+    # One app-wide Electron-style stylesheet + UI font, from config ui.* keys
+    # (theme/accent/font_family/font_px) — see app/theme.py + ui_surfaces.py.
+    from mindmap.app import theme
+    theme.apply(app)
     from mindmap.app.refine_status import RefineStatus
     from mindmap.app.window import MainWindow
     from mindmap.app import gamemode

@@ -31,11 +31,13 @@ from mindmap.entities import (TEXT_OFFSET_LIMIT, TEXT_ROT_LIMIT, TEXT_SIZE_DEFAU
                               compose_text_size)
 from mindmap.images import normalize_tags
 from mindmap.io.scene_json import COLOR_KINDS, as_rgb01
+from mindmap.app import theme
 
-PANEL_BG = "background: rgba(0,0,0,185); color:#eee; border:1px solid rgba(255,255,255,110);"
-BTN_QSS = ("QPushButton{background:#3d5a68;color:white;padding:6px 14px;border:1px solid "
-           "#7d9aa8;} QPushButton:hover{background:#4e7183;}")
-SWATCH_QSS = "min-width:150px;min-height:34px;border:1px solid #999;"
+# Theming (2026-12-26): the sliding panels and every dialog are styled by the
+# ONE application-wide stylesheet (app/theme.py + theme_qss.py) via object
+# names — PANEL_BG/BTN_QSS per-widget strings are retired. Only the live
+# colour SWATCH keeps an own-widget sheet: its fill tracks the chosen scene
+# colour, not the theme (app/theme.swatch_qss).
 
 
 class AddTopicDialog(QDialog):
@@ -43,6 +45,7 @@ class AddTopicDialog(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setObjectName("addTopicDialog")
         self.setWindowTitle("Add Topic")
         self.chosen_color = QColor("#FFFFFF")
         lay = QGridLayout(self)
@@ -51,7 +54,6 @@ class AddTopicDialog(QDialog):
         lay.addWidget(QLabel("Title:"), 0, 0)
         lay.addWidget(self.title, 0, 1)
         self.color_btn = QPushButton()
-        self.color_btn.setStyleSheet(SWATCH_QSS)
         self._paint_color()
         self.color_btn.clicked.connect(self._pick_color)
         lay.addWidget(QLabel("Color"), 1, 0)
@@ -74,7 +76,7 @@ class AddTopicDialog(QDialog):
         lay.addWidget(bb, 4, 0, 1, 2)
 
     def _paint_color(self):
-        self.color_btn.setStyleSheet(SWATCH_QSS + f"background:{self.chosen_color.name()};")
+        self.color_btn.setStyleSheet(theme.swatch_qss(self.chosen_color.name()))
 
     def _pick_color(self):
         c = QColorDialog.getColor(self.chosen_color, self)
@@ -110,6 +112,7 @@ class AssetImportDialog(QDialog):
 
     def __init__(self, parent=None, name: str = ""):
         super().__init__(parent)
+        self.setObjectName("assetImportDialog")
         self.setWindowTitle(f"Import asset{name and ': ' + name or ''}")
         lay = QGridLayout(self)
         self.add_light = QCheckBox()
@@ -166,11 +169,11 @@ class ColorPanel(QWidget):
 
     def __init__(self, on_apply, on_cancel, on_change=None, parent=None):
         super().__init__(parent, Qt.Widget)
+        self.setObjectName("colorPanel")      # themed by the app-wide sheet
         self.on_apply, self.on_cancel, self.on_change = on_apply, on_cancel, on_change
         self.colors = {kind: QColor("#ff0000") for kind in self.KINDS}
         self.swatches = {}
         self.asset_mode = False
-        self.setStyleSheet(PANEL_BG)
         lay = QVBoxLayout(self)
         self._box_pair = ()
         for kind in self.KINDS:
@@ -188,15 +191,13 @@ class ColorPanel(QWidget):
         for name, btn in (("apply", row.itemAt(0).widget()),
                           ("cancel", row.itemAt(1).widget())):
             btn.setObjectName(name)          # stable hook for tests/QSS
-            btn.setStyleSheet(BTN_QSS)
         row.itemAt(0).widget().clicked.connect(lambda: self.on_apply(self.snapshot()))
         row.itemAt(1).widget().clicked.connect(self.on_cancel)
         lay.addLayout(row)
 
     # ------------------------------------------------------------------ state
     def _paint_swatch(self, kind):
-        self.swatches[kind].setStyleSheet(
-            SWATCH_QSS + f"background:{self.colors[kind].name()};")
+        self.swatches[kind].setStyleSheet(theme.swatch_qss(self.colors[kind].name()))
 
     def set_colors(self, colors: dict):
         """Load {kind: colour} — rgb01 triples (scene model), '#rrggbb' or
@@ -246,18 +247,18 @@ class TextPanel(QWidget):
 
     def __init__(self, on_commit, on_change=None, on_apply=None, parent=None):
         super().__init__(parent, Qt.Widget)
+        self.setObjectName("textPanel")       # themed by the app-wide sheet
         self.on_commit = on_commit
         self.on_change = on_change
         self.on_apply = on_apply
         self._loading = False                 # suppress preview while (re)loading
         self._base = {"size": TEXT_SIZE_DEFAULT, "offset": [0.0, 0.0, 0.0],
                       "rotation": [0.0, 0.0, 0.0]}
-        self.setStyleSheet(PANEL_BG)
         lay = QVBoxLayout(self)
         self.edit = QPlainTextEdit()
         self.edit.setPlaceholderText("Enter text — Ctrl+Enter to commit")
         f = self.edit.font()
-        f.setPointSize(18)
+        f.setPixelSize(theme.current().px(24))   # big label editor, scales with ui.font_px
         self.edit.setFont(f)
         self.edit.keyPressEvent = self._key
         lay.addWidget(self.edit)
@@ -285,7 +286,6 @@ class TextPanel(QWidget):
         row = QHBoxLayout_row(QPushButton("Apply"), QLabel("Ctrl+Enter = commit"))
         self.apply_btn = row.itemAt(0).widget()
         self.apply_btn.setObjectName("apply_text")
-        self.apply_btn.setStyleSheet(BTN_QSS)
         self.apply_btn.clicked.connect(self.apply)
         lay.addLayout(row)
         lay.addWidget(QLabel("Apply bakes the sliders into the label · Esc = close"))
@@ -421,6 +421,7 @@ class AttachImagesDialog(QDialog):
 
     def __init__(self, parent=None, files=(), known_tags=()):
         super().__init__(parent)
+        self.setObjectName("attachImagesDialog")
         self.setWindowTitle(f"Attach {len(files)} image(s) — add tags")
         lay = QGridLayout(self)
         self.common = QLineEdit()
@@ -440,7 +441,7 @@ class AttachImagesDialog(QDialog):
         if known_tags:
             hint = QLabel("Library tags: " + ", ".join(list(known_tags)[:14])
                           + ("…" if len(known_tags) > 14 else ""))
-            hint.setStyleSheet("color:#8aa;")
+            hint.setObjectName("formHint")    # muted colour from the theme sheet
             hint.setWordWrap(True)
             lay.addWidget(hint, r, 0, 1, 2)
             r += 1

@@ -37,6 +37,8 @@ from PySide6.QtGui import (QColor, QFont, QFontMetrics, QConicalGradient,
                            QLinearGradient, QPainter, QPen, QRadialGradient)
 from PySide6.QtWidgets import QWidget
 
+from mindmap.app import theme as _theme
+
 # fraction the build stages hand to the wheel; streaming owns 0.92 -> 1.0
 STREAM_LO, STREAM_HI = 0.92, 0.995
 
@@ -87,6 +89,24 @@ class ProgressOverlay(QWidget):
             self._timer.start()
         self.update()
 
+    # ------------------------------------------------------------- geometry
+    # Design metrics are @13px; every one of them rescales with ui.font_px and
+    # the card is clamped to its parent, so a 48px wheel stays on screen
+    # instead of growing past the viewport (app/fit.py covers dialogs; the
+    # overlay is not a widget window, so it clamps itself here).
+    def _m(self, design: int) -> int:
+        return _theme.current().px(design)
+
+    def _limits(self) -> tuple[int, int]:
+        p = self.parent()
+        if p is None or p.width() < 120 or p.height() < 120:
+            return 4096, 4096
+        return max(140, p.width() - 24), max(160, p.height() - 24)
+
+    def _resize_card(self):
+        lim_w, _lim_h = self._limits()
+        self.setFixedSize(min(self._m(self.CARD_W), lim_w), self._card_h())
+
     def set_stage(self, frac: float, label: str, detail: str | None = None):
         self._goal = min(1.0, max(self._goal, float(frac)))
         if label:
@@ -123,14 +143,14 @@ class ProgressOverlay(QWidget):
         self._target_alpha = 0.0
 
     def _card_h(self) -> int:
+        _lim_w, lim_h = self._limits()
         if not self._rows:
-            return self.CARD_H
+            return min(self._m(self.CARD_H), lim_h)
         shown = min(len(self._rows), self.ROWS_MAX)
-        more = 18 if len(self._rows) > self.ROWS_MAX else 0
-        return int(self.ROWS_Y + shown * self.ROW_H + more + 30)
-
-    def _resize_card(self):
-        self.setFixedSize(self.CARD_W, self._card_h())
+        more = self._m(18) if len(self._rows) > self.ROWS_MAX else 0
+        need = self._m(self.ROWS_Y) + shown * self._m(self.ROW_H) + more \
+            + self._m(30)
+        return min(need, lim_h)
 
     def _recenter(self):
         p = self.parent()
@@ -162,65 +182,81 @@ class ProgressOverlay(QWidget):
         p = QPainter(self)
         if not p.isActive():
             return
-        p.setRenderHint(QPainter.Antialiasing, True)
+        pal = _theme.current()          # live theme: card + ring follow the
+        p.setRenderHint(QPainter.Antialiasing, True)   # palette on reload
         p.setOpacity(max(0.0, min(1.0, self._alpha)))
 
         rect = QRectF(10.5, 10.5, self.width() - 21.0, self.height() - 21.0)
-        # ---- floating card: dark vertical gradient + cool hairline border ----
-        bg = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-        bg.setColorAt(0.0, QColor(34, 38, 52, 228))
-        bg.setColorAt(1.0, QColor(12, 14, 20, 236))
-        p.setPen(QPen(QColor(110, 160, 255, 85), 1.0))
-        p.setBrush(bg)
-        p.drawRoundedRect(rect, 18.0, 18.0)
+        # ---- floating card: gradient + hairline border, palette-driven ----
+        def tint(hexcol, alpha):
+            c = QColor(hexcol)
+            c.setAlpha(alpha)
+            return c
 
-        cx, cy = rect.center().x(), rect.top() + self.RING_CY
-        rr = self.RING_R
+        bg = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+        bg.setColorAt(0.0, tint(pal.card_top, 235))
+        bg.setColorAt(1.0, tint(pal.card_bottom, 242))
+        p.setPen(QPen(QColor(pal.card_edge), 1.0))
+        p.setBrush(bg)
+        p.drawRoundedRect(rect, pal.px(18), pal.px(18))
+
+        # ring sized to the theme but guaranteed to fit a clamped card
+        rr = min(float(pal.px(self.RING_R)), rect.width() / 2.0 - 14.0,
+                 rect.height() / 3.0)
+        cx = rect.center().x()
+        cy = min(rect.top() + float(pal.px(self.RING_CY)),
+                 rect.top() + rect.height() - rr - 12.0)
         ring = QRectF(cx - rr, cy - rr, 2.0 * rr, 2.0 * rr)
 
         # ---- track ring ------------------------------------------------------
-        p.setPen(QPen(QColor(255, 255, 255, 30), 7.0, Qt.SolidLine, Qt.RoundCap))
+        p.setPen(QPen(QColor(pal.track_line), float(pal.px(7)), Qt.SolidLine,
+                      Qt.RoundCap))
         p.setBrush(Qt.NoBrush)
         p.drawEllipse(ring)
 
         shown = self._shown
         if shown <= 0.004:
             # nothing measured yet (file read): orbit a small indeterminate arc
-            p.setPen(QPen(QColor(120, 190, 255, 225), 7.0, Qt.SolidLine, Qt.RoundCap))
+            p.setPen(QPen(tint(pal.accent_ink, 225), float(pal.px(7)),
+                          Qt.SolidLine, Qt.RoundCap))
             p.drawArc(ring, int((90.0 - self._phase) * 16), int(-42.0 * 16))
         else:
             # ---- determinate progress arc, painted with a rotating gradient --
             g = QConicalGradient(cx, cy, -90.0 + self._phase)
-            g.setColorAt(0.00, QColor(47, 123, 255))
-            g.setColorAt(0.35, QColor(89, 216, 255))
-            g.setColorAt(0.70, QColor(168, 130, 255))
-            g.setColorAt(1.00, QColor(47, 123, 255))
-            p.setPen(QPen(g, 7.0, Qt.SolidLine, Qt.RoundCap))
+            g.setColorAt(0.00, QColor(pal.accent))
+            g.setColorAt(0.35, QColor(pal.ring_mid))
+            g.setColorAt(0.70, QColor(pal.ring_end))
+            g.setColorAt(1.00, QColor(pal.accent))
+            p.setPen(QPen(g, float(pal.px(7)), Qt.SolidLine, Qt.RoundCap))
             p.drawArc(ring, int(90.0 * 16), int(-360.0 * shown * 16))
             # ---- glow head riding the end of the arc --------------------------
             ang = math.radians(-90.0 + 360.0 * shown)
             hx, hy = cx + rr * math.cos(ang), cy + rr * math.sin(ang)
-            glow = QRadialGradient(QPointF(hx, hy), 13.0)
-            glow.setColorAt(0.0, QColor(180, 220, 255, 215))
-            glow.setColorAt(1.0, QColor(180, 220, 255, 0))
+            glow_r = float(pal.px(13))
+            glow = QRadialGradient(QPointF(hx, hy), glow_r)
+            glow.setColorAt(0.0, tint(pal.ring_mid, 215))
+            glow.setColorAt(1.0, tint(pal.ring_mid, 0))
             p.setPen(Qt.NoPen)
             p.setBrush(glow)
-            p.drawEllipse(QPointF(hx, hy), 13.0, 13.0)
+            p.drawEllipse(QPointF(hx, hy), glow_r, glow_r)
 
         # ---- percent inside the ring -----------------------------------------
         f = QFont(self.font())
-        f.setPixelSize(23)
+        f.setPixelSize(pal.px(23))
         f.setBold(True)
         p.setFont(f)
-        p.setPen(QPen(QColor(235, 242, 252)))
-        p.drawText(QRectF(rect.left(), cy - 16.0, rect.width(), 32.0),
+        fm = QFontMetrics(f)
+        p.setPen(QPen(QColor(pal.card_ink)))
+        half = fm.height() / 2.0 + 2.0
+        p.drawText(QRectF(rect.left(), cy - half, rect.width(), 2.0 * half),
                    Qt.AlignHCenter | Qt.AlignVCenter, f"{round(shown * 100)}%")
 
         # ---- stage caption + detail (small, muted) ----------------------------
-        self._draw_line(p, rect, cy + rr + 14.0, self._title,
-                        QColor(255, 122, 122) if self._error else QColor(222, 232, 245),
-                        13)
-        self._draw_line(p, rect, cy + rr + 36.0, self._detail, QColor(127, 147, 173), 10)
+        self._draw_line(p, rect, cy + rr + pal.px(14), self._title,
+                        QColor(pal.bad) if self._error else QColor(pal.card_ink),
+                        pal.px(13))
+        self._draw_line(p, rect, cy + rr + pal.px(36), self._detail,
+                        QColor(pal.card_muted), pal.px(10))
 
         if self._rows:
             self._draw_rows(p, rect)
@@ -228,40 +264,56 @@ class ProgressOverlay(QWidget):
     def _draw_rows(self, p: QPainter, rect: QRectF):
         """One line per asset file: name (left) + status/percent (right) over a
         thin bar that fills with that file's decode progress."""
+        pal = _theme.current()
         f = QFont(self.font())
-        f.setPixelSize(11)
+        f.setPixelSize(pal.px(11))
         p.setFont(f)
         fm = QFontMetrics(f)
+        line_h = float(pal.px(14))
+        row_h = float(pal.px(self.ROW_H))
+        bar_h = float(pal.px(4))
         x0, w = rect.left() + 18.0, rect.width() - 36.0
         shown = self._rows[:self.ROWS_MAX]
         for i, row in enumerate(shown):
-            y = rect.top() + self.ROWS_Y + i * self.ROW_H
+            y = rect.top() + pal.px(self.ROWS_Y) + i * row_h
+            if y + line_h > rect.bottom() - 4:      # clamped card: stop at edge
+                break
             status, frac = row["status"], float(row["frac"])
             if status == "done":
-                tag, ink, fill = "done", QColor(120, 220, 160), QColor(120, 220, 160, 210)
+                ink = QColor(pal.ok)
+                tag, fill = "done", ink
             elif status == "failed":
-                tag, ink, fill = "failed", QColor(255, 122, 122), QColor(255, 122, 122, 210)
+                ink = QColor(pal.bad)
+                tag, fill = "failed", ink
             elif status == "queued":
-                tag, ink, fill = "queued", QColor(127, 147, 173), None
+                ink, fill = QColor(pal.card_muted), None
+                tag = "queued"
             else:
-                tag, ink, fill = f"{round(frac * 100)}%", QColor(222, 232, 245), QColor(89, 216, 255)
+                ink, fill = QColor(pal.card_ink), QColor(pal.ring_mid)
+                tag = f"{round(frac * 100)}%"
+            if fill is not None:
+                fill = QColor(fill)
+                fill.setAlpha(210)
             tw = fm.horizontalAdvance(tag)
             name_w = max(10, int(w - tw - 8))
             p.setPen(QPen(ink))
-            p.drawText(QRectF(x0, y, name_w, 14.0), Qt.AlignLeft | Qt.AlignVCenter,
+            p.drawText(QRectF(x0, y, name_w, line_h), Qt.AlignLeft | Qt.AlignVCenter,
                        fm.elidedText(row["name"], Qt.ElideRight, name_w))
-            p.drawText(QRectF(x0 + w - tw, y, tw, 14.0), Qt.AlignRight | Qt.AlignVCenter, tag)
+            p.drawText(QRectF(x0 + w - tw, y, tw, line_h),
+                       Qt.AlignRight | Qt.AlignVCenter, tag)
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(255, 255, 255, 30))
-            p.drawRoundedRect(QRectF(x0, y + 17.0, w, 4.0), 2.0, 2.0)
+            p.setBrush(QColor(pal.track_line))
+            bar_y = y + line_h + pal.px(3)
+            p.drawRoundedRect(QRectF(x0, bar_y, w, bar_h), 2.0, 2.0)
             if fill is not None and frac > 0.0:
                 p.setBrush(fill)
-                p.drawRoundedRect(QRectF(x0, y + 17.0, max(4.0, w * min(1.0, frac)), 4.0),
-                                  2.0, 2.0)
+                p.drawRoundedRect(QRectF(x0, bar_y, max(bar_h, w * min(1.0, frac)),
+                                         bar_h), 2.0, 2.0)
         extra = len(self._rows) - len(shown)
         if extra > 0:
-            self._draw_line(p, rect, rect.top() + self.ROWS_Y + len(shown) * self.ROW_H,
-                            f"+{extra} more", QColor(127, 147, 173), 10)
+            self._draw_line(p, rect,
+                            rect.top() + pal.px(self.ROWS_Y) + len(shown) * row_h,
+                            f"+{extra} more", QColor(pal.card_muted), pal.px(10))
 
     def _draw_line(self, p: QPainter, card: QRectF, y: float, text: str,
                    color: QColor, px: int):

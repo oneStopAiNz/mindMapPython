@@ -45,6 +45,21 @@ Keys (all optional):
                             panel (`\\ key, app/viewport_lod_osd.py). Baked at
                             devicePixelRatio scale, so 13 on a 2x display is a
                             26-device-px panel. Default 13.
+    ui.theme          "dark" | "light"  application chrome theme (menu bar,
+                            header, dialogs, popups, docks, gallery — every
+                            surface in app/ui_surfaces.py). Default "dark".
+                            Env ``MINDMAP_THEME`` overrides for one run.
+    ui.accent         "#rrggbb"  accent colour: buttons, selection, focus
+                            rings, nav pills, sliders. Default "#2f7bff".
+                            Env ``MINDMAP_ACCENT`` overrides.
+    ui.font_family    UI font name. Default "Segoe UI". Empty keeps the Qt
+                            platform default. Env ``MINDMAP_FONT_FAMILY``.
+    ui.font_px        9..48  base UI font size in device-independent pixels;
+                            the whole stylesheet (labels, buttons, tree rows,
+                            panel text) scales off it. Default 13.
+                            Env ``MINDMAP_FONT_PX`` overrides.
+                            Read at boot; Help ▸ Reload Theme applies an edit
+                            without restarting.
     splat.atlas         "off" | "draw" | "check"  the global splat atlas
                             (plan redesignSplatRender.md P1/P1.5): bundle
                             records live in ONE shared texture set, are drawn
@@ -88,11 +103,15 @@ LOD_BEHIND_PENALTY_RANGE = (1.0, 10.0)
 LOD_CPU_CACHE_GB_RANGE = (0.25, 32.0)
 OSD_FONT_PX_RANGE = (6, 48)
 ATLAS_MODES = ("auto", "off", "draw", "check")
+UI_THEMES = ("dark", "light")
+UI_FONT_PX_RANGE = (9, 48)
 _DEFAULTS = {"splat": {"sh_degree": 3, "gpu_cache_gb": 4, "lod_budget": "auto",
                        "lod_density": 1.0, "lod_bundles": False, "lod_cpu_cache_gb": 2,
                        "lod_behind_penalty": 5.0, "atlas": "auto",
                        "stochastic": False, "stochastic_samples": 64,
-                       "osd_font_px": 13}}
+                       "osd_font_px": 13},
+             "ui": {"theme": "dark", "accent": "#2f7bff",
+                    "font_family": "Segoe UI", "font_px": 13}}
 
 
 def config_path() -> Path:

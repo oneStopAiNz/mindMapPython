@@ -35,27 +35,15 @@ from PySide6.QtWidgets import (
 )
 
 from mindmap import images
+from mindmap.app import theme as _theme, theme_qss as _theme_qss
 from mindmap.app.gallery_tags import TagChipList, TagFilterPanel
 from mindmap.app.image_canvas import ImageCanvas
 
-GALLERY_QSS = """
-QWidget#galleryRoot { background: #101216; }
-QLabel { color: #cfd6dd; }
-QPushButton { background: #232a33; color: #e6ebf1; border: 1px solid #3a4452;
-              padding: 5px 10px; border-radius: 3px; }
-QPushButton:hover { background: #2f7bff; border-color: #2f7bff; }
-QPushButton:disabled { color: #5a6470; background: #1a1e24; }
-QPushButton:checked { background: #1f5fd0; border-color: #3f8bff; }
-QLineEdit { background: #171b21; color: #e6ebf1; border: 1px solid #3a4452;
-            padding: 4px 8px; border-radius: 3px; }
-QListWidget { background: #14171c; color: #cfd6dd; border: 1px solid #2a3038; }
-QListWidget#tagPanel::item { padding: 3px 6px; }
-QListWidget::item:selected { background: #24405f; }
-QComboBox { background: #171b21; color: #e6ebf1; border: 1px solid #3a4452;
-            padding: 3px 6px; }
-QLabel#caption { color: #9ab4cc; padding: 2px 8px; }
-QLabel#hint { color: #6f7b88; }
-"""
+# The gallery's look is generated from the active palette (theme_qss
+# gallery_qss section, 2026-12-26); the constant stays as the default-dark
+# rendering for reference/tests. GalleryWindow carries #galleryRoot, so the
+# ONE app-wide sheet themes it top-level — no per-widget setStyleSheet.
+GALLERY_QSS = _theme_qss.gallery_qss(_theme.build_palette(_theme.UiSpec()))
 
 THUMB = 118            # thumbnail cell edge (px)
 IMAGE_NAME_FILTER = "Images (*.png *.jpg *.jpeg *.gif *.bmp *.webp *.tif *.tiff)"
@@ -66,10 +54,12 @@ class GalleryWindow(QWidget):
 
     def __init__(self, parent=None, folder=None):
         super().__init__(parent, Qt.Window)
-        self.setObjectName("galleryRoot")
+        self.setObjectName("galleryRoot")     # the app sheet scopes to this
+        # _fitClamp: screen-clamped on show but never scroll-wrapped — the
+        # gallery manages its own fullscreen chrome (hide/show rows) itself.
+        self.setProperty("_fitClamp", True)
         self.setWindowTitle("Image Gallery — MindMap")
         self.resize(1180, 760)
-        self.setStyleSheet(GALLERY_QSS)
         self.setAcceptDrops(True)
         self.folder = Path(folder) if folder else images.images_dir()
         # injected by MainWindow (see app/images_ui.py); all optional so the

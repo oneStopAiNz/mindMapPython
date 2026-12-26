@@ -66,7 +66,7 @@ class SnapshotFadeDialog(QDialog):
         form.addRow("", self.remember)
         hint = QLabel("Stored in the PNG's MindMapCamera metadata — the next\n"
                       "F8 replay honours these values. Fade-out 0 = instant cut.")
-        hint.setStyleSheet("color:#8aa;")
+        hint.setObjectName("formHint")        # muted colour from the theme sheet
         form.addRow(hint)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel,
                               self)

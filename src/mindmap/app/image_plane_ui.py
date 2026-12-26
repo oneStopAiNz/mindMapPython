@@ -24,8 +24,6 @@ from PySide6.QtCore import Qt, QSignalBlocker
 from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QHBoxLayout,
                                QLabel, QPushButton, QSlider, QVBoxLayout)
 
-from mindmap.app.dialogs import BTN_QSS
-
 
 class ImagePlaneDialog(QDialog):
     """Manager for the scene's single imagePlane record. Live edits mutate the
@@ -33,6 +31,7 @@ class ImagePlaneDialog(QDialog):
 
     def __init__(self, window):
         super().__init__(window)
+        self.setObjectName("imagePlaneDialog")   # themed by the app-wide sheet
         self.win = window
         self.vp = window.viewport
         self.remove_requested = False
@@ -62,7 +61,6 @@ class ImagePlaneDialog(QDialog):
                           ("Remove plane", self._remove),
                           ("Close", self.accept)):
             b = QPushButton(label)
-            b.setStyleSheet(BTN_QSS)
             b.clicked.connect(fn)
             row2.addWidget(b)
         root.addLayout(row2)

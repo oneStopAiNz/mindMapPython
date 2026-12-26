@@ -195,6 +195,10 @@ def test_edit_done_closes_scope_and_releases_field(win):
 
 def test_form_background_is_pinned_dark(win):
     """The white-panel report: QScrollArea's CONTENT widget is a grandchild,
-    so `> QWidget` misses it — #attrBody must carry its own dark rule."""
-    assert "QWidget#attrBody { background: #14161a; }" in ATTR_EDITOR_QSS
-    assert "attrBody" in win.attr_editor.styleSheet()
+    so `> QWidget` misses it — #attrBody must carry its own dark rule.
+    2026-12-26: the rule now ships in the ONE app-wide theme sheet
+    (theme_qss.attr_editor_qss), not a per-dock stylesheet."""
+    from PySide6.QtWidgets import QApplication
+    rule = "QWidget#attrBody { background: #14161a; }"
+    assert rule in ATTR_EDITOR_QSS
+    assert rule in QApplication.instance().styleSheet()

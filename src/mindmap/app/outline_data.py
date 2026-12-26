@@ -14,37 +14,15 @@ from PySide6.QtGui import (
     QColor, QFont, QIcon, QPainter, QPen, QPixmap, QPolygonF,
 )
 
-# The dock paints itself dark-on-dark to match the shell; the tree rows carry
-# per-kind glyphs in the Icon column. NB: deliberately NO `::branch` rule —
-# once the stylesheet engine sees one, it paints every expand-arrow cell as a
-# solid white box; unstyled, the native arrows sit on the dark base fine.
-OUTLINER_QSS = """
-QDockWidget#outlinerDock { color: #9db3c8; font-weight: 600; }
-QDockWidget#outlinerDock::title {
-    background: #1b1e23; padding: 5px 10px;
-    border-bottom: 1px solid #26292f;
-}
-QDockWidget#outlinerDock::close-button:hover,
-QDockWidget#outlinerDock::float-button:hover { background: #2f7bff; border-radius: 3px; }
-#outlinerPanel, #outlinerPanel QWidget { background: #14161a; }
-QTreeWidget#outlineTree {
-    background: #14161a; color: #d7dce2; border: none; outline: none;
-    font-size: 13px; padding: 4px 6px;
-}
-QTreeWidget#outlineTree::item:hover { background: #1d2530; border-radius: 4px; }
-QTreeWidget#outlineTree::item:selected { background: #24405f; color: #eaf2ff;
-                                         border-radius: 4px; }
-QTreeWidget#outlineTree QHeaderView { background: #14161a; border: none; }
-QTreeWidget#outlineTree QHeaderView::section {
-    background: #1b1e23; color: #7f8b99; font-size: 11px; font-weight: 600;
-    padding: 3px 6px; border: none; border-bottom: 1px solid #26292f;
-}
-QTreeWidget#outlineTree::item:alternate { background: #171a1f; }
-QScrollBar:vertical { background: #14161a; width: 8px; }
-QScrollBar::handle:vertical { background: #2a3038; border-radius: 4px; min-height: 24px; }
-QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
-#outlineFoot { color: #6f7b88; font-size: 11px; padding: 3px 10px 5px 10px; }
-"""
+# The dock chrome is themed by the ONE app-wide stylesheet (app/theme_qss.py,
+# outliner_qss section, 2026-12-26). OUTLINER_QSS remains as the *default dark*
+# rendering of that section for tests and manual panel styling. NB:
+# deliberately NO `::branch` rule — once the stylesheet engine sees one, it
+# paints every expand-arrow cell as a solid white box; unstyled, the native
+# arrows sit on the dark base fine.
+from mindmap.app import theme as _theme
+from mindmap.app import theme_qss as _theme_qss
+OUTLINER_QSS = _theme_qss.outliner_qss(_theme.build_palette(_theme.UiSpec()))
 
 TYPE_COLORS = {"topic": "#5d9cec", "asset": "#58c97b", "filler": "#8b939c",
                "cluster": "#6b7480", "group": None}
@@ -60,7 +38,16 @@ ZONE_COLOR = "#4fd6e8"          # trigger zones: the preview's armed cyan
 
 # Rows that carry children (group headers, nested topics, populated skyline
 # clusters) get a distinct background band so branches read as containers.
+# PARENT_BG is the DEFAULT-DARK band; shade_parent paints with the LIVE
+# palette (ui.theme dark/light), so the constant stays as the documented
+# default + test reference.
 PARENT_BG = "#1d2733"
+
+
+def _pal():
+    """The live palette (default dark before any theme.apply)."""
+    return _theme.current()
+
 
 # §6.21: an entity hidden with `h` keeps its family glyph but drawn faded and
 # SLASHED through — the Icon column alone tells visible from hidden.
@@ -69,8 +56,9 @@ OFF_SLASH = "#c2cad4"
 
 
 def shade_parent(item: "QTreeWidgetItem", cols: int = 5) -> None:
+    band = _pal().parent_row
     for c in range(cols):
-        item.setBackground(c, QColor(PARENT_BG))
+        item.setBackground(c, QColor(band))
 
 
 def style_tree_columns(tree) -> None:
@@ -136,7 +124,7 @@ def _icon(name: str, color: str, hidden: bool = False) -> QIcon:
     plane), cached per (shape, colour, hidden) — the Icon column's whole
     alphabet. hidden=True keeps the family shape faded under a diagonal slash
     so an entity hidden with `h` still shows WHICH kind it is (§6.21)."""
-    key = f"{name}:{color}{':off' if hidden else ''}"
+    key = f"{name}:{color}{':off' if hidden else ''}:{_pal().mode}"
     icon = _ICON_CACHE.get(key)
     if icon is not None:
         return icon
@@ -144,6 +132,7 @@ def _icon(name: str, color: str, hidden: bool = False) -> QIcon:
     pix.fill(Qt.transparent)
     p = QPainter(pix)
     p.setRenderHint(QPainter.Antialiasing)
+    base = QColor(_pal().panel_base)          # knockout fill = the tree base
     c = QColor(color)
     if hidden:
         c.setAlphaF(OFF_ALPHA)
@@ -170,7 +159,7 @@ def _icon(name: str, color: str, hidden: bool = False) -> QIcon:
         p.setBrush(c)
         p.drawPolygon(QPolygonF([QPointF(8, 1.5), QPointF(14.5, 8),
                                  QPointF(8, 14.5), QPointF(1.5, 8)]))
-        p.setBrush(QColor("#14161a"))
+        p.setBrush(base)
         p.drawEllipse(7, 7, 3, 3)
     elif name == "skyline":                  # filler cluster
         p.setPen(Qt.NoPen)
@@ -180,7 +169,7 @@ def _icon(name: str, color: str, hidden: bool = False) -> QIcon:
         p.drawRect(10, 6, 3, 8)
     elif name == "plane":                    # imagePlane (camera backdrop)
         p.setPen(QPen(c, 1.4))               # framed picture: border + sun + peaks
-        p.setBrush(QColor("#14161a"))
+        p.setBrush(base)
         p.drawRect(2, 3, 12, 10)
         p.setPen(Qt.NoPen)
         p.setBrush(c)
@@ -202,7 +191,7 @@ def _icon(name: str, color: str, hidden: bool = False) -> QIcon:
         p.setBrush(c)
         p.drawRect(5, 5, 6, 6)
     if hidden:                               # slashed = not visible (§6.21)
-        p.setPen(QPen(QColor(OFF_SLASH), 1.6))
+        p.setPen(QPen(QColor(_pal().text_muted), 1.6))
         p.setBrush(Qt.NoBrush)
         p.drawLine(3, 13, 13, 3)
     p.end()

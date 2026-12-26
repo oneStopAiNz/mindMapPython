@@ -35,13 +35,14 @@ import math
 
 from PySide6.QtWidgets import (
     QDockWidget, QDoubleSpinBox, QApplication, QFormLayout, QGroupBox,
-    QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget,
+    QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 from PySide6.QtCore import Qt, QTimer
 
 from mindmap.app.outline_data import one_line
 from mindmap.app.outliner import OutlinerDock
 from mindmap.app.outline_view import _trigger_menu_chord
+from mindmap.app import theme, theme_qss
 
 _RAD_DEG = 180.0 / math.pi
 
@@ -57,44 +58,13 @@ SECTIONS = (
 # gizmo keys whose writes the selection's target silently discards
 READ_ONLY = {"rot": ("link", "zone"), "scale": ("link",)}
 
-ATTR_EDITOR_QSS = """
-QDockWidget#attrEditorDock { color: #9db3c8; font-weight: 600; }
-QDockWidget#attrEditorDock::title {
-    background: #1b1e23; padding: 5px 10px;
-    border-bottom: 1px solid #26292f;
-}
-QDockWidget#attrEditorDock::close-button:hover,
-QDockWidget#attrEditorDock::float-button:hover { background: #2f7bff; border-radius: 3px; }
-#attrPanel { background: #14161a; }
-QScrollArea#attrScroll { background: #14161a; border: none; }
-/* QSS is C-comment only. #attrBody is the scroll CONTENT widget: unstyled
-   it paints native white behind the groups (the "white panel" report) */
-QScrollArea#attrScroll > QWidget { background: #14161a; }
-QWidget#attrBody { background: #14161a; }
-#attrName { color: #dfe6ee; font-size: 14px; font-weight: 600;
-            padding: 8px 10px 0 10px; }
-#attrKind { color: #6f7b88; font-size: 11px; padding: 8px 10px 0 4px; }
-QGroupBox#attrGroup { color: #9db3c8; font-weight: 600; font-size: 11px;
-    border: 1px solid #26292f; border-radius: 6px;
-    margin-top: 10px; padding: 8px 8px 6px 8px; background: #171a1f; }
-QGroupBox#attrGroup::title { subcontrol-origin: margin; left: 8px;
-    padding: 0 4px; background: #14161a; }
-QGroupBox#attrGroup QLabel { color: #8b95a3; font-size: 12px; }
-#attrPanel QDoubleSpinBox { background: #101318; color: #d7dce2;
-    border: 1px solid #26292f; border-radius: 4px; padding: 2px 4px;
-    selection-background-color: #24405f; }
-#attrPanel QDoubleSpinBox:focus { border: 1px solid #2f7bff; }
-#attrPanel QDoubleSpinBox:disabled { color: #55606c; background: #14161a; }
-#attrPanel QDoubleSpinBox::up-button, #attrPanel QDoubleSpinBox::down-button {
-    width: 16px; background: #1b1e23; border: none; }
-#attrPanel QDoubleSpinBox::up-button:hover,
-#attrPanel QDoubleSpinBox::down-button:hover { background: #2f7bff; }
-#attrPanel QScrollBar:vertical { background: #14161a; width: 8px; }
-#attrPanel QScrollBar::handle:vertical { background: #2a3038;
-    border-radius: 4px; min-height: 24px; }
-#attrPanel QScrollBar::add-line, #attrPanel QScrollBar::sub-line { height: 0; }
-#attrFoot { color: #6f7b88; font-size: 11px; padding: 3px 10px 5px 10px; }
-"""
+# Dock chrome now comes from the ONE app-wide theme sheet (app/theme_qss.py,
+# attr_editor_qss section, 2026-12-26). The constant stays as the default-dark
+# rendering of that section: the "#attrBody { background: #14161a }" line is
+# load-bearing — unstyled, the scroll CONTENT widget paints native white
+# behind the groups (the "white panel" report). QSS gotcha: stylesheets take
+# /* */ comments only, not # lines.
+ATTR_EDITOR_QSS = theme_qss.attr_editor_qss(theme.build_palette(theme.UiSpec()))
 
 
 class _Spin(QDoubleSpinBox):
@@ -191,6 +161,11 @@ class AttributePanel(QWidget):
         self.name_label.setObjectName("attrName")
         self.kind_label = QLabel("", self)
         self.kind_label.setObjectName("attrKind")
+        # shrink-not-shove: long selection names clip instead of widening the
+        # dock's minimum past the screen at big ui.font_px (see outliner foot)
+        for lab in (self.name_label, self.kind_label):
+            lab.setMinimumWidth(0)
+            lab.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
 
         body = QWidget()
         body.setObjectName("attrBody")
@@ -233,6 +208,8 @@ class AttributePanel(QWidget):
         foot = QLabel("drag a gizmo or type here — edits record one undo step",
                       self)
         foot.setObjectName("attrFoot")
+        foot.setMinimumWidth(0)
+        foot.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -364,7 +341,8 @@ class AttributePanel(QWidget):
 class AttributeDock(OutlinerDock):
     """Host dock for the attribute editor. Inherits the outliner's
     float/dock/spawn frame behaviour (min+max buttons while floating, dock by
-    dragging the title bar back); title, panel and stylesheet are its own.
+    dragging the title bar back); title and panel are its own, styling comes
+    from the app-wide theme sheet via #attrEditorDock/#attrPanel names.
     OutlinerDock.__init__ is deliberately bypassed — it builds the tree."""
 
     def __init__(self, viewport, parent=None):
@@ -380,7 +358,6 @@ class AttributeDock(OutlinerDock):
         self.setMinimumSize(280, 260)
         self._panel = AttributePanel(viewport, self)
         self.setWidget(self._panel)
-        self.setStyleSheet(ATTR_EDITOR_QSS)
 
     def keyPressEvent(self, e):
         # floating + activated from its title bar with no field focused:

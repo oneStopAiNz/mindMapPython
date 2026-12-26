@@ -58,7 +58,7 @@ class ColorPopupMixin:
         self.color_panel.set_colors(component_colors(t))
         self._popup_open = True
         self.keymap.state["show_text_popup"] = True
-        self._slide(self.color_panel, 33, 66)
+        self._slide(self.color_panel, *self.panel_open("color"))
 
     # --------------------------------------------------------------- apply
     def _apply_colors(self, t: dict, colors: dict):

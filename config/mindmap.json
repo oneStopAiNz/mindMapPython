@@ -7,5 +7,11 @@
     "lod_bundles": true,
     "lod_cpu_cache_gb": 8,
     "osd_font_px": 18
+  },
+  "ui": {
+    "theme": "dark",
+    "accent": "#f5c518",
+    "font_family": "Segoe UI",
+    "font_px": 14
   }
 }

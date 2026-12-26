@@ -15,6 +15,17 @@ from mindmap.io.scene_json import (component_colors, decode_scene, encode_scene,
                                    rgb01_to_hex, set_component_color)
 
 
+@pytest.fixture(autouse=True)
+def _design_theme(qapp):
+    """Geometry assertions run against the 13px design base — pin the theme
+    so this module never depends on the developer's live ui.font_px."""
+    from mindmap.app import theme
+    from mindmap.app.theme import UiSpec
+    theme.apply(None, UiSpec())
+    yield
+    theme.apply(None, UiSpec())
+
+
 def _topic(base=(0.0, 1.0, 0.0), ovr=None):
     t = {"uid": "t1", "pos": [0.0, 70.0, 0.0], "spawn": [0.0, 70.0, 0.0],
          "rot": [0.0, 0.0, 0.0], "scale": [50.0, 100.0, 50.0],
@@ -167,6 +178,7 @@ def test_parked_panel_hides_and_reopening_shows():
 
 
 def test_slide_never_overshoots():
+    """Linear steps clamp at the exact target x — no jitter past the edge."""
     s = PanelSlider(step=24)
     p = _FakePanel(x=0)
     s.go(p, 33, 66)
@@ -175,6 +187,40 @@ def test_slide_never_overshoots():
         s.step_once()
         steps += 1
     assert p.x() == 33
+
+
+def test_panel_geometry_rescales_with_theme_font(qapp):
+    """ui.font_px rescales the sliding panels AND clamps them inside the
+    viewport (2026-12-26 overflow fix): the 13px design stays on the
+    historical literals, bigger fonts grow the cards but never past the
+    screen — the old hard-coded 210×330 geometry used to run off-display."""
+    from mindmap.app import theme
+    from mindmap.app.theme import UiSpec
+    from mindmap.app.window import MainWindow
+    theme.apply(None, UiSpec())               # force the 13px design base
+    win = MainWindow()
+    try:
+        assert (win.color_panel.width(), win.color_panel.height(),
+                win.color_panel.x()) == (210, 330, -240)
+        assert win.panel_open("color") == (33, 66)
+        vp = win.viewport
+        theme.apply(None, UiSpec(font_px=26))
+        win.apply_panel_metrics()
+        assert win.color_panel.width() == 420          # still fits the width
+        assert win.panel_parked("color")[0] <= -428    # fully off the left edge
+        assert win.color_panel.height() <= vp.height() - 16
+        assert win.text_panel.height() <= vp.height() - 16   # clamped, not off-screen
+        ox, _oy = win.panel_open("text")
+        assert ox + win.text_panel.width() <= vp.width()
+        theme.apply(None, UiSpec(font_px=48))          # the new ceiling works
+        win.apply_panel_metrics()
+        assert win.color_panel.width() == min(round(210 * 48 / 13), vp.width() - 16)
+        assert win.color_panel.height() <= vp.height() - 16
+        assert win.tone_panel.height() <= vp.height() - 16
+    finally:
+        theme.apply(None, UiSpec())
+        win.apply_panel_metrics()
+        win.deleteLater()
 
 
 # ------------------------------------------------------------- the Qt panel/api
